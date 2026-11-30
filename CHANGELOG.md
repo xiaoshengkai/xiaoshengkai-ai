@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.88 (2026-11-30) — 工具实现收拢进 @app/tools 包
+
+### 变更
+- **工具包化**：`packages/tools/` 升级为 workspace 包 `@app/tools`（显式 `exports` 区分 client/server 子路径，无混合 barrel），三个工具（file-qr / server-status / merchant-takeout）的页面、组件、领域逻辑与 API 实现全部迁入包内。
+- **菜单元数据**：`registry.ts` 静态注册取代 3 个 `tool.json` 运行时扫描；`/tools` 列表页改读 registry。
+- **薄路由委托**：ai-chat 仅保留 Next.js 必需路由壳——页面 `export { default } from "@app/tools/<id>/client"`（需宿主 ConfirmDialog 的用 `ToolsUiProvider` 注入），API `export const GET/POST/... = <id>Handlers.*`。
+- **依赖方向反转**：工具包不再反向依赖 ai-chat（无 `@/` import），AI 模型能力经 handler 工厂注入（`createReportHandlers(getWorkflowModel)` 等）。
+- **构建配置**：`next.config.ts` 加 `transpilePackages: ["@app/tools"]`；`globals.css` 加 `@source "../../../tools"` 扫描工具包类名。
+- **测试**：5 个 merchant-takeout 测试迁入 `packages/tools/test/`，根命令新增 `test:tools`；`qrcode`/`zod` 依赖下沉到工具包。
+
+### 验证
+- typecheck + test（shared/tools/mm/search）+ build 全绿；公网冒烟五连 + 三工具 API/页面 200。
+
 ## v0.11.87 (2026-11-27) — 外卖开店模拟器：编辑器、财务引擎、联网规则、经营沙盘与 AI 报告
 
 ### 变更

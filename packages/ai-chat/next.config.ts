@@ -18,6 +18,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   distDir: process.env.BUILD_DIR || '.next',
   basePath: process.env.NODE_ENV === 'production' ? '/ai' : '',
+  transpilePackages: ["@app/tools"],
 
   // 安全响应头（CSP 跳过：与 Next 内联脚本冲突，单人应用收益/成本差）
   async headers() {

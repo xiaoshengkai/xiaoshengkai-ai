@@ -1,0 +1,46 @@
+{
+  "name": "@app/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": "./registry.ts",
+    "./client/base": "./client/base.ts",
+    "./client/ui": "./client/ui.tsx",
+    "./client/tools-page": "./client/tools-page.tsx",
+    "./file-qr/client": "./file-qr/client/page.tsx",
+    "./file-qr/server": "./file-qr/server.ts",
+    "./server-status/client": "./server-status/client/page.tsx",
+    "./server-status/server": "./server-status/server.ts",
+    "./merchant-takeout/client": "./merchant-takeout/client/page.tsx",
+    "./merchant-takeout/client/store-page": "./merchant-takeout/client/store-page.tsx",
+    "./merchant-takeout/server": "./merchant-takeout/server/route.ts",
+    "./merchant-takeout/server/report": "./merchant-takeout/server/report.ts",
+    "./merchant-takeout/server/platform-rules": "./merchant-takeout/server/platform-rules.ts",
+    "./merchant-takeout/server/sales-prediction": "./merchant-takeout/server/sales-prediction.ts",
+    "./merchant-takeout/server/snapshots": "./merchant-takeout/server/snapshots.ts"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@app/shared": "*",
+    "ai": "6.0.220",
+    "lucide-react": "^1.21.0",
+    "qrcode": "^1.5.4",
+    "sonner": "^2.0.7",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "next": "16.2.7",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19",
+    "tsx": "^4.22.4",
+    "typescript": "^5"
+  }
+}

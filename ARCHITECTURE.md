@@ -89,17 +89,20 @@ ai-engineer-journey/
     │   │       ├── logs/page.tsx        # 日志页：分组（app/tasks/services/workflows/backup）+ 文件选择 + tail 自动刷新 + 下载
     │   │       ├── preview/[taskId]/route.ts
     │   │       ├── m/[token]/route.ts   # 公开媒体服务（token 查表 → Range 流式；proxy.ts 豁免 /m/*）
-    │   │       ├── tools/               # 工具菜单：page.tsx（列表，扫 packages/tools/*/tool.json）+ file-qr/page.tsx + server-status/page.tsx + merchant-takeout/page.tsx
+    │   │       ├── tools/               # 工具菜单：page.tsx（列表，读 @app/tools/registry）+ file-qr/server-status/merchant-takeout 薄 page（委托 @app/tools）
     │   │       ├── settings/page.tsx
     │   │       └── layout.tsx / globals.css
     │   ├── scripts/             # generate-embeddings / verify-migration
     │   └── package.json
     ├── mcp/                     # MCP 工具服务（36 tools，详见「MCP 系统」）
     ├── skills/                  # 技能模块（image-styles / blog / github-gem-seeker / xiaohongshu-note / task）
-    ├── tools/                   # 工具菜单（薄框架：每工具自包含 tool.json 元数据 + ai-chat 里独立 page/api 路由）
-    │       ├── file-qr/               # 文件转二维码：上传(视频转码/图片·PDF 直存)或粘贴链接 → 媒体库 → 二维码（tool.json + ai-chat 内 page/route）
-    │       ├── server-status/         # 服务器状态：监控 CPU/内存/磁盘/负载/网络/系统信息（纯 Node os + fs.statfs + /proc/net/dev）
-    │       └── merchant-takeout/      # 外卖开店模拟器：数字店铺沙盘（tool.json + ai-chat 内 page/route；领域模型 + data/merchant-takeout/stores JSON 存储）
+    ├── tools/                   # 工具包 @app/tools（workspace）：实现全在包内，ai-chat 只留薄 Next 路由委托
+    │       ├── package.json             # exports 显式 client/server 子路径（无混合 barrel）
+    │       ├── registry.ts              # 工具菜单元数据（静态 typed，取代旧 tool.json）
+    │       ├── client/                  # base(BASE)/ui(ToolsUiProvider 注入宿主 ConfirmDialog)/tools-page
+    │       ├── file-qr/                 # 文件转二维码：上传(视频转码/图片·PDF 直存)或粘贴链接 → 媒体库 → 二维码
+    │       ├── server-status/           # 服务器状态：监控 CPU/内存/磁盘/负载/网络/系统信息（纯 Node os + fs.statfs + /proc/net/dev）
+    │       └── merchant-takeout/        # 外卖开店模拟器：数字店铺沙盘（领域模型 + data/merchant-takeout/stores JSON 存储；模型工厂由 ai-chat 注入）
     ├── services/                # 独立常驻服务（非 npm workspace 内聚目录）
     │   ├── search/              # 联网搜索服务（本地 SearXNG + Firecrawl Cloud 正文抓取）
     │   └── corp-egress/         # 内网出口隧道（Mac 侧常驻：本机 SOCKS5 + ssh -R 反投给服务器，见「内网出口」）
@@ -213,15 +216,16 @@ MCP    = 执行（How）    ← 工具函数，执行具体操作
 
 ```
 工具菜单（薄框架）                    媒体库（公开分享资产）
-packages/tools/<id>/tool.json        data/media/<token> + index.json（原子写）
-  → /tools 列表页扫 tool.json         token = 128-bit 随机 → base64url（约 22 字符）
+packages/tools/registry.ts           data/media/<token> + index.json（原子写）
+  → /tools 列表页读 registry           token = 128-bit 随机 → base64url（约 22 字符）
   → /tools/<id> 各工具独立 page        URL 无目录/扩展名/原名，mime 服务端查表
   → /api/tools/<id> 各工具独立 route   GET /m/<token> 公开服务（Range 流式）
 ```
 
+- **工具包 `@app/tools`**（workspace，实现全在包内）：`registry.ts` 静态声明工具菜单元数据（取代旧 `tool.json` 运行时扫描）。每个工具在包内自包含 `client/`（page + components）与 `server/`（API handler），`package.json` 用显式 `exports` 区分 client/server 子路径（**不建混合 barrel**，避免把 node 依赖打进客户端 bundle）。`ai-chat` 只保留 Next.js 必需的路由壳：页面 `export { default } from "@app/tools/<id>/client"`（需要宿主 ConfirmDialog 的用 `ToolsUiProvider` 注入）、API `export const GET/POST/... = <id>Handlers.*`。工具包不反向依赖 ai-chat（无 `@/` import），仅依赖 `@app/shared` 与第三方包；AI 模型能力由 ai-chat 通过 handler 工厂注入（`createReportHandlers(getWorkflowModel)` 等）。
 - **媒体库** `@app/shared/media.js`：`generateToken`（`crypto.randomBytes(16).toString("base64url")`，不可猜测）/ `addMedia`（copyFile + 写索引，token 撞车重生成）/ `addLink`（链接条目：只写索引不落文件，`kind:"url"`+`targetUrl`）/ `getMedia`（isValidToken `^[A-Za-z0-9_-]{16,64}$` 拒绝穿越/注入）/ `listMedia` / `deleteMedia`（硬删文件+索引条目，链接即刻 404；url 类无文件仅删记录）。`MEDIA_DIR` env 可覆盖存储根（测试用）。定位同 capability：webpack cwd=packages/ai-chat（上两级=仓库根）。聊天上传图由 preprocess 按需注册（`kind:"chat-upload"` + `source:"chat-upload:<filename>"` 幂等），file-qr 列表过滤该 kind 不混入。
-- **公开路由** `GET /m/<token>`（`app/m/[token]/route.ts`）：token 查表 → Range 流式（`206`/`416`/`Accept-Ranges`，支持 `bytes=start-end`/`start-`/`-suffix` 后缀 Range——浏览器 PDF 查看器依赖后缀 Range 拿 xref 尾部）、`Cache-Control: public, max-age=31536000, immutable`。`proxy.ts` 豁免 `pathname.startsWith("/m/")`（公开，同 `/tasks/*`）；`proxy.cjs` 转发 `req.url.startsWith('/m/')`（否则落到 site/ 静态 404）。
-- **工具边界**：工具是「确定性单步操作」（上传→转码→二维码），无 AI、无状态机，区别于工作流（AI 驱动多步骤有执行状态）。工具菜单是薄框架——列表页扫 `packages/tools/*/tool.json` 自发现，但每个工具的 page/api 是 ai-chat 里独立静态路由（不做运行时动态 import，保持类型安全）。加工具 = 丢一个 tool.json + 一个 page + 一个 api route。
+- **公开路由** `GET /m/<token>`（`app/m/[token]/route.ts`）：token 查表 → Range 流式（`206`/`416`/`Accept-Ranges`，支持 `bytes=start-end`/`start-`/`-suffix` 后缀 Range——浏览器 PDF 查看器依赖后缀 Range 拿 xref 尾部）、`Cache-Control: public, max-age=31536000, immutable`。`proxy.ts` 豁免 `pathname.startsWith("/m/")`（公开，同 `/tasks/*`）；`proxy.cjs` 转发 `req.url.startsWith('/m/')`（否则落到 site/ 静态 404）。此路由是共享媒体基础设施，留在 ai-chat，不归 file-qr 私有。
+- **工具边界**：工具是「确定性单步操作」（上传→转码→二维码），无 AI、无状态机，区别于工作流（AI 驱动多步骤有执行状态）。工具菜单是薄框架——列表页读 `@app/tools/registry`，每个工具的 page/api 实现在工具包内、ai-chat 只留静态路由委托（不做运行时动态 import，保持类型安全）。加工具 = registry 加一条 + 工具包内加 client/server 模块 + ai-chat 加一个薄 page + 一个薄 api route。
 - **file-qr 工具**：`/api/tools/file-qr`（POST 按 content-type 分流：multipart → 按扩展名分流 `视频(mp4/mov/webm/avi/mkv)→ffmpeg 转 H.264 libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -movflags +faststart`、`图片(png/jpg/jpeg/gif/webp)≤20M`、`PDF≤50M` 直存，MIME 由扩展名查表不信任客户端 content-type；json `{url,title}` → `new URL` 校验 http/https → addLink。返回 `{token,url,title,kind}`，文件类 `url=/m/<token>`、链接类 `url=targetUrl`；GET 列表；DELETE 删）。前端 `/tools/file-qr` 列表入口 + 「新建二维码」弹窗（tab 上传文件/粘贴链接），`window.location.origin` 拼 `/m/<token>`（链接类直接用 targetUrl）并用 `qrcode` 生成二维码（不落盘，确定性可重生成）。临时文件转码后即删。**服务器 ffmpeg**：复用 prod.sh 自动维护的 `data/bin/ffmpeg`（7.0.2-static，含 libx264，PATH 前置），转码直接可用。
 - **server-status 工具**：`/api/tools/server-status`（GET，纯 Node 零外部命令）——CPU（`os.cpus()` 双采样 ~800ms 差值算使用率，含每核）/ 内存（`os.totalmem/freemem`）/ 磁盘（`fs.statfs('/')` 含 inode）/ Swap（Linux `/proc/meminfo`，非 Linux null）/ 负载（`os.loadavg`）/ 网络吞吐（读 Linux `/proc/net/dev` 双采样差值，非 Linux 返回 null 前端隐藏）/ Node 进程 RSS / 系统信息（hostname/platform/arch/Node 版本）。前端 `/tools/server-status` 轮询 5s + 手动刷新，bento 布局：3 张 hero 大卡（CPU/内存/磁盘，`text-4xl` 数字 + 厚进度条 + 每核竖条）+ 5 张次卡（网络/负载/运行时长/Swap/Node 内存）+ 整行系统信息；进度条 <60% 绿 / 60-85% 黄 / ≥85% 红。
 

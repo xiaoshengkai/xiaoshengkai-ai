@@ -66,12 +66,14 @@ export default function MerchantTakeoutPage() {
           >
             返回
           </button>
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground"
-          >
-            <Plus className="w-3.5 h-3.5" /> 创建模拟店铺
-          </button>
+          {stores.length > 0 && (
+            <button
+              onClick={() => setCreateOpen(true)}
+              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground"
+            >
+              <Plus className="w-3.5 h-3.5" /> 创建模拟店铺
+            </button>
+          )}
         </div>
       </div>
 
@@ -87,6 +89,7 @@ export default function MerchantTakeoutPage() {
             stores={stores}
             onOpen={(id) => router.push(`/tools/merchant-takeout/${id}`)}
             onDelete={setDeleteId}
+            onCreate={() => setCreateOpen(true)}
           />
         )}
       </div>

@@ -288,238 +288,244 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
   };
 
   return (
-    <div className="space-y-3">
-      {/* 地图 / 手动降级 */}
-      {loadError ? (
-        <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground space-y-2">
-          <div>⚠️ {loadError}</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="text"
-              value={manualName}
-              onChange={(e) => setManualName(e.target.value)}
-              placeholder="名称（如：中山公园店）"
-              aria-label="名称"
-              className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
-            />
-            <input
-              type="text"
-              value={manualAddress}
-              onChange={(e) => setManualAddress(e.target.value)}
-              placeholder="地址"
-              aria-label="地址"
-              className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
-            />
-            <input
-              type="number"
-              value={manualLng}
-              onChange={(e) => setManualLng(e.target.value)}
-              placeholder="经度 lng"
-              aria-label="经度"
-              className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-            />
-            <input
-              type="number"
-              value={manualLat}
-              onChange={(e) => setManualLat(e.target.value)}
-              placeholder="纬度 lat"
-              aria-label="纬度"
-              className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-            />
-          </div>
-          <button
-            onClick={addManual}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
-          >
-            <Plus className="w-3.5 h-3.5" /> 手动添加候选地址
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") searchPlace();
-              }}
-              placeholder="搜索地址关键词（如：中山公园 / 写字楼 / 地铁站）"
-              aria-label="搜索地址关键词"
-              className="flex-1 px-2 py-1.5 text-sm border-2 border-border bg-card"
-            />
+    <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-3 items-start">
+      {/* 左列：地图 + 当前地址信息 */}
+      <div className="space-y-3 min-w-0">
+        {loadError ? (
+          <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground space-y-2">
+            <div>⚠️ {loadError}</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+                placeholder="名称（如：中山公园店）"
+                aria-label="名称"
+                className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+              />
+              <input
+                type="text"
+                value={manualAddress}
+                onChange={(e) => setManualAddress(e.target.value)}
+                placeholder="地址"
+                aria-label="地址"
+                className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+              />
+              <input
+                type="number"
+                value={manualLng}
+                onChange={(e) => setManualLng(e.target.value)}
+                placeholder="经度 lng"
+                aria-label="经度"
+                className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+              />
+              <input
+                type="number"
+                value={manualLat}
+                onChange={(e) => setManualLat(e.target.value)}
+                placeholder="纬度 lat"
+                aria-label="纬度"
+                className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+              />
+            </div>
             <button
-              onClick={searchPlace}
-              disabled={searching}
+              onClick={addManual}
               className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
             >
-              {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-              搜索
+              <Plus className="w-3.5 h-3.5" /> 手动添加候选地址
             </button>
           </div>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") searchPlace();
+                }}
+                placeholder="搜索地址关键词（如：中山公园 / 写字楼 / 地铁站）"
+                aria-label="搜索地址关键词"
+                className="flex-1 px-3 py-2 text-sm border-2 border-border bg-card"
+              />
+              <button
+                onClick={searchPlace}
+                disabled={searching}
+                className="brutal-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-blue text-white shrink-0"
+              >
+                {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                搜索
+              </button>
+            </div>
 
-          {searchResults.length > 0 && (
-            <ul className="brutal bg-card max-h-48 overflow-auto divide-y-2 divide-border">
-              {searchResults.map((poi, i) => (
-                <li key={poi.id || i}>
-                  <button
-                    onClick={() => pickSearchResult(poi)}
-                    className="w-full text-left px-2 py-1.5 text-xs hover:bg-muted flex items-start gap-2"
-                  >
-                    <Plus className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
-                    <span>
-                      <span className="font-bold block">{poi.name}</span>
-                      <span className="text-muted-foreground">{poi.address}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+            {searchResults.length > 0 && (
+              <ul className="brutal bg-card max-h-56 overflow-auto divide-y-2 divide-border">
+                {searchResults.map((poi, i) => (
+                  <li key={poi.id || i}>
+                    <button
+                      onClick={() => pickSearchResult(poi)}
+                      className="w-full text-left px-3 py-2 text-xs hover:bg-muted flex items-start gap-2"
+                    >
+                      <Plus className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0">
+                        <span className="font-bold block truncate">{poi.name}</span>
+                        <span className="text-muted-foreground block truncate">{poi.address}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-          <div
-            ref={containerRef}
-            className="brutal w-full h-64 bg-muted/30 relative"
-          >
-            {!amap && !loadError && (
-              <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> 地图加载中…
+            <div ref={containerRef} className="brutal w-full h-[360px] lg:h-[520px] bg-muted/30 relative">
+              {!amap && !loadError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-xs text-muted-foreground gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin" /> 地图加载中…
+                </div>
+              )}
+            </div>
+            <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+              <Crosshair className="w-3.5 h-3.5 shrink-0" /> 点击地图任意位置选点，点击标记切换当前编辑的候选地址
+            </div>
+          </>
+        )}
+
+        {/* 当前地址：配送半径 + 周边 POI */}
+        {current && (
+          <div className="brutal bg-card p-3 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5 text-sm font-bold text-foreground">
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span className="truncate">{current.name || "当前候选地址"}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label htmlFor={`${uid}-radius`} className="text-xs text-muted-foreground">配送半径</label>
+                <input
+                  id={`${uid}-radius`}
+                  type="number"
+                  min={0.5}
+                  step={0.5}
+                  value={current.deliveryRadius}
+                  onChange={(e) =>
+                    patchLocation(current.id, {
+                      deliveryRadius: Math.max(0.5, Number(e.target.value) || 0.5),
+                    })
+                  }
+                  className="w-20 px-2 py-1 text-sm font-mono border-2 border-border bg-card"
+                />
+                <span className="text-xs text-muted-foreground">km</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={queryNearbyPoi}
+                disabled={queryingPoi || loadError != null}
+                className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground"
+              >
+                {queryingPoi ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5" />
+                )}
+                查询周边 POI
+              </button>
+              <span className="text-xs text-muted-foreground">
+                {current.deliveryRadius}km · 住宅区 / 写字楼 / 学校 / 商场 / 餐饮
+              </span>
+            </div>
+
+            {current.poiStats && (
+              <div className="grid grid-cols-5 gap-2">
+                {POI_CATEGORIES.map((cat) => (
+                  <div key={cat.code} className="brutal bg-muted/30 p-2 text-center">
+                    <div className="text-lg font-black font-mono text-foreground">
+                      {current.poiStats?.[cat.key] ?? 0}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">{cat.label}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!current.poiStats && !queryingPoi && (
+              <div className="text-[11px] text-muted-foreground">
+                选中地址后会自动统计周边 POI，也可点「查询周边 POI」手动刷新。
+              </div>
+            )}
+
+            {current.poi.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {current.poi.map((p, i) => (
+                  <span key={i} className="brutal-chip px-2 py-0.5 text-[11px] bg-muted/40">
+                    {p}
+                  </span>
+                ))}
               </div>
             )}
           </div>
-          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Crosshair className="w-3.5 h-3.5" /> 点击地图任意位置选点，点击标记切换当前编辑的候选地址
-          </div>
-        </>
-      )}
+        )}
+      </div>
 
-      {/* 候选地址列表 */}
-      {locations.length === 0 ? (
-        <div className="brutal bg-card p-3 text-xs text-muted-foreground">
-          还没有候选地址。搜索关键词或直接在地图上点选以添加。
+      {/* 右列：候选地址列表 */}
+      <div className="min-w-0">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-bold text-foreground">候选地址（{locations.length}）</span>
         </div>
-      ) : (
-        <ul className="space-y-2">
-          {locations.map((loc) => (
-            <li key={loc.id} className="brutal bg-card p-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+        {locations.length === 0 ? (
+          <div className="brutal bg-card p-4 text-xs text-muted-foreground text-center space-y-1.5">
+            <MapPin className="w-5 h-5 mx-auto text-muted-foreground/60" />
+            <p>还没有候选地址</p>
+            <p className="text-muted-foreground/60">搜索关键词或直接在地图上点选以添加</p>
+          </div>
+        ) : (
+          <ul className="space-y-2">
+            {locations.map((loc) => (
+              <li key={loc.id} className={`brutal bg-card p-2.5 ${loc.id === current?.id ? "ring-2 ring-blue" : ""}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        onClick={() => setCurrentId(loc.id)}
+                        className={`text-xs font-bold text-left truncate ${
+                          loc.id === current?.id ? "text-blue" : "text-foreground"
+                        }`}
+                      >
+                        {loc.name || "未命名候选地址"}
+                      </button>
+                      {loc.selected && (
+                        <span className="brutal-chip px-1.5 py-0.5 text-[10px] bg-lime">当前经营地址</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground font-mono mt-0.5 truncate">
+                      {loc.address} · {loc.lng.toFixed(5)}, {loc.lat.toFixed(5)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => setCurrentId(loc.id)}
-                      className={`text-xs font-bold text-left truncate ${
-                        loc.id === current?.id ? "text-blue" : "text-foreground"
-                      }`}
+                      onClick={() => markSelected(loc.id)}
+                      title="设为当前经营地址"
+                      aria-label="设为当前经营地址"
+                      className={`brutal-btn p-1.5 ${loc.selected ? "text-lime" : "text-muted-foreground"}`}
                     >
-                      {loc.name || "未命名候选地址"}
+                      <Star className="w-3.5 h-3.5" fill={loc.selected ? "currentColor" : "none"} />
                     </button>
-                    {loc.selected && (
-                      <span className="brutal-chip px-1.5 py-0.5 text-[10px] bg-lime">当前经营地址</span>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                    {loc.address} · {loc.lng.toFixed(5)}, {loc.lat.toFixed(5)}
+                    <button
+                      onClick={() => removeLocation(loc.id)}
+                      title="删除候选地址"
+                      aria-label="删除候选地址"
+                      className="brutal-btn p-1.5 text-muted-foreground"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() => markSelected(loc.id)}
-                    title="设为当前经营地址"
-                    aria-label="设为当前经营地址"
-                    className={`brutal-btn p-1.5 ${loc.selected ? "text-lime" : "text-muted-foreground"}`}
-                  >
-                    <Star className="w-3.5 h-3.5" fill={loc.selected ? "currentColor" : "none"} />
-                  </button>
-                  <button
-                    onClick={() => removeLocation(loc.id)}
-                    title="删除候选地址"
-                    aria-label="删除候选地址"
-                    className="brutal-btn p-1.5 text-muted-foreground"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* 当前地址：配送半径 + 周边 POI */}
-      {current && (
-        <div className="brutal bg-card p-3 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 text-sm font-bold text-foreground">
-              <MapPin className="w-4 h-4" />
-              {current.name || "当前候选地址"}
-            </div>
-            <div className="flex items-center gap-2">
-              <label htmlFor={`${uid}-radius`} className="text-xs text-muted-foreground">配送半径</label>
-              <input
-                id={`${uid}-radius`}
-                type="number"
-                min={0.5}
-                step={0.5}
-                value={current.deliveryRadius}
-                onChange={(e) =>
-                  patchLocation(current.id, {
-                    deliveryRadius: Math.max(0.5, Number(e.target.value) || 0.5),
-                  })
-                }
-                className="w-20 px-2 py-1 text-sm font-mono border-2 border-border bg-card"
-              />
-              <span className="text-xs text-muted-foreground">km</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={queryNearbyPoi}
-              disabled={queryingPoi || loadError != null}
-              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground"
-            >
-              {queryingPoi ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Search className="w-3.5 h-3.5" />
-              )}
-              查询周边 POI
-            </button>
-            <span className="text-xs text-muted-foreground">
-              {current.deliveryRadius}km · 住宅区 / 写字楼 / 学校 / 商场 / 餐饮
-            </span>
-          </div>
-
-          {current.poiStats && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {POI_CATEGORIES.map((cat) => (
-                <div key={cat.code} className="brutal bg-muted/30 p-2 text-center">
-                  <div className="text-lg font-black font-mono text-foreground">
-                    {current.poiStats?.[cat.key] ?? 0}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">{cat.label}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!current.poiStats && !queryingPoi && (
-            <div className="text-[11px] text-muted-foreground">
-              选中地址后会自动统计周边 POI，也可点「查询周边 POI」手动刷新。
-            </div>
-          )}
-
-          {current.poi.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {current.poi.map((p, i) => (
-                <span key={i} className="brutal-chip px-2 py-0.5 text-[11px] bg-muted/40">
-                  {p}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }

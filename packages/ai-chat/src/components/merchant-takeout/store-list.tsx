@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Trash2 } from "lucide-react";
+import { ArrowRight, Trash2, Store, MapPin, LineChart } from "lucide-react";
 import type { MerchantStore } from "@/lib/merchant-takeout/types";
 import { getReportReadiness } from "@/lib/merchant-takeout/calculate";
 import { STATUS_META, READINESS_TOTAL } from "./meta";
@@ -9,6 +9,7 @@ interface StoreListProps {
   stores: MerchantStore[];
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  onCreate: () => void;
 }
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
@@ -18,13 +19,63 @@ function completeness(store: MerchantStore): number {
   return Math.max(0, Math.round(((READINESS_TOTAL - missing) / READINESS_TOTAL) * 100));
 }
 
-export default function StoreList({ stores, onOpen, onDelete }: StoreListProps) {
+const STEPS = [
+  { icon: Store, label: "选品类" },
+  { icon: MapPin, label: "地图选址" },
+  { icon: LineChart, label: "利润沙盘" },
+] as const;
+
+export default function StoreList({ stores, onOpen, onDelete, onCreate }: StoreListProps) {
   if (stores.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
-        <span className="text-4xl">🏪</span>
-        <p className="text-sm">还没有店铺</p>
-        <p className="text-xs text-muted-foreground/60">点右上角「创建模拟店铺」开始</p>
+      <div className="flex flex-col items-center justify-center h-full py-10">
+        <div className="relative w-full max-w-xl">
+          <div
+            className="absolute -top-3 -left-3 w-16 h-16 bg-blue-soft border-2 border-border hidden sm:block"
+            style={{ boxShadow: "var(--shadow-sm)" }}
+          />
+          <div
+            className="absolute -bottom-3 -right-3 w-14 h-14 bg-pink-soft border-2 border-border hidden sm:block"
+            style={{ boxShadow: "var(--shadow-sm)" }}
+          />
+
+          <div className="brutal bg-card p-8 text-center">
+            <div className="w-16 h-16 mx-auto border-2 border-border bg-yellow-soft flex items-center justify-center mb-4">
+              <Store className="w-8 h-8" />
+            </div>
+            <div className="text-[10px] font-mono tracking-[0.25em] text-muted-foreground mb-2">
+              YOUR FIRST TAKEOUT STORE
+            </div>
+            <h3 className="text-2xl font-black font-heading text-foreground">从一张开店草图开始</h3>
+            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+              10 分钟模拟选址、成本、销量与利润，得到一份可执行的经营可行性判断。
+            </p>
+
+            <div className="flex items-center justify-center gap-2 mt-6 flex-wrap">
+              {STEPS.map((s, i) => (
+                <div key={s.label} className="flex items-center gap-2">
+                  <div className="brutal-chip px-3 py-1.5 text-[11px] bg-card text-foreground">
+                    <s.icon className="w-3.5 h-3.5" />
+                    <span className="text-muted-foreground font-mono">0{i + 1}</span>
+                    {s.label}
+                  </div>
+                  {i < STEPS.length - 1 && <ArrowRight className="w-3.5 h-3.5 text-muted-foreground/50" />}
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={onCreate}
+              className="brutal-btn bg-primary text-primary-foreground px-6 py-3 text-sm font-black mt-8 inline-flex items-center gap-2"
+            >
+              创建第一家模拟店铺 <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <div className="text-[11px] text-muted-foreground mt-5">
+              可得到：启动资金 · 保本单量 · 回本周期 · AI 经营建议
+            </div>
+          </div>
+        </div>
       </div>
     );
   }

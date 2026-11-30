@@ -65,6 +65,9 @@ else
 fi
 [ -d packages/services/search/searxng/searxng-src ] || echo "ℹ️  首次运行将自动 clone+install SearXNG（几分钟）"
 
+# ── 1.5 部署前备份运行数据（先于 stop，防止误删/回滚无据） ──
+bash scripts/backup-data.sh
+
 # ── 2. 质量门禁（先于 stop：更新失败时旧版本继续服务） ──
 npm run test
 npm run typecheck

@@ -42,6 +42,48 @@ export function averageTicket(competitors: Competitor[]): number {
   return tickets.reduce((s, n) => s + n, 0) / tickets.length;
 }
 
+const POI_KEYS = ["residential", "office", "school", "mall", "restaurant"] as const;
+
+/** 周边 POI 五类统计总数（无统计时回退代表地点数量） */
+function poiTotal(loc: MerchantStore["locations"][number] | undefined): number {
+  const ps = loc?.poiStats;
+  if (ps) return POI_KEYS.reduce((s, k) => s + (Number.isFinite(ps[k]) ? ps[k] : 0), 0);
+  return loc?.poi?.length ?? 0;
+}
+
+export interface ConfidenceResult {
+  score: number; // 0~100
+  confidence: "low" | "medium" | "high";
+  suggestions: string[]; // 如何提升可信度
+}
+
+/** 确定性可信度评分：不再交给 AI 自报，按数据完整度打分 */
+export function computeConfidence(store: MerchantStore, hasSources: boolean): ConfidenceResult {
+  let score = 0;
+  const suggestions: string[] = [];
+  const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
+
+  const add = (points: number, ok: boolean, tip: string) => {
+    if (ok) score += points;
+    else suggestions.push(tip);
+  };
+
+  add(10, !!loc && Number.isFinite(loc.lng) && Number.isFinite(loc.lat), "选定一个有效经营地址");
+  const ps = loc?.poiStats;
+  add(15, !!ps && POI_KEYS.every((k) => Number.isFinite(ps[k])), "完成周边 POI 分类统计");
+  const comps = (loc?.competitorList ?? []).filter((c) => c.monthlyOrders > 0);
+  add(25, comps.length >= 3, "至少录入 3 家竞店的月售");
+  add(10, comps.length > 0 && comps.every((c) => c.avgTicket > 0 && c.rating > 0), "补全竞店客单价与评分");
+  add(15, store.products.length > 0 && store.baskets.length > 0, "录入商品与典型购物篮");
+  add(10, store.platformRules.confirmed, "确认淘宝闪购规则");
+  add(5, store.activities.list.length > 0, "配置活动方案");
+  add(5, store.profile.promotionBudgetCap > 0, "设置月推广预算上限");
+  add(5, hasSources, "获取可靠公开资料来源");
+
+  const confidence: ConfidenceResult["confidence"] = score >= 70 ? "high" : score >= 40 ? "medium" : "low";
+  return { score, confidence, suggestions };
+}
+
 /** 确定性基础区间（纯公式，禁止随机/Date.now） */
 export function baseOrderRange(store: MerchantStore): {
   conservative: number;
@@ -78,10 +120,14 @@ export function buildPredictionContext(store: MerchantStore): string {
   const comps = loc?.competitorList ?? [];
   const med = competitorMedian(comps);
   const ticket = averageTicket(comps);
-  const poiCount = loc?.poi?.length ?? 0;
   const radius = loc?.deliveryRadius ?? 0;
   const base = baseOrderRange(store);
   const cap = store.profile.promotionBudgetCap;
+  const ps = loc?.poiStats;
+
+  const poiSummary = ps
+    ? `住宅区 ${ps.residential} / 写字楼 ${ps.office} / 学校 ${ps.school} / 商场 ${ps.mall} / 餐饮 ${ps.restaurant}`
+    : `周边 POI ${loc?.poi?.length ?? 0} 处`;
 
   const compLines =
     comps.length > 0
@@ -109,7 +155,7 @@ export function buildPredictionContext(store: MerchantStore): string {
     `月推广预算上限：${cap > 0 ? `${cap} 元` : "未设置（无上限）"}`,
     `竞店中位数月售：${med}，竞店平均客单价：${ticket} 元`,
     `竞店列表：\n${compLines}`,
-    `周边 POI 数：${poiCount}，配送半径：${radius} km`,
+    `周边 POI（配送半径 ${radius} km）：${poiSummary}`,
     `商品：\n${productLines}`,
     `购物篮：\n${basketLines}`,
     `平台规则：${store.platformRules.platform}，扣点 ${store.platformRules.commissionRate ?? "未知"}`,
@@ -334,7 +380,7 @@ function fallbackInput(store: MerchantStore): SalesPredictionInput {
     basis: ["未获取到可靠公开资料，采用店铺基础数据的确定性估算"],
     sources: [],
     assumptions: ["按四阶段爬坡系数估算自然订单（第1月 40%、第2月 60%、第3月 80%、稳定期 100%）"],
-    missing: ["同城同品类公开订单资料", "竞店实时月售数据"],
+    missing: [],
     phases,
   };
 }
@@ -426,6 +472,8 @@ export async function predictSales(store: MerchantStore): Promise<SalesPredictio
       sources = [];
     }
 
+    const conf = computeConfidence(store, sources.length > 0);
+
     const { getWorkflowModel } = await import("@/lib/core/workflow-model");
     const { generateText } = await import("ai");
 
@@ -440,9 +488,29 @@ export async function predictSales(store: MerchantStore): Promise<SalesPredictio
     });
 
     const parsed = parsePredictionJson(text, store);
-    if (!parsed) return wrap(fallbackInput(store));
-    return wrap(parsed);
+    if (!parsed) {
+      return wrap({
+        ...fallbackInput(store),
+        confidence: conf.confidence,
+        score: conf.score,
+        suggestions: conf.suggestions,
+        missing: conf.suggestions,
+      });
+    }
+    return wrap({
+      ...parsed,
+      confidence: conf.confidence,
+      score: conf.score,
+      suggestions: conf.suggestions,
+    });
   } catch {
-    return wrap(fallbackInput(store));
+    const conf = computeConfidence(store, false);
+    return wrap({
+      ...fallbackInput(store),
+      confidence: conf.confidence,
+      score: conf.score,
+      suggestions: conf.suggestions,
+      missing: conf.suggestions,
+    });
   }
 }

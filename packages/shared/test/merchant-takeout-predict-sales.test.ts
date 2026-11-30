@@ -10,6 +10,7 @@ import {
   applyBaselinePrediction,
   parsePredictionJson,
   sanitizePrediction,
+  computeConfidence,
 } from "../../ai-chat/src/lib/merchant-takeout/predict-sales";
 
 function comp(over: Partial<Competitor> = {}): Competitor {
@@ -89,6 +90,33 @@ test("averageTicket: 计算均值", () => {
 test("averageTicket: 忽略 0 值", () => {
   const comps = [comp({ avgTicket: 0 }), comp({ avgTicket: 20 }), comp({ avgTicket: 40 })];
   assert.equal(averageTicket(comps), 30);
+});
+
+test("computeConfidence: 资料全缺时 low 且给出建议", () => {
+  const store = makeStore();
+  const r = computeConfidence(store, false);
+  assert.equal(r.confidence, "low");
+  assert.ok(r.score < 40);
+  assert.ok(r.suggestions.length > 0);
+});
+
+test("computeConfidence: 地址+POI+3家竞店+菜单+规则齐全时 high", () => {
+  const store = makeStore();
+  store.locations[0] = {
+    ...store.locations[0],
+    lng: 120.1,
+    lat: 30.2,
+    poiStats: { residential: 10, office: 8, school: 3, mall: 2, restaurant: 40 },
+    competitorList: [comp({ monthlyOrders: 100 }), comp({ monthlyOrders: 200 }), comp({ monthlyOrders: 300 })],
+  };
+  store.products = [{ id: "p1", name: "x", price: 20, ingredientCost: 5, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.platformRules = { ...store.platformRules, confirmed: true };
+  store.activities = { list: [{ id: "a1", type: "discount", rate: 0.9, merchantShare: 1 }], stackOrder: ["a1"] };
+  store.profile = { ...store.profile, promotionBudgetCap: 3000 };
+  const r = computeConfidence(store, false);
+  assert.equal(r.confidence, "high");
+  assert.ok(r.score >= 70);
 });
 
 test("baseOrderRange: 无竞店时三档非负且 conservative<=baseline<=optimistic", () => {

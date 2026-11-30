@@ -80,6 +80,18 @@ export interface SalesPrediction {
   assumptions: string[];
   missing: string[];
   phases: SalesPhasePrediction[];
+  score?: number; // 0~100 确定性可信度评分（服务端计算）
+  suggestions?: string[]; // 如何提升可信度
+}
+
+/** 周边 POI 分类统计（配送半径内五类数量） */
+export interface PoiStats {
+  residential: number; // 住宅区
+  office: number; // 写字楼
+  school: number; // 学校
+  mall: number; // 商场
+  restaurant: number; // 餐饮
+  fetchedAt?: number; // 查询时间戳
 }
 
 /** 候选选址（地图搜索 + 点选 + 配送半径 + 周边 POI） */
@@ -90,7 +102,8 @@ export interface StoreLocation {
   lng: number; // 经度
   lat: number; // 纬度
   deliveryRadius: number; // 配送半径（km）
-  poi: string[]; // 周边 POI
+  poi: string[]; // 周边 POI（代表地点名称）
+  poiStats?: PoiStats; // 周边 POI 分类统计
   competitors: string; // 周边竞店说明
   competitorList: Competitor[]; // 结构化竞店卡片
   selected: boolean; // 是否已选定

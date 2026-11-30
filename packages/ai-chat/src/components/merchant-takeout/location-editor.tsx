@@ -2,16 +2,16 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { MapPin, Plus, Search, Trash2, Star, Loader2, Crosshair } from "lucide-react";
-import type { StoreLocation } from "@/lib/merchant-takeout/types";
+import type { PoiStats, StoreLocation } from "@/lib/merchant-takeout/types";
 import { loadAMap } from "./amap-loader";
 import { defaultLocationCosts } from "./location-cost-form";
 
 const POI_CATEGORIES = [
-  { code: "120000", label: "住宅区" },
-  { code: "120200", label: "写字楼" },
-  { code: "141200", label: "学校" },
-  { code: "060100", label: "商场" },
-  { code: "050000", label: "餐饮" },
+  { code: "120000", key: "residential", label: "住宅区" },
+  { code: "120200", key: "office", label: "写字楼" },
+  { code: "141200", key: "school", label: "学校" },
+  { code: "060100", key: "mall", label: "商场" },
+  { code: "050000", key: "restaurant", label: "餐饮" },
 ] as const;
 
 const DEFAULT_CENTER: [number, number] = [121.4737, 31.2304]; // 上海
@@ -212,31 +212,69 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
     setSearchResults([]);
   };
 
-  // ---- 周边 POI 查询 ----
+  // ---- 周边 POI 查询（五类分别按 typecode 查询并计数） ----
   const queryNearbyPoi = () => {
     if (!amap || !current) return;
+    const locId = current.id;
     setQueryingPoi(true);
-    try {
-      const center = [current.lng, current.lat];
-      const radius = Math.max(current.deliveryRadius, 0.1) * 1000;
-      const ps = new amap.PlaceSearch({ pageSize: 50 }); // ponytail: 单页 50 条，够 MVP 用
-      ps.searchNearBy("", center, radius, (status: string, result: any) => {
+    const center = [current.lng, current.lat];
+    const radius = Math.max(current.deliveryRadius, 0.1) * 1000;
+    const stats: PoiStats = {
+      residential: 0,
+      office: 0,
+      school: 0,
+      mall: 0,
+      restaurant: 0,
+      fetchedAt: Date.now(),
+    };
+    const names: string[] = [];
+    let done = 0;
+    let finished = false;
+    // 兜底：任一回调不返回也不让 loading 卡死
+    const timer = window.setTimeout(() => {
+      if (!finished) {
+        finished = true;
         setQueryingPoi(false);
-        if (status !== "complete" || !result.poiList?.pois) return;
-        const names: string[] = [];
-        for (const p of result.poiList.pois) {
-          const t: string = p.type || "";
-          const cat = POI_CATEGORIES.find(
-            (c) => t.split(";").includes(c.code) || t.startsWith(c.code),
-          );
-          if (cat && p.name) names.push(`${cat.label}·${p.name}`);
-        }
-        if (names.length) patchLocation(current.id, { poi: names.slice(0, 100) });
-      });
-    } catch {
-      setQueryingPoi(false);
-    }
+        patchLocation(locId, { poiStats: stats });
+      }
+    }, 10000);
+
+    const settle = () => {
+      done += 1;
+      if (done >= POI_CATEGORIES.length && !finished) {
+        finished = true;
+        window.clearTimeout(timer);
+        setQueryingPoi(false);
+        patchLocation(locId, { poi: names.slice(0, 30), poiStats: stats });
+      }
+    };
+
+    POI_CATEGORIES.forEach((cat) => {
+      try {
+        const ps = new amap.PlaceSearch({ type: cat.code, pageSize: 50 });
+        ps.searchNearBy("", center, radius, (status: string, result: any) => {
+          const pois = status === "complete" && result?.poiList?.pois ? result.poiList.pois : [];
+          stats[cat.key] = pois.length;
+          for (const p of pois.slice(0, 6)) if (p.name) names.push(`${cat.label}·${p.name}`);
+          settle();
+        });
+      } catch {
+        settle();
+      }
+    });
   };
+
+  // ---- 选址或配送半径变化后自动查询 POI（防抖） ----
+  const lastPoiKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (!amap || !current || loadError) return;
+    const key = `${current.id}:${current.deliveryRadius}`;
+    if (lastPoiKeyRef.current === key) return;
+    lastPoiKeyRef.current = key;
+    const t = window.setTimeout(() => queryNearbyPoi(), 400);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [amap, currentId, current?.deliveryRadius, loadError]);
 
   const addManual = () => {
     const lng = Number(manualLng);
@@ -448,9 +486,28 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
               查询周边 POI
             </button>
             <span className="text-xs text-muted-foreground">
-              住宅区 / 写字楼 / 学校 / 商场 / 餐饮
+              {current.deliveryRadius}km · 住宅区 / 写字楼 / 学校 / 商场 / 餐饮
             </span>
           </div>
+
+          {current.poiStats && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {POI_CATEGORIES.map((cat) => (
+                <div key={cat.code} className="brutal bg-muted/30 p-2 text-center">
+                  <div className="text-lg font-black font-mono text-foreground">
+                    {current.poiStats?.[cat.key] ?? 0}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">{cat.label}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!current.poiStats && !queryingPoi && (
+            <div className="text-[11px] text-muted-foreground">
+              选中地址后会自动统计周边 POI，也可点「查询周边 POI」手动刷新。
+            </div>
+          )}
 
           {current.poi.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

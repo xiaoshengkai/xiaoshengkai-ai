@@ -121,9 +121,26 @@ export default function SalesPredictionPanel({ store, onUpdate }: SalesPredictio
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-bold text-foreground">预测结果</div>
             {conf && (
-              <span className={`brutal-chip px-2 py-0.5 text-[11px] ${conf.cls}`}>可信度：{conf.label}</span>
+              <span className={`brutal-chip px-2 py-0.5 text-[11px] ${conf.cls}`}>
+                可信度：{conf.label}
+                {typeof prediction.score === "number" ? `（${prediction.score}/100）` : ""}
+              </span>
             )}
           </div>
+
+          {prediction.suggestions && prediction.suggestions.length > 0 && (
+            <div className="brutal bg-muted/40 p-3">
+              <div className="text-xs font-bold text-foreground mb-1.5">如何提高可信度</div>
+              <ul className="space-y-1">
+                {prediction.suggestions.map((s, i) => (
+                  <li key={i} className="text-xs text-muted-foreground flex gap-1.5">
+                    <span className="text-foreground">·</span>
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="overflow-x-auto border-2 border-border">
             <table className="w-full text-xs text-left">

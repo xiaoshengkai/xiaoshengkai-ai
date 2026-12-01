@@ -15,6 +15,7 @@ import type {
   TaxBaseKind,
   OneTimeCosts,
   MonthlyFixedCosts,
+  LocationCosts,
 } from "./types";
 
 export interface BasketResult {
@@ -215,6 +216,26 @@ function taxBaseValue(
     default:
       return customBase;
   }
+}
+
+export interface LocationMonthlyCosts {
+  monthlyRent: number;
+  monthlyWater: number;
+  monthlyElectricity: number;
+  monthlyGas: number;
+  utilities: number;
+  venueMonthlyTotal: number;
+}
+
+/** 候选地址场地月成本：月租金(年租/12) + 水电燃气 + 月物业费。单一公式真源，供表单汇总与成本带入共用。 */
+export function calculateLocationMonthlyCosts(costs: LocationCosts): LocationMonthlyCosts {
+  const monthlyRent = (costs.annualRent || 0) / 12;
+  const monthlyWater = (costs.waterPrice || 0) * (costs.waterUsage || 0);
+  const monthlyElectricity = (costs.electricityPrice || 0) * (costs.electricityUsage || 0);
+  const monthlyGas = (costs.gasPrice || 0) * (costs.gasUsage || 0);
+  const utilities = monthlyWater + monthlyElectricity + monthlyGas;
+  const venueMonthlyTotal = monthlyRent + utilities + (costs.propertyFee || 0);
+  return { monthlyRent, monthlyWater, monthlyElectricity, monthlyGas, utilities, venueMonthlyTotal };
 }
 
 export function buildPhases(store: MerchantStore): SimulationPhase[] {

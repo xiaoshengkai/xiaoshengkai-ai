@@ -9,10 +9,13 @@ import { z } from "zod";
 import type { AiReport, AiReportRisk, AiReportRecommendation, MerchantStore } from "./types";
 import { calculateSimulation, buildPhases } from "./calculate";
 import type { GetWorkflowModel } from "./model";
+import { formatFixed2 } from "./numbers";
 
 const fmt = (n: number) =>
   `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 const fmtSigned = (n: number) => `${n >= 0 ? "+" : ""}${fmt(n)}`;
+const fmtMoney = formatFixed2;
+const fmtSignedMoney = (n: number) => `${n >= 0 ? "+" : ""}${formatFixed2(n)}`;
 
 /**
  * 用确定性测算结果拼装中文提示词上下文（纯函数，不调 AI）。
@@ -24,33 +27,33 @@ export function buildReportContext(store: MerchantStore): string {
 
   const lines: string[] = [];
   lines.push(`【店铺画像】品类=${p.category || "未填写"}，阶段=${p.stage}，城市=${p.city || "未填写"}`);
-  lines.push(`可投入资金=¥${fmt(p.availableCapital)}，预留周转金=¥${fmt(p.workingCapital)}，目标月净利润=¥${fmt(p.targetNetProfit)}`);
+  lines.push(`可投入资金=¥${fmtMoney(p.availableCapital)}，预留周转金=¥${fmtMoney(p.workingCapital)}，目标月净利润=¥${fmtMoney(p.targetNetProfit)}`);
   lines.push(`经营经验=${p.experience || "未填写"}，风险提示=${p.riskNotes || "未填写"}`);
 
-  lines.push(`【一次性投入总额】¥${fmt(sim.totalOneTimeCosts)}（押金可回收不计入）`);
+  lines.push(`【一次性投入总额】¥${fmtMoney(sim.totalOneTimeCosts)}（押金可回收不计入）`);
 
   const fixed = store.costs.monthlyFixed;
   const fixedSum = fixed.rent + fixed.utilities + fixed.property + fixed.network + fixed.garbage + fixed.other;
-  lines.push(`【月固定成本】合计 ¥${fmt(fixedSum)}（房租 ¥${fmt(fixed.rent)}、水电气 ¥${fmt(fixed.utilities)}、物业 ¥${fmt(fixed.property)}、网络 ¥${fmt(fixed.network)}、垃圾 ¥${fmt(fixed.garbage)}、其他 ¥${fmt(fixed.other)}）`);
+  lines.push(`【月固定成本】合计 ¥${fmtMoney(fixedSum)}（房租 ¥${fmtMoney(fixed.rent)}、水电气 ¥${fmtMoney(fixed.utilities)}、物业 ¥${fmtMoney(fixed.property)}、网络 ¥${fmtMoney(fixed.network)}、垃圾 ¥${fmtMoney(fixed.garbage)}、其他 ¥${fmtMoney(fixed.other)}）`);
   const baseStaff = store.staffing.base.reduce((s, m) => s + m.count * m.monthlySalary, 0);
-  lines.push(`【阶梯人工】基础人工 ¥${fmt(baseStaff)}/月，增员档位：${store.staffing.tiers.length === 0 ? "无" : store.staffing.tiers.map((t) => `≥${t.minMonthlyOrders}单 加 ¥${fmt(t.members.reduce((s, m) => s + m.count * m.monthlySalary, 0))}`).join("；")}`);
+  lines.push(`【阶梯人工】基础人工 ¥${fmtMoney(baseStaff)}/月，增员档位：${store.staffing.tiers.length === 0 ? "无" : store.staffing.tiers.map((t) => `≥${t.minMonthlyOrders}单 加 ¥${fmtMoney(t.members.reduce((s, m) => s + m.count * m.monthlySalary, 0))}`).join("；")}`);
 
   const avg = sim.months[0]?.result.avgContribution ?? 0;
-  lines.push(`【平均单笔贡献利润】¥${fmt(avg)}/单`);
+  lines.push(`【平均单笔贡献利润】¥${fmtMoney(avg)}/单`);
 
   lines.push(`【各阶段推演】（第1/2/3月 + 稳定期）`);
   sim.months.forEach((m, i) => {
     const r = m.result;
     lines.push(
-      `${m.label}：订单量=${fmt(r.totalOrders)}，营业额=¥${fmt(r.grossRevenue)}，结算收入=¥${fmt(r.settlementRevenue)}，` +
-        `税后净利润=¥${fmtSigned(r.netProfit)}，净利润率=${fmt(r.netProfitMargin * 100)}%，保本单量=${r.breakevenOrders === null ? "无法保本" : fmt(r.breakevenOrders)}，` +
-        `活动订单增量=${r.activityIncrementalOrders === null ? "无活动" : fmt(r.activityIncrementalOrders)}，现金余额=¥${fmt(sim.cumulativeCash[i])}`,
+      `${m.label}：订单量=${fmt(r.totalOrders)}，营业额=¥${fmtMoney(r.grossRevenue)}，结算收入=¥${fmtMoney(r.settlementRevenue)}，` +
+        `税后净利润=¥${fmtSignedMoney(r.netProfit)}，净利润率=${fmt(r.netProfitMargin * 100)}%，保本单量=${r.breakevenOrders === null ? "无法保本" : fmt(r.breakevenOrders)}，` +
+        `活动订单增量=${r.activityIncrementalOrders === null ? "无活动" : fmt(r.activityIncrementalOrders)}，现金余额=¥${fmtMoney(sim.cumulativeCash[i])}`,
     );
   });
 
-  lines.push(`【成本明细（稳定期）】食材=¥${fmt(sim.months[sim.months.length - 1]?.result.foodCost ?? 0)}，包装=¥${fmt(sim.months[sim.months.length - 1]?.result.packagingCost ?? 0)}，损耗=¥${fmt(sim.months[sim.months.length - 1]?.result.lossCost ?? 0)}，平台扣点=¥${fmt(sim.months[sim.months.length - 1]?.result.commissionCost ?? 0)}，商家优惠=¥${fmt(sim.months[sim.months.length - 1]?.result.merchantDiscountCost ?? 0)}，订单损失=¥${fmt(sim.months[sim.months.length - 1]?.result.orderLossCost ?? 0)}`);
+  lines.push(`【成本明细（稳定期）】食材=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.foodCost ?? 0)}，包装=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.packagingCost ?? 0)}，损耗=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.lossCost ?? 0)}，平台扣点=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.commissionCost ?? 0)}，商家优惠=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.orderLossCost ?? 0)}`);
 
-  lines.push(`【现金流最低点】¥${fmt(sim.minCash)}`);
+  lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
   lines.push(`【回本周期】${sim.paybackMonths === null ? "四个阶段内未回本" : `第 ${sim.paybackMonths} 个月回本`}`);
 
   return lines.join("\n");

@@ -5,10 +5,12 @@ import { FileText, Loader2, AlertTriangle, CheckCircle2, Info } from "lucide-rea
 import type { AiReport, MerchantStore } from "../../lib/types";
 import { calculateSimulation, buildPhases } from "../../lib/calculate";
 import { BASE } from "../../../client/base";
+import { formatFixed2 } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 
 const fmt = (n: number) =>
   `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+const fmtMoney = formatFixed2;
 
 const FEASIBILITY_META: Record<AiReport["feasibility"], { label: string; accent: string }> = {
   较可行: { label: "较可行", accent: "bg-lime-soft" },
@@ -36,7 +38,7 @@ function CompactMetrics({ store }: { store: MerchantStore }) {
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">启动投入</div>
-        <div className="text-sm font-black font-mono">¥ {fmt(sim.totalOneTimeCosts)}</div>
+        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.totalOneTimeCosts)}</div>
       </div>
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">保本单量</div>
@@ -49,12 +51,12 @@ function CompactMetrics({ store }: { store: MerchantStore }) {
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">基准月净利润</div>
         <div className="text-sm font-black font-mono">
-          {stable ? `${stable.netProfit >= 0 ? "+" : ""}¥ ${fmt(stable.netProfit)}` : "—"}
+          {stable ? `${stable.netProfit >= 0 ? "+" : ""}¥ ${fmtMoney(stable.netProfit)}` : "—"}
         </div>
       </div>
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">现金最低点</div>
-        <div className="text-sm font-black font-mono">¥ {fmt(sim.minCash)}</div>
+        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.minCash)}</div>
       </div>
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">回本周期</div>

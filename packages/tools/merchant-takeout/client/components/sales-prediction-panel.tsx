@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 import type { MerchantStore, SalesPrediction, SalesPhasePrediction } from "../../lib/types";
 import { BASE } from "../../../client/base";
+import { formatMoney, roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 
 const PHASE_LABELS: Record<number, string> = { 1: "第1月", 2: "第2月", 3: "第3月", 4: "稳定期" };
@@ -98,9 +99,14 @@ export default function SalesPredictionPanel({ store, onUpdate }: SalesPredictio
           id={`${uid}-cap`}
           type="number"
           min={0}
+          step={0.01}
           value={Number.isFinite(store.profile.promotionBudgetCap) ? store.profile.promotionBudgetCap : 0}
           onChange={(e) => {
             const v = e.target.value === "" ? 0 : Number(e.target.value);
+            onUpdate({ ...store, profile: { ...store.profile, promotionBudgetCap: v } });
+          }}
+          onBlur={(e) => {
+            const v = roundMoney(e.target.value === "" ? 0 : Number(e.target.value));
             onUpdate({ ...store, profile: { ...store.profile, promotionBudgetCap: v } });
           }}
           className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
@@ -164,7 +170,7 @@ export default function SalesPredictionPanel({ store, onUpdate }: SalesPredictio
                       <td className="px-2 py-1.5 font-mono">{fmt(p.conservative)}</td>
                       <td className="px-2 py-1.5 font-mono font-bold">{fmt(p.baseline)}</td>
                       <td className="px-2 py-1.5 font-mono">{fmt(p.optimistic)}</td>
-                      <td className="px-2 py-1.5 font-mono">{fmt(p.promotionBudget)}</td>
+                      <td className="px-2 py-1.5 font-mono">{formatMoney(p.promotionBudget)}</td>
                       <td className="px-2 py-1.5 font-mono">{fmt(p.promotionOrders)}</td>
                       <td className="px-2 py-1.5 font-mono">
                         {p.promotionOrders > 0 ? `${acq.toFixed(2)} 元/单` : "—"}

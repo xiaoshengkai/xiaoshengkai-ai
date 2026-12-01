@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
-import type { MerchantStore } from "../merchant-takeout/lib/types";
+import type { LocationCosts, MerchantStore } from "../merchant-takeout/lib/types";
 import {
   calculateBasket,
   calculateMonth,
   calculateSimulation,
+  calculateLocationMonthlyCosts,
   getReportReadiness,
 } from "../merchant-takeout/lib/calculate";
 
@@ -446,4 +447,35 @@ test("月度指标：营业额/结算收入/各项成本/活动订单增量", ()
   const withActivity = calculateMonth(store, { naturalOrders: 100, promotionOrders: 0, promotionBudget: 0, activities: store.activities });
   assert.equal(withActivity.merchantDiscountCost, 400);
   assert.ok(withActivity.activityIncrementalOrders !== null && withActivity.activityIncrementalOrders > 0);
+});
+
+test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真源", () => {
+  const costs: LocationCosts = {
+    annualRent: 120000,
+    deposit: 0,
+    depositRefundable: true,
+    transferFee: 0,
+    propertyFee: 800,
+    agencyFee: 0,
+    renovation: 0,
+    waterPrice: 4.5,
+    waterUsage: 20,
+    electricityPrice: 1.2,
+    electricityUsage: 1000,
+    gasPrice: 3,
+    gasUsage: 50,
+    area: 0,
+    floor: "",
+    pickupConvenience: "",
+    conditions: "",
+  };
+
+  const r = calculateLocationMonthlyCosts(costs);
+
+  assert.equal(r.monthlyRent, 10000);
+  assert.equal(r.monthlyWater, 90);
+  assert.equal(r.monthlyElectricity, 1200);
+  assert.equal(r.monthlyGas, 150);
+  assert.equal(r.utilities, 1440);
+  assert.equal(r.venueMonthlyTotal, 12240);
 });

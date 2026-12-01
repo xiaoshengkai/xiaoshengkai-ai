@@ -22,6 +22,7 @@ import {
 import type { MerchantStore } from "../../lib/types";
 import { getReportReadiness } from "../../lib/calculate";
 import { BASE } from "../../../client/base";
+import { formatMoney } from "../../lib/numbers";
 import { STATUS_META, READINESS_TOTAL } from "./meta";
 import { useAutoSave } from "./use-auto-save";
 import LocationEditor from "./location-editor";
@@ -38,13 +39,11 @@ import SimulationDashboard from "./simulation-dashboard";
 import ReportView from "./report-view";
 import SnapshotPanel from "./snapshot-panel";
 
-const fmtMoney = (n: number) => `¥ ${n.toLocaleString("zh-CN")}`;
-
 function Metric({ label, value }: { label: string; value: number }) {
   return (
     <div className="brutal bg-card p-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="text-xl font-black text-foreground font-mono mt-1">{fmtMoney(value)}</div>
+      <div className="text-xl font-black text-foreground font-mono mt-1">{formatMoney(value)}</div>
     </div>
   );
 }

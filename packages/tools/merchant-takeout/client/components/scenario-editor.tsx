@@ -11,6 +11,7 @@ import type {
   TaxBaseKind,
 } from "../../lib/types";
 import ActivityEditor from "./activity-editor";
+import { formatMoney, roundMoney } from "../../lib/numbers";
 
 const PHASE_META = [
   { monthIndex: 1, label: "第1月" },
@@ -26,7 +27,7 @@ const TAX_BASE_LABELS: Record<TaxBaseKind, string> = {
   custom: "自定义金额",
 };
 
-const fmt = (n: number) => `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN")}`;
+const fmt = formatMoney;
 
 interface ScenarioEditorProps {
   sales: SalesPhase[];
@@ -87,8 +88,10 @@ function PhaseCard({
             id={`${uid}-budget`}
             type="number"
             min={0}
+            step={0.01}
             value={Number.isFinite(phase.promotionBudget) ? phase.promotionBudget : 0}
             onChange={(e) => patch({ promotionBudget: e.target.value === "" ? 0 : Number(e.target.value) })}
+            onBlur={(e) => patch({ promotionBudget: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
             className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
           />
         </div>
@@ -192,9 +195,13 @@ export default function ScenarioEditor({ sales, loss, tax, sweep, activities, on
               id={`${uid}-lossAmount`}
               type="number"
               min={0}
+              step={0.01}
               value={num(loss.lossAmountPerOrder)}
               onChange={(e) =>
                 onChange({ loss: { ...loss, lossAmountPerOrder: e.target.value === "" ? 0 : Number(e.target.value) } })
+              }
+              onBlur={(e) =>
+                onChange({ loss: { ...loss, lossAmountPerOrder: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) } })
               }
               className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
             />
@@ -251,9 +258,13 @@ export default function ScenarioEditor({ sales, loss, tax, sweep, activities, on
               id={`${uid}-customBase`}
               type="number"
               min={0}
+              step={0.01}
               value={num(tax.customBase ?? 0)}
               onChange={(e) =>
                 onChange({ tax: { ...tax, customBase: e.target.value === "" ? 0 : Number(e.target.value) } })
+              }
+              onBlur={(e) =>
+                onChange({ tax: { ...tax, customBase: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) } })
               }
               className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
             />

@@ -3,9 +3,8 @@
 import { useId } from "react";
 import { MapPin } from "lucide-react";
 import type { OneTimeCosts, MonthlyFixedCosts, StoreCosts, StoreLocation } from "../../lib/types";
-
-const fmt = (n: number) =>
-  `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+import { formatMoney, roundMoney } from "../../lib/numbers";
+import { calculateLocationMonthlyCosts } from "../../lib/calculate";
 
 function NumField({
   label,
@@ -24,8 +23,10 @@ function NumField({
         id={id}
         type="number"
         min={0}
+        step={0.01}
         value={Number.isFinite(value) ? value : 0}
         onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+        onBlur={(e) => onChange(roundMoney(e.target.value === "" ? 0 : Number(e.target.value)))}
         placeholder="0"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
       />
@@ -47,12 +48,8 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
 
   const applyFromLocation = () => {
     if (!selectedLocation) return;
-    const c = selectedLocation.costs;
-    const utilities =
-      (c.waterPrice || 0) * (c.waterUsage || 0) +
-      (c.electricityPrice || 0) * (c.electricityUsage || 0) +
-      (c.gasPrice || 0) * (c.gasUsage || 0);
-    setMonthly({ rent: (c.annualRent || 0) / 12, utilities });
+    const r = calculateLocationMonthlyCosts(selectedLocation.costs);
+    setMonthly({ rent: r.monthlyRent, utilities: r.utilities, property: selectedLocation.costs.propertyFee || 0 });
   };
 
   const oneTimeFields: { key: keyof OneTimeCosts; label: string }[] = [
@@ -92,7 +89,7 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
             onClick={applyFromLocation}
             className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
           >
-            从选中地址带入租金与水电
+            从选中地址带入租金、水电与物业
           </button>
           <div className="text-[11px] text-muted-foreground">
             带入后仍可手动修改，避免地址成本重复维护
@@ -122,7 +119,7 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
           <div className="text-[11px] text-muted-foreground">
             押金到期可回收，不计入一次性投入，也不摊入月利润
           </div>
-          <div className="text-xs font-mono font-bold shrink-0">合计 {fmt(oneTimeTotal)}</div>
+          <div className="text-xs font-mono font-bold shrink-0">合计 {formatMoney(oneTimeTotal)}</div>
         </div>
       </div>
 
@@ -141,7 +138,7 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
         </div>
         <div className="flex items-start justify-between gap-3 mt-2">
           <div className="text-[11px] text-muted-foreground">人工成本由「人员与用工」模块统一维护，此处不含人工</div>
-          <div className="text-xs font-mono font-bold shrink-0">合计 {fmt(monthlyTotal)}</div>
+          <div className="text-xs font-mono font-bold shrink-0">合计 {formatMoney(monthlyTotal)}</div>
         </div>
       </div>
     </div>

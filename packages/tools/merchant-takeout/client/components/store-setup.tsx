@@ -6,6 +6,7 @@ import { BASE } from "../../../client/base";
 import { toast } from "sonner";
 import { X, ArrowRight, ArrowLeft, Loader2 } from "lucide-react";
 import type { MerchantStore, StoreStage } from "../../lib/types";
+import { roundMoney } from "../../lib/numbers";
 import { CATEGORIES, STAGE_LABELS } from "./meta";
 
 interface StoreSetupProps {
@@ -59,8 +60,14 @@ function MoneyInput({
         id={id}
         type="number"
         min={0}
+        step={0.01}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={(e) => {
+          const raw = e.target.value;
+          if (raw.trim() === "") return;
+          onChange(roundMoney(Number(raw)).toString());
+        }}
         placeholder="0"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border"
       />

@@ -2,6 +2,8 @@
 
 import { useId } from "react";
 import type { LocationCosts, StoreLocation } from "../../lib/types";
+import { formatMoney, roundMoney } from "../../lib/numbers";
+import { calculateLocationMonthlyCosts } from "../../lib/calculate";
 import CompetitorEditor from "./competitor-editor";
 
 /** 零值 LocationCosts，新增候选地址时使用 */
@@ -37,13 +39,16 @@ function NumField({
   unit,
   value,
   onChange,
+  money,
 }: {
   label: string;
   unit?: string;
   value: number;
   onChange: (v: number) => void;
+  money?: boolean;
 }) {
   const id = useId();
+  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
     <div>
       <label htmlFor={id} className="text-xs text-muted-foreground block mb-1">
@@ -54,8 +59,10 @@ function NumField({
         id={id}
         type="number"
         min={0}
+        step={money ? 0.01 : undefined}
         value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+        onChange={(e) => onChange(toNum(e.target.value))}
+        onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
         placeholder="0"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
       />
@@ -87,18 +94,15 @@ function TextField({
   );
 }
 
-const fmt = (n: number) => `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+const fmt = formatMoney;
 
 export default function LocationCostForm({ location, onChange }: LocationCostFormProps) {
   const c = location.costs;
   const competitorsId = useId();
   const set = (patch: Partial<LocationCosts>) => onChange({ costs: { ...c, ...patch } });
 
-  const monthlyRent = (c.annualRent || 0) / 12;
-  const monthlyWater = (c.waterPrice || 0) * (c.waterUsage || 0);
-  const monthlyElectricity = (c.electricityPrice || 0) * (c.electricityUsage || 0);
-  const monthlyGas = (c.gasPrice || 0) * (c.gasUsage || 0);
-  const monthlyTotal = monthlyRent + monthlyWater + monthlyElectricity + monthlyGas;
+  const { monthlyRent, monthlyWater, monthlyElectricity, monthlyGas, utilities, venueMonthlyTotal } =
+    calculateLocationMonthlyCosts(c);
 
   return (
     <div className="space-y-3">
@@ -106,12 +110,12 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">租金与押金</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <NumField label="年租金" unit="元" value={c.annualRent} onChange={(v) => set({ annualRent: v })} />
-          <NumField label="押金" unit="元" value={c.deposit} onChange={(v) => set({ deposit: v })} />
-          <NumField label="转让费" unit="元" value={c.transferFee} onChange={(v) => set({ transferFee: v })} />
-          <NumField label="中介费" unit="元" value={c.agencyFee} onChange={(v) => set({ agencyFee: v })} />
-          <NumField label="月物业费" unit="元" value={c.propertyFee} onChange={(v) => set({ propertyFee: v })} />
-          <NumField label="装修预计" unit="元" value={c.renovation} onChange={(v) => set({ renovation: v })} />
+          <NumField label="年租金" unit="元" value={c.annualRent} onChange={(v) => set({ annualRent: v })} money />
+          <NumField label="押金" unit="元" value={c.deposit} onChange={(v) => set({ deposit: v })} money />
+          <NumField label="转让费" unit="元" value={c.transferFee} onChange={(v) => set({ transferFee: v })} money />
+          <NumField label="中介费" unit="元" value={c.agencyFee} onChange={(v) => set({ agencyFee: v })} money />
+          <NumField label="月物业费" unit="元" value={c.propertyFee} onChange={(v) => set({ propertyFee: v })} money />
+          <NumField label="装修预计" unit="元" value={c.renovation} onChange={(v) => set({ renovation: v })} money />
         </div>
         <label className="flex items-center gap-2 mt-2 text-xs text-muted-foreground cursor-pointer">
           <input
@@ -128,11 +132,11 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">水电气</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <NumField label="水费单价" unit="元/吨" value={c.waterPrice} onChange={(v) => set({ waterPrice: v })} />
+          <NumField label="水费单价" unit="元/吨" value={c.waterPrice} onChange={(v) => set({ waterPrice: v })} money />
           <NumField label="月用水量" unit="吨" value={c.waterUsage} onChange={(v) => set({ waterUsage: v })} />
-          <NumField label="电费单价" unit="元/度" value={c.electricityPrice} onChange={(v) => set({ electricityPrice: v })} />
+          <NumField label="电费单价" unit="元/度" value={c.electricityPrice} onChange={(v) => set({ electricityPrice: v })} money />
           <NumField label="月用电量" unit="度" value={c.electricityUsage} onChange={(v) => set({ electricityUsage: v })} />
-          <NumField label="燃气单价" unit="元/m³" value={c.gasPrice} onChange={(v) => set({ gasPrice: v })} />
+          <NumField label="燃气单价" unit="元/m³" value={c.gasPrice} onChange={(v) => set({ gasPrice: v })} money />
           <NumField label="月用气量" unit="m³" value={c.gasUsage} onChange={(v) => set({ gasUsage: v })} />
         </div>
       </div>
@@ -181,9 +185,11 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
         <div className="flex justify-between"><span>月水费</span><span>{fmt(monthlyWater)}</span></div>
         <div className="flex justify-between"><span>月电费</span><span>{fmt(monthlyElectricity)}</span></div>
         <div className="flex justify-between"><span>月燃气费</span><span>{fmt(monthlyGas)}</span></div>
+        <div className="flex justify-between"><span>水电燃气月合计</span><span>{fmt(utilities)}</span></div>
+        <div className="flex justify-between"><span>月物业费</span><span>{fmt(c.propertyFee)}</span></div>
         <div className="flex justify-between border-t-2 border-border pt-1 font-bold">
-          <span>水电燃气月合计</span>
-          <span>{fmt(monthlyTotal)}</span>
+          <span>场地月成本合计</span>
+          <span>{fmt(venueMonthlyTotal)}</span>
         </div>
       </div>
     </div>

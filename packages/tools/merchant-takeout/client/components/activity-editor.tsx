@@ -2,14 +2,12 @@
 
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { StoreActivities, StoreActivity } from "../../lib/types";
+import { formatMoney, roundMoney } from "../../lib/numbers";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
-
-const fmt = (n: number) =>
-  `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 
 const TYPE_LABELS: Record<StoreActivity["type"], string> = {
   discount: "折扣",
@@ -26,8 +24,8 @@ function newActivity(type: StoreActivity["type"], id = uid()): StoreActivity {
 /** 每行的效果速览 */
 function glance(a: StoreActivity): string {
   if (a.type === "discount") return `折后 ${(a.rate * 100).toFixed(0)}%`;
-  if (a.type === "fullReduction") return `满 ${fmt(a.threshold)} 减 ${fmt(a.reduction)}`;
-  return `${fmt(a.amount)} 红包`;
+  if (a.type === "fullReduction") return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(a.reduction)}`;
+  return `${formatMoney(a.amount)} 红包`;
 }
 
 interface ActivityEditorProps {
@@ -129,7 +127,9 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                         type="number"
                         min={0}
                         value={Number.isFinite(a.threshold) ? a.threshold : 0}
+                        step={0.01}
                         onChange={(e) => patch(a.id, { threshold: e.target.value === "" ? 0 : Number(e.target.value) })}
+                        onBlur={(e) => patch(a.id, { threshold: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
                         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
                       />
                     </div>
@@ -140,7 +140,9 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                         type="number"
                         min={0}
                         value={Number.isFinite(a.reduction) ? a.reduction : 0}
+                        step={0.01}
                         onChange={(e) => patch(a.id, { reduction: e.target.value === "" ? 0 : Number(e.target.value) })}
+                        onBlur={(e) => patch(a.id, { reduction: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
                         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
                       />
                     </div>
@@ -154,7 +156,9 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                       type="number"
                       min={0}
                       value={Number.isFinite(a.amount) ? a.amount : 0}
+                      step={0.01}
                       onChange={(e) => patch(a.id, { amount: e.target.value === "" ? 0 : Number(e.target.value) })}
+                      onBlur={(e) => patch(a.id, { amount: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
                       className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
                     />
                   </div>

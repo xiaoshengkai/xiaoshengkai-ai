@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { BASE } from "../../../client/base";
 import type { CommissionBase, PlatformRules } from "../../lib/types";
 import { COMMISSION_BASE_LABELS, describeRuleSource } from "../../lib/platform";
+import { roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 
 const fmtPct = (v?: number) => (Number.isFinite(v) ? (v as number) * 100 : 0);
@@ -15,20 +16,25 @@ function NumInput({
   value,
   onChange,
   suffix,
+  money,
 }: {
   id?: string;
   value: number;
   onChange: (v: number) => void;
   suffix?: string;
+  money?: boolean;
 }) {
+  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
     <div className="flex items-center gap-1.5">
       <input
         id={id}
         type="number"
         min={0}
+        step={money ? 0.01 : undefined}
         value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+        onChange={(e) => onChange(toNum(e.target.value))}
+        onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
         placeholder="0"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
       />
@@ -96,15 +102,15 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         </div>
         <div>
           <label htmlFor={`${uid}-fixed`} className="text-xs text-muted-foreground block mb-1">平台固定服务费（元/单）</label>
-          <NumInput id={`${uid}-fixed`} value={rules.fixedServiceFee ?? 0} onChange={(v) => patch({ fixedServiceFee: v })} suffix="元" />
+          <NumInput id={`${uid}-fixed`} value={rules.fixedServiceFee ?? 0} onChange={(v) => patch({ fixedServiceFee: v })} suffix="元" money />
         </div>
         <div>
           <label htmlFor={`${uid}-customerFee`} className="text-xs text-muted-foreground block mb-1">向顾客收取配送费（元/单）</label>
-          <NumInput id={`${uid}-customerFee`} value={rules.customerDeliveryFee ?? 0} onChange={(v) => patch({ customerDeliveryFee: v })} suffix="元" />
+          <NumInput id={`${uid}-customerFee`} value={rules.customerDeliveryFee ?? 0} onChange={(v) => patch({ customerDeliveryFee: v })} suffix="元" money />
         </div>
         <div>
           <label htmlFor={`${uid}-merchantFee`} className="text-xs text-muted-foreground block mb-1">商家承担配送费（元/单）</label>
-          <NumInput id={`${uid}-merchantFee`} value={rules.merchantDeliveryFee ?? 0} onChange={(v) => patch({ merchantDeliveryFee: v })} suffix="元" />
+          <NumInput id={`${uid}-merchantFee`} value={rules.merchantDeliveryFee ?? 0} onChange={(v) => patch({ merchantDeliveryFee: v })} suffix="元" money />
         </div>
       </div>
 

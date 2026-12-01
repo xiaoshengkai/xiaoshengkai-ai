@@ -2,14 +2,14 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { BasketItem, StoreBasket, StoreProduct } from "../../lib/types";
+import { formatMoney } from "../../lib/numbers";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
 
-const fmt = (n: number) =>
-  `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+const fmt = formatMoney;
 
 const emptyBasket = (): StoreBasket => ({ id: uid(), name: "", items: [], orderShare: 0 });
 

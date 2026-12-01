@@ -9,9 +9,12 @@ import {
   buildPhases,
   getReportReadiness,
 } from "../../lib/calculate";
+import { formatFixed2 } from "../../lib/numbers";
 
 const fmt = (n: number) => `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 const fmtSigned = (n: number) => `${n >= 0 ? "+" : ""}${fmt(n)}`;
+const fmtMoney = formatFixed2;
+const fmtSignedMoney = (n: number) => `${n >= 0 ? "+" : ""}${formatFixed2(n)}`;
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
@@ -75,9 +78,9 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
       {sim && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Metric label="一次性投入" value={`¥ ${fmt(sim.totalOneTimeCosts)}`} />
-            <Metric label="启动资金" value={`¥ ${fmt(sim.startingCash)}`} />
-            <Metric label="现金流最低点" value={`¥ ${fmt(sim.minCash)}`} />
+            <Metric label="一次性投入" value={`¥ ${fmtMoney(sim.totalOneTimeCosts)}`} />
+            <Metric label="启动资金" value={`¥ ${fmtMoney(sim.startingCash)}`} />
+            <Metric label="现金流最低点" value={`¥ ${fmtMoney(sim.minCash)}`} />
             <Metric label="回本周期" value={sim.paybackMonths === null ? "未回本" : `第 ${sim.paybackMonths} 月`} />
           </div>
 
@@ -114,22 +117,22 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
                     <tr key={m.monthIndex} className="border-t border-border">
                       <td className="py-1 pr-3 text-foreground">{m.label}</td>
                       <td className="py-1 pr-3 text-right">{fmt(r.totalOrders)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.grossRevenue)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.settlementRevenue)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.foodCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.packagingCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.lossCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.commissionCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.merchantDiscountCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(promo)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.laborCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(r.orderLossCost)}</td>
-                      <td className="py-1 pr-3 text-right">{fmtSigned(r.preTaxProfit)}</td>
-                      <td className="py-1 pr-3 text-right font-bold">{fmtSigned(r.netProfit)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.grossRevenue)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.settlementRevenue)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.foodCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.packagingCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.lossCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.commissionCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.merchantDiscountCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(promo)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.laborCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(r.orderLossCost)}</td>
+                      <td className="py-1 pr-3 text-right">{fmtSignedMoney(r.preTaxProfit)}</td>
+                      <td className="py-1 pr-3 text-right font-bold">{fmtSignedMoney(r.netProfit)}</td>
                       <td className="py-1 pr-3 text-right">{fmt(r.netProfitMargin * 100)}%</td>
                       <td className="py-1 pr-3 text-right">{r.breakevenOrders === null ? "—" : fmt(r.breakevenOrders)}</td>
                       <td className="py-1 pr-3 text-right">{r.activityIncrementalOrders === null ? "—" : fmt(r.activityIncrementalOrders)}</td>
-                      <td className="py-1 pr-3 text-right">{fmt(sim.cumulativeCash[i])}</td>
+                      <td className="py-1 pr-3 text-right">{fmtMoney(sim.cumulativeCash[i])}</td>
                     </tr>
                   );
                 })}
@@ -160,7 +163,7 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
                     className={`border-t border-border ${row.crossed ? "bg-lime-soft" : ""}`}
                   >
                     <td className="py-1 pr-3 text-right">{fmt(row.totalOrders)}</td>
-                    <td className="py-1 pr-3 text-right font-bold">{fmtSigned(row.netProfit)}</td>
+                    <td className="py-1 pr-3 text-right font-bold">{fmtSignedMoney(row.netProfit)}</td>
                     <td className="py-1 pr-3 text-right">
                       {row.breakevenOrders === null ? "—" : fmt(row.breakevenOrders)}
                     </td>

@@ -2,6 +2,7 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { Competitor } from "../../lib/types";
+import { roundMoney } from "../../lib/numbers";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -28,6 +29,7 @@ function NumInput({
   step,
   min,
   max,
+  money,
 }: {
   id: string;
   value: number;
@@ -35,16 +37,19 @@ function NumInput({
   step?: number;
   min?: number;
   max?: number;
+  money?: boolean;
 }) {
+  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
     <input
       id={id}
       type="number"
       min={min ?? 0}
       max={max}
-      step={step}
+      step={money ? 0.01 : step}
       value={Number.isFinite(value) ? value : 0}
-      onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+      onChange={(e) => onChange(toNum(e.target.value))}
+      onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
       placeholder="0"
       className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
     />
@@ -124,7 +129,7 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
                 </div>
                 <div>
                   <label htmlFor={`cpt-ticket-${c.id}`} className="text-[11px] text-muted-foreground block mb-0.5">客单价（元）</label>
-                  <NumInput id={`cpt-ticket-${c.id}`} value={c.avgTicket} onChange={(v) => patch(c.id, { avgTicket: v })} step={0.5} />
+                  <NumInput id={`cpt-ticket-${c.id}`} value={c.avgTicket} onChange={(v) => patch(c.id, { avgTicket: v })} money />
                 </div>
                 <div>
                   <label htmlFor={`cpt-rating-${c.id}`} className="text-[11px] text-muted-foreground block mb-0.5">评分（0~5）</label>

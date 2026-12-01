@@ -2,14 +2,12 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { StaffMember, StaffingTier, StoreStaffing } from "../../lib/types";
+import { formatMoney, roundMoney } from "../../lib/numbers";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
-
-const fmt = (n: number) =>
-  `¥ ${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 
 const staffCostTotal = (members: StaffMember[]) =>
   members.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
@@ -47,8 +45,10 @@ function MemberRow({
       <input
         type="number"
         min={0}
+        step={0.01}
         value={member.monthlySalary}
         onChange={(e) => onChange({ ...member, monthlySalary: e.target.value === "" ? 0 : Number(e.target.value) })}
+        onBlur={(e) => onChange({ ...member, monthlySalary: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
         placeholder="月薪/人"
         aria-label="月薪（每人）"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
@@ -90,7 +90,7 @@ export default function StaffEditor({ staffing, onChange }: StaffEditorProps) {
       <div>
         <div className="flex items-center justify-between gap-3 mb-1.5">
           <span className="text-xs font-bold text-foreground">基础人员（无论销量都需要）</span>
-          <span className="text-xs font-mono font-bold">月成本 {fmt(baseCost)}</span>
+          <span className="text-xs font-mono font-bold">月成本 {formatMoney(baseCost)}</span>
         </div>
         <div className="text-[11px] text-muted-foreground mb-2">
           老板本人参与经营时，应作为一条人员记录填写合理工资
@@ -209,7 +209,7 @@ export default function StaffEditor({ staffing, onChange }: StaffEditorProps) {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">此档总人工成本</span>
-                      <span>{fmt(tierCost)}</span>
+                      <span>{formatMoney(tierCost)}</span>
                     </div>
                   </div>
                 </li>

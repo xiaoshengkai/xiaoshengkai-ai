@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.11.90 (2026-12-01) — Seedream 5.0 lite → 5.0 flash 图片模型切换
+
+### 变更
+- **图片模型下线迁移**：`doubao-seedream-5-0-lite-260128` 已不被 agent plan 支持（404），切换为 `doubao-seedream-5.0-flash`。模型名同步更新于 `volcengine.js` 兜底、`env.ts` 默认、`module-selector.tsx` 设置项、`.env.example`；`init.ts` 加自愈迁移（启动时把旧 lite 改写为 flash）。
+- **多图兼容**：Seedream 5.0 pro/flash/5.5 不支持 `sequential_image_generation`（仅 4.0 支持），`volcengine.js` 去掉组图参数，`n>1` 改为逐张请求（seed 递增保证不重样）。
+- **设置页可选全档**：图片生成选项新增 `Doubao Seedream 5.0 Pro` 与 `Doubao Seedream 5.5`（同为 `volcengine` provider，仅 model 不同）。
+
+### 验证
+- 实测定向：`5-0-lite-260128` 404；`5.0-pro`/`5.0-flash`/`5.5` 均 200；typecheck + build 全绿。
+
 ## v0.11.89 (2026-12-01) — 外卖开店模拟器：金额两位小数与场地成本汇总修正
 
 ### 变更

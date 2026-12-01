@@ -25,7 +25,7 @@ export const env = {
 
   VOLCENGINE_BASE_URL: process.env.VOLCENGINE_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3',
   VOLCENGINE_API_KEY: process.env.VOLCENGINE_API_KEY || '',
-  VOLCENGINE_IMAGE_MODEL: process.env.VOLCENGINE_IMAGE_MODEL || 'doubao-seedream-5-0-lite-260128',
+  VOLCENGINE_IMAGE_MODEL: process.env.VOLCENGINE_IMAGE_MODEL || 'doubao-seedream-5.0-flash',
 
   AMAP_MCP_KEY: process.env.AMAP_MCP_KEY || '',
 

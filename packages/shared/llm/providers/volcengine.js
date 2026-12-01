@@ -1,7 +1,7 @@
 import { getApiKey, getBaseUrl, getProviderModel } from "../config.js";
 import { withTimeout } from "../../utils.js";
 
-// aspectRatio → 2K 档宽高像素（Seedream 5.0 lite，方式2 指定 WxH）
+// aspectRatio → 2K 档宽高像素（Seedream 5.0 flash，方式2 指定 WxH）
 const ASPECT_TO_SIZE = {
   "1:1": "2048x2048",
   "4:3": "2304x1728",
@@ -13,27 +13,17 @@ const ASPECT_TO_SIZE = {
   "21:9": "3136x1344",
 };
 
-export async function generateImage(prompt, { aspectRatio = "1:1", model, image_url, n = 1, watermark = false, seed } = {}) {
-  const apiKey = getApiKey("volcengine", "VOLCENGINE_API_KEY");
-  if (!apiKey) throw new Error("未配置 VOLCENGINE_API_KEY");
-
-  const baseURL = getBaseUrl("volcengine", "VOLCENGINE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3");
-  const actualModel = model || getProviderModel("volcengine", "image", "VOLCENGINE_IMAGE_MODEL", "doubao-seedream-5-0-lite-260128");
-
+async function generateOne(prompt, { apiKey, baseURL, model, size, image_url, watermark, seed }) {
   const body = {
-    model: actualModel,
+    model,
     prompt,
-    size: ASPECT_TO_SIZE[aspectRatio] || "2048x2048",
+    size,
     output_format: "png",
     response_format: "url",
     watermark,
   };
   if (image_url) body.image = image_url;
   if (seed !== undefined) body.seed = seed;
-  if (n > 1) {
-    body.sequential_image_generation = "auto";
-    body.sequential_image_generation_options = { max_images: n };
-  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 120000);
@@ -51,11 +41,37 @@ export async function generateImage(prompt, { aspectRatio = "1:1", model, image_
     }
     const urls = (data.data || []).map(d => d.url).filter(Boolean);
     if (urls.length === 0) throw new Error("未获取到图片 URL");
-    return urls;
+    return urls[0];
   } catch (err) {
     if (err.name === "AbortError") throw new Error("图片生成超时（120s）");
     throw err;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function generateImage(prompt, { aspectRatio = "1:1", model, image_url, n = 1, watermark = false, seed } = {}) {
+  const apiKey = getApiKey("volcengine", "VOLCENGINE_API_KEY");
+  if (!apiKey) throw new Error("未配置 VOLCENGINE_API_KEY");
+
+  const baseURL = getBaseUrl("volcengine", "VOLCENGINE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3");
+  const actualModel = model || getProviderModel("volcengine", "image", "VOLCENGINE_IMAGE_MODEL", "doubao-seedream-5.0-flash");
+  const size = ASPECT_TO_SIZE[aspectRatio] || "2048x2048";
+
+  // ponytail: Seedream 5.0 pro/flash/5.5 不支持 sequential_image_generation（仅 4.0 支持），多图逐张请求，seed 递增保证不重样
+  const count = Math.max(1, n);
+  const urls = [];
+  for (let i = 0; i < count; i++) {
+    const url = await generateOne(prompt, {
+      apiKey,
+      baseURL,
+      model: actualModel,
+      size,
+      image_url,
+      watermark,
+      seed: seed !== undefined && count > 1 ? seed + i : seed,
+    });
+    urls.push(url);
+  }
+  return urls;
 }

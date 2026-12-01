@@ -60,6 +60,13 @@ export function initSettings() {
     }
     if (merged) writeProviders(existing);
   }
+
+  // ponytail: Seedream 5.0 lite 已下线（agent plan 不再支持）→ 5.0 flash
+  if (existing.volcengine?.models?.image === "doubao-seedream-5-0-lite-260128") {
+    existing.volcengine.models.image = "doubao-seedream-5.0-flash";
+    writeProviders(existing);
+  }
+
   const sel = readSelection();
   if (!sel.chat) {
     writeSelection({ ...DEFAULT_SELECTION, ...sel });

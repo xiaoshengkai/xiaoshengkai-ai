@@ -298,7 +298,7 @@ MiniMax 返回的图片链接包含三个绑定校验的参数：
 
 ### 火山引擎 Seedream 图片模型
 
-- 新增 provider `volcengine`（Doubao Seedream 5.0 lite），仅图片生成（`IMAGE_GENERATORS`）。
+- 新增 provider `volcengine`（Doubao Seedream 5.0 flash，旧 lite 已下线），仅图片生成（`IMAGE_GENERATORS`）。
 - 密钥/baseURL/model 放 `.env`（`VOLCENGINE_*`），`env.ts`+`init.ts` 注册，启动时 `initSettings` 种子进 `data/settings/providers.json`（真源仍为 providers.json，env 兜底）。
 - baseURL 用 `/api/plan/v3`（plan key 端点），文档示例为 `/api/v3`，可在设置页改。
 

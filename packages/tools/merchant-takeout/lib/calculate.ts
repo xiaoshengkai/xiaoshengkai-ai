@@ -18,6 +18,7 @@ import type {
   LocationCosts,
   RentPaymentMonths,
 } from "./types";
+import { averageMerchantDeliveryFee } from "./delivery";
 
 export interface BasketResult {
   grossProduct: number;
@@ -28,6 +29,7 @@ export interface BasketResult {
   commissionBase: number;
   commission: number;
   platformFee: number;
+  merchantDeliveryCost: number; // 商家承担配送费（单笔）
   settlement: number;
   foodCost: number;
   lossCost: number;
@@ -63,6 +65,8 @@ export interface MonthResult {
   packagingCost: number;
   lossCost: number;
   commissionCost: number;
+  fixedServiceFeeCost: number; // 平台固定服务费总额
+  deliveryCost: number; // 商家配送费总额
   merchantDiscountCost: number;
   activityIncrementalOrders: number | null;
 }
@@ -159,6 +163,7 @@ export function calculateBasket(
   );
   const commission = commissionBase * (rules.commissionRate ?? 0);
   const platformFee = commission + (rules.fixedServiceFee ?? 0);
+  const merchantDeliveryCost = averageMerchantDeliveryFee(rules);
 
   const settlement =
     grossProduct +
@@ -166,7 +171,7 @@ export function calculateBasket(
     deliveryIncome -
     merchantDiscountCost -
     platformFee -
-    (rules.merchantDeliveryFee ?? 0);
+    merchantDeliveryCost;
 
   const contribution = settlement - foodCost - lossCost - packagingCost;
 
@@ -179,6 +184,7 @@ export function calculateBasket(
     commissionBase,
     commission,
     platformFee,
+    merchantDeliveryCost,
     settlement,
     foodCost,
     lossCost,
@@ -360,6 +366,8 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   const lossCost = totalOrders * avgLossCost;
   const packagingCost = totalOrders * avgPackagingCost;
   const commissionCost = totalOrders * avgCommission;
+  const fixedServiceFeeCost = totalOrders * (store.platformRules.fixedServiceFee ?? 0);
+  const deliveryCost = totalOrders * averageMerchantDeliveryFee(store.platformRules);
   const merchantDiscountCost = totalOrders * avgMerchantDiscountCost;
 
   const monthContribution = totalOrders * avgContribution - input.promotionBudget;
@@ -428,6 +436,8 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
     packagingCost,
     lossCost,
     commissionCost,
+    fixedServiceFeeCost,
+    deliveryCost,
     merchantDiscountCost,
     activityIncrementalOrders,
   };

@@ -195,13 +195,37 @@ export interface CommissionBase {
   includeDeliveryFee: boolean; // 配送费
 }
 
+/** 商家配送计价方式（签约价；非全国平台默认，须以商家后台为准） */
+export type DeliveryPricing =
+  | { mode: "fixed"; feePerOrder: number }
+  | {
+      mode: "distance";
+      baseDistanceKm: number; // 基础距离（km）
+      baseFee: number; // 基础配送费（元）
+      extraStepKm: number; // 超距步长（km）
+      extraFeePerStep: number; // 每步加价（元）
+      maxDistanceKm: number; // 最大配送半径（km，封顶）
+      roundMode: "ceil"; // 不足一步向上取整
+    };
+
+/** 订单配送距离分布（合计 100，用户确认） */
+export interface DeliveryDistanceMix {
+  within1Km: number; // 0-1km 占比
+  within2Km: number; // 1-2km 占比
+  within2_5Km: number; // 2-2.5km 占比
+  beyond2_5Km: number; // 2.5km 以上占比
+  confirmed: boolean;
+}
+
 /** 平台规则（第一版仅淘宝闪购）；找不到可靠来源的字段保持空白，确认后才生成正式报告 */
 export interface PlatformRules {
   platform: "taobao-flash"; // 第一版仅淘宝闪购
   commissionRate?: number; // 平台扣点（比例 0~1）
   fixedServiceFee?: number; // 平台固定服务费（元/单）
-  merchantDeliveryFee?: number; // 商家承担配送费（元/单）
+  merchantDeliveryFee?: number; // 商家承担配送费（元/单，旧字段，固定价兼容）
   customerDeliveryFee?: number; // 向顾客收取的配送费（元/单）
+  deliveryPricing?: DeliveryPricing; // 配送计价方式（缺省按 merchantDeliveryFee 固定价）
+  deliveryDistanceMix?: DeliveryDistanceMix; // 订单距离分布
   commissionBase: CommissionBase; // 扣点基数勾选
   discountBeforeCommission: boolean; // 优惠是否在扣点前扣除
   confirmed: boolean; // 是否已在商家后台确认

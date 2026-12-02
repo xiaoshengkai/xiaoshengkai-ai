@@ -125,24 +125,39 @@ function demandDimension(store: MerchantStore): DashboardDimension {
 }
 
 function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
-  const rep = medianResult(store);
+  const annual = calculateAnnualSummary(store);
+  const rep = annual?.medianMonth.result ?? null;
+  const phase = store.sales.find((s) => s.monthIndex === annual?.medianMonth.monthIndex);
   const avgGross = rep?.avgGrossProduct ?? 0;
   const contrib = rep?.avgContribution ?? 0;
   const food = rep?.foodCost ?? 0;
-  const comm = (rep?.commissionCost ?? 0) + (rep?.merchantDiscountCost ?? 0);
+  const platformService = (rep?.commissionCost ?? 0) + (rep?.fixedServiceFeeCost ?? 0);
+  const discount = rep?.merchantDiscountCost ?? 0;
+  const delivery = rep?.deliveryCost ?? 0;
+  const promotion = phase?.promotionBudget ?? 0;
   const labor = rep?.laborCost ?? 0;
   const revenue = rep?.grossRevenue ?? 0;
+  const related = platformService + discount + delivery + promotion;
+
   const rate = (v: number) => (revenue > 0 ? `${((v / revenue) * 100).toFixed(1)}%` : "—");
-  const status: ReportStatus = contrib <= 0 ? "risk" : "ready";
+  const perOrder = (v: number) => (rep && rep.totalOrders > 0 ? `${formatMoney(v / rep.totalOrders)}/单` : "—");
+
+  const status: ReportStatus = contrib <= 0 ? "risk" : related / (revenue || 1) > 0.25 ? "attention" : "ready";
+
   return {
     id: "unitEconomics",
     title: "单位经济与成本",
     status,
     metrics: [
-      { label: "平均客单价", value: `${formatMoney(avgGross)}/单` },
+      { label: "平均商品原价", value: `${formatMoney(avgGross)}/单` },
       { label: "单均贡献利润", value: `${formatMoney(contrib)}/单`, tone: contrib >= 0 ? "positive" : "negative" },
       { label: "食材成本率", value: rate(food) },
-      { label: "平台与优惠成本率", value: rate(comm) },
+      { label: "平台服务成本率", value: rate(platformService), tone: "neutral" },
+      { label: "商家活动承担率", value: rate(discount), tone: "neutral" },
+      { label: "配送履约成本率", value: rate(delivery), tone: "neutral" },
+      { label: "推广成本率", value: rate(promotion), tone: "neutral" },
+      { label: "综合平台履约成本率", value: rate(related), tone: related / (revenue || 1) > 0.25 ? "negative" : "neutral" },
+      { label: "单均平台综合成本", value: perOrder(related) },
       { label: "人工成本率", value: rate(labor) },
     ],
   };

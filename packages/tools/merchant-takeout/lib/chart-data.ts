@@ -84,6 +84,8 @@ export function buildStableCostSegments(store: MerchantStore): CostSegment[] {
     { key: "packaging", label: "包装", value: result.packagingCost, ratio: 0 },
     { key: "loss", label: "损耗", value: result.lossCost, ratio: 0 },
     { key: "commission", label: "平台扣点", value: result.commissionCost, ratio: 0 },
+    { key: "fixedService", label: "平台固定服务费", value: result.fixedServiceFeeCost, ratio: 0 },
+    { key: "delivery", label: "商家配送费", value: result.deliveryCost, ratio: 0 },
     { key: "discount", label: "商家优惠", value: result.merchantDiscountCost, ratio: 0 },
     { key: "promotion", label: "推广", value: repPhase?.promotionBudget || 0, ratio: 0 },
     { key: "labor", label: "阶梯人工", value: result.laborCost, ratio: 0 },

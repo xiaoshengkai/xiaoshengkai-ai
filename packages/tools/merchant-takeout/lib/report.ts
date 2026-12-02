@@ -63,7 +63,7 @@ export function buildReportContext(store: MerchantStore): string {
   });
 
   const rep = annual?.medianMonth.result;
-  lines.push(`【代表月成本明细（中位月）】食材=¥${fmtMoney(rep?.foodCost ?? 0)}，包装=¥${fmtMoney(rep?.packagingCost ?? 0)}，损耗=¥${fmtMoney(rep?.lossCost ?? 0)}，平台扣点=¥${fmtMoney(rep?.commissionCost ?? 0)}，商家优惠=¥${fmtMoney(rep?.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(rep?.orderLossCost ?? 0)}`);
+  lines.push(`【代表月成本明细（中位月）】食材=¥${fmtMoney(rep?.foodCost ?? 0)}，包装=¥${fmtMoney(rep?.packagingCost ?? 0)}，损耗=¥${fmtMoney(rep?.lossCost ?? 0)}，平台扣点=¥${fmtMoney(rep?.commissionCost ?? 0)}，固定服务费=¥${fmtMoney(rep?.fixedServiceFeeCost ?? 0)}，商家配送费=¥${fmtMoney(rep?.deliveryCost ?? 0)}，商家优惠=¥${fmtMoney(rep?.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(rep?.orderLossCost ?? 0)}`);
 
   lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
   lines.push(`【回本周期】${sim.cashRecoveryMonths === null ? "首年内未回收开业现金" : `第 ${sim.cashRecoveryMonths} 个月回收开业现金`}`);

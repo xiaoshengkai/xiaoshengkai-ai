@@ -19,12 +19,14 @@ function NumInput({
   onChange,
   suffix,
   money,
+  step,
 }: {
   id?: string;
   value: number;
   onChange: (v: number) => void;
   suffix?: string;
   money?: boolean;
+  step?: number;
 }) {
   const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
@@ -33,7 +35,7 @@ function NumInput({
         id={id}
         type="number"
         min={0}
-        step={money ? 0.01 : undefined}
+        step={step ?? (money ? 0.01 : undefined)}
         value={Number.isFinite(value) ? value : 0}
         onChange={(e) => onChange(toNum(e.target.value))}
         onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
@@ -59,6 +61,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
   const patch = (p: Partial<PlatformRules>) => onChange({ ...rules, ...p });
   const patchBase = (p: Partial<CommissionBase>) =>
     onChange({ ...rules, commissionBase: { ...rules.commissionBase, ...p } });
+  const pricing = rules.deliveryPricing ?? { mode: "fixed" as const, feePerOrder: rules.merchantDeliveryFee ?? 0 };
 
   const fetchReferences = async () => {
     setFetching(true);
@@ -115,7 +118,69 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
           <label htmlFor={`${uid}-customerFee`} className="text-xs text-muted-foreground block mb-1">向顾客收取配送费（元/单）</label>
           <NumInput id={`${uid}-customerFee`} value={rules.customerDeliveryFee ?? 0} onChange={(v) => patch({ customerDeliveryFee: v })} suffix="元" money />
         </div>
-        <ReferenceField target="platform:merchantDeliveryFee" label="商家承担配送费（元/单）" money />
+      </div>
+
+      {/* 商家配送计价 */}
+      <div className="space-y-3">
+        <div className="text-xs font-bold text-foreground">商家配送计价方式（签约价，以商家后台为准）</div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => patch({ deliveryPricing: { mode: "fixed", feePerOrder: rules.merchantDeliveryFee ?? 0 } })}
+            className={`brutal-btn px-3 py-1.5 text-xs font-bold ${pricing.mode === "fixed" ? "bg-blue text-white" : "bg-card text-muted-foreground"}`}
+          >
+            固定每单
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              patch({
+                deliveryPricing: {
+                  mode: "distance",
+                  baseDistanceKm: 2.5,
+                  baseFee: 2,
+                  extraStepKm: 0.1,
+                  extraFeePerStep: 0.16,
+                  maxDistanceKm: 3,
+                  roundMode: "ceil",
+                },
+              })
+            }
+            className={`brutal-btn px-3 py-1.5 text-xs font-bold ${pricing.mode === "distance" ? "bg-blue text-white" : "bg-card text-muted-foreground"}`}
+          >
+            按距离阶梯
+          </button>
+        </div>
+
+        {pricing.mode === "fixed" ? (
+          <div>
+            <label htmlFor={`${uid}-deliveryFixed`} className="text-xs text-muted-foreground block mb-1">商家承担配送费（元/单）</label>
+            <NumInput id={`${uid}-deliveryFixed`} value={pricing.feePerOrder} onChange={(v) => patch({ deliveryPricing: { mode: "fixed", feePerOrder: v }, merchantDeliveryFee: v })} suffix="元" money />
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">基础距离（km）</label>
+              <NumInput value={pricing.baseDistanceKm} onChange={(v) => patch({ deliveryPricing: { ...pricing, baseDistanceKm: v } })} step={0.1} />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">基础配送费（元）</label>
+              <NumInput value={pricing.baseFee} onChange={(v) => patch({ deliveryPricing: { ...pricing, baseFee: v } })} money />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">超距步长（km）</label>
+              <NumInput value={pricing.extraStepKm} onChange={(v) => patch({ deliveryPricing: { ...pricing, extraStepKm: v } })} step={0.01} />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">每步加价（元）</label>
+              <NumInput value={pricing.extraFeePerStep} onChange={(v) => patch({ deliveryPricing: { ...pricing, extraFeePerStep: v } })} money />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground block mb-1">最大半径（km）</label>
+              <NumInput value={pricing.maxDistanceKm} onChange={(v) => patch({ deliveryPricing: { ...pricing, maxDistanceKm: v } })} step={0.1} />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 扣点基数 */}

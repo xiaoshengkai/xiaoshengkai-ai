@@ -2,14 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { readStore } from "../lib/store";
 import { getReportReadiness } from "../lib/calculate";
 import { generateReport } from "../lib/report";
+import { writeReport, readReport, reportInputHash, type StoredAiReport } from "../lib/report-store";
 import type { GetWorkflowModel } from "../lib/model";
 
 /**
- * POST /api/tools/merchant-takeout/report  { storeId }
- * 生成 AI 经营报告。资料不完整时不调模型；模型失败时优雅降级（report=null）。
+ * GET  /api/tools/merchant-takeout/report?storeId=<id>  读取最新报告
+ * POST /api/tools/merchant-takeout/report { storeId }    生成并覆盖最新报告
+ * 资料不完整时不调模型；模型失败时优雅降级且不删除旧报告。
  */
 export function createReportHandlers(getWorkflowModel: GetWorkflowModel) {
   return {
+    GET: async (req: NextRequest) => {
+      const storeId = req.nextUrl.searchParams.get("storeId") || "";
+      const store = readStore(storeId);
+      if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
+      const stored = readReport(storeId);
+      return NextResponse.json({
+        ok: true,
+        report: stored,
+        stale: stored ? stored.inputHash !== reportInputHash(store) : false,
+      });
+    },
+
     POST: async (req: NextRequest) => {
       const body = await req.json().catch(() => ({}));
       const storeId = String(body?.storeId || "");
@@ -23,7 +37,8 @@ export function createReportHandlers(getWorkflowModel: GetWorkflowModel) {
 
       try {
         const report = await generateReport(store, getWorkflowModel);
-        return NextResponse.json({ ok: true, ready: true, report });
+        const stored: StoredAiReport = writeReport(storeId, report, reportInputHash(store));
+        return NextResponse.json({ ok: true, ready: true, report: stored, stale: false });
       } catch (e) {
         console.error("[merchant-takeout] report 生成失败", e);
         return NextResponse.json({

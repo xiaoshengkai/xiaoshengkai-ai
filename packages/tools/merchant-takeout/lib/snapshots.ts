@@ -7,8 +7,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { MerchantStore, StoreSnapshot } from "./types";
+import type { MerchantStore, StoreSnapshot, StoreScenario } from "./types";
 import { writeStore } from "./store";
+import { buildPhases, calculateSimulation } from "./calculate";
 
 // ponytail: MERCHANT_TAKEOUT_SNAPSHOTS_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/snapshots
 const DIR = process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR || path.resolve(process.cwd(), "..", "..", "data", "merchant-takeout", "snapshots");
@@ -26,6 +27,24 @@ function filePath(id: string) {
 
 function isValidId(id: string): boolean {
   return UUID_RE.test(id);
+}
+
+/** 从店铺输入确定性构建 12 个月沙盘结果（id 由 idFactory 提供，便于测试注入） */
+export function buildSnapshotScenarios(store: MerchantStore, idFactory: () => string = randomUUID): StoreScenario[] {
+  const phases = buildPhases(store);
+  const sim = calculateSimulation(store, phases);
+  return sim.months.map((m, i) => ({
+    id: idFactory(),
+    label: m.label,
+    monthIndex: m.monthIndex,
+    naturalOrders: phases[i].naturalOrders,
+    promotionOrders: phases[i].promotionOrders,
+    totalOrders: m.result.totalOrders,
+    avgContributionProfit: m.result.avgContribution,
+    monthlyNetProfit: m.result.netProfit,
+    breakevenOrders: m.result.breakevenOrders ?? 0,
+    tax: m.result.tax,
+  }));
 }
 
 export function createSnapshot(snapshot: StoreSnapshot): StoreSnapshot {

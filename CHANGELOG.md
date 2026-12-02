@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.97 (2026-12-02) — 外卖开店模拟器：修复快照无反应 + AI 报告持久化
+
+### 变更
+- **修复快照无反应**：线上 HTTP 非安全上下文下 `crypto.randomUUID` 不存在，点击快照在构造场景 ID 时抛错且无错误提示。改为服务端用 `node:crypto` 生成场景（新增 `buildSnapshotScenarios` 纯函数），客户端只传 `{storeId, label, input}`；`saveSnapshot` 增加错误处理与 toast。
+- **AI 报告持久化** `lib/report-store.ts`：一店一份最新报告 `data/merchant-takeout/reports/<storeId>.json`，重新生成原子覆盖；`reportInputHash`（稳定键排序 + FNV-1a）判定报告是否对应当前数据（排除 updatedAt/gameProgress）。
+- **报告 API**：`/api/tools/merchant-takeout/report` 增加 GET（读最新报告 + stale 标记）与 POST 覆盖；生成失败不删除旧报告。
+- **报告页**：加载时自动读取最新报告；数据修改后显示「报告已过期」提示；重新生成覆盖；快照仅冻结未过期报告。
+
+### 验证
+- 新增 `merchant-takeout-report-store.test.ts`（4 项）；typecheck + test（106 tools）+ build 全绿。
+
 ## v0.11.96 (2026-12-02) — 外卖开店模拟器：现金模型修正 + 5 维度经营决策看板
 
 ### 变更

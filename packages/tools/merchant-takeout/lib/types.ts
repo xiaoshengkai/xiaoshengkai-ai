@@ -343,6 +343,14 @@ export interface AiReport {
   topActions: ReportAction[];
 }
 
+/** 已持久化的经营报告（一店一份最新，含生成时间与输入指纹） */
+export interface StoredAiReport {
+  storeId: string;
+  generatedAt: number;
+  inputHash: string;
+  report: AiReport;
+}
+
 /** 方案快照（生成报告时的完整输入 + 沙盘计算结果 + AI 分析，不可变，用于前后比较） */
 export interface StoreSnapshot {
   id: string;

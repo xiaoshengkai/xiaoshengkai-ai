@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { Camera, Copy, Trash2, Loader2 } from "lucide-react";
-import type { MerchantStore, StoreScenario, StoreSnapshot } from "../../lib/types";
-import { calculateSimulation, buildPhases } from "../../lib/calculate";
+import type { MerchantStore, StoreSnapshot } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { useToolsUi } from "../../../client/ui";
+import { useMerchantApi } from "./api";
 
 const fmtDate = (ts: number) =>
   new Date(ts).toLocaleString("zh-CN", { hour12: false });
@@ -14,6 +15,7 @@ const fmtDate = (ts: number) =>
 export default function SnapshotPanel({ store }: { store: MerchantStore }) {
   const router = useRouter();
   const { ConfirmDialog } = useToolsUi();
+  const api = useMerchantApi();
   const [snapshots, setSnapshots] = useState<StoreSnapshot[]>([]);
   const [label, setLabel] = useState("");
   const [loading, setLoading] = useState(false);
@@ -42,29 +44,21 @@ export default function SnapshotPanel({ store }: { store: MerchantStore }) {
   const saveSnapshot = async () => {
     setSaving(true);
     try {
-      const phases = buildPhases(store);
-      const sim = calculateSimulation(store, phases);
-      const scenarios: StoreScenario[] = sim.months.map((m, i) => ({
-        id: crypto.randomUUID(),
-        label: m.label,
-        monthIndex: m.monthIndex,
-        naturalOrders: phases[i].naturalOrders,
-        promotionOrders: phases[i].promotionOrders,
-        totalOrders: m.result.totalOrders,
-        avgContributionProfit: m.result.avgContribution,
-        monthlyNetProfit: m.result.netProfit,
-        breakevenOrders: m.result.breakevenOrders ?? 0,
-        tax: m.result.tax,
-      }));
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/snapshots`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/snapshots`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storeId: store.id, label, input: store, scenarios }),
+        body: JSON.stringify({ storeId: store.id, label, input: store }),
       });
-      if (res.ok) {
-        setLabel("");
-        await refresh();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        toast.error(data.error || "快照保存失败，请重试");
+        return;
       }
+      toast.success("快照保存成功");
+      setLabel("");
+      await refresh();
+    } catch {
+      toast.error("网络请求失败，请重试");
     } finally {
       setSaving(false);
     }

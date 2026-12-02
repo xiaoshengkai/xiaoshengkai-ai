@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight } from "lucide-react";
-import type { AiReport, MerchantStore, ReportStatus, ReportDimension } from "../../lib/types";
+import { useEffect, useMemo, useState } from "react";
+import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight, Clock } from "lucide-react";
+import type { AiReport, MerchantStore, ReportStatus, ReportDimension, StoredAiReport } from "../../lib/types";
 import { getEvidenceSummary } from "../../lib/reference";
 import { buildDecisionDashboard, type DashboardMetric, type DashboardDimension } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
@@ -24,7 +24,6 @@ const STATUS_META: Record<ReportStatus, { label: string; accent: string }> = {
 
 type Resp =
   | { kind: "missing"; missing: string[] }
-  | { kind: "ready"; report: AiReport | null; error?: string }
   | { kind: "error"; message: string };
 
 function TopMetric({ m }: { m: DashboardMetric }) {
@@ -83,10 +82,31 @@ export default function ReportView({
   onUpdate: (next: MerchantStore) => void;
 }) {
   const [loading, setLoading] = useState(false);
+  const [stored, setStored] = useState<StoredAiReport | null>(null);
+  const [stale, setStale] = useState(false);
   const [resp, setResp] = useState<Resp | null>(null);
   const api = useMerchantApi();
 
   const dashboard = useMemo(() => buildDecisionDashboard(store), [store]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api(`${BASE}/api/tools/merchant-takeout/report?storeId=${store.id}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || !data.ok || !data.report) return;
+        setStored(data.report as StoredAiReport);
+        setStale(!!data.stale);
+      } catch {
+        // 读取失败静默，页面仍展示确定性看板
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.id]);
 
   const generate = async () => {
     setLoading(true);
@@ -102,8 +122,11 @@ export default function ReportView({
         setResp({ kind: "error", message: data?.error || "请求失败" });
       } else if (data.ready === false) {
         setResp({ kind: "missing", missing: data.missing ?? [] });
+      } else if (data.report) {
+        setStored(data.report as StoredAiReport);
+        setStale(false);
       } else {
-        setResp({ kind: "ready", report: data.report ?? null, error: data.error });
+        setResp({ kind: "error", message: data?.error || "AI 报告生成失败，请稍后重试" });
       }
     } catch {
       setResp({ kind: "error", message: "网络请求失败，请重试" });
@@ -112,10 +135,11 @@ export default function ReportView({
     }
   };
 
-  const aiReport = resp?.kind === "ready" ? resp.report : undefined;
+  const aiReport = stored?.report;
   const feasibility = aiReport?.feasibility ?? dashboard.feasibility;
   const dimMap = new Map((aiReport?.dimensions ?? []).map((d) => [d.id, d]));
   const evidence = getEvidenceSummary(store);
+  const generatedAt = stored ? new Date(stored.generatedAt).toLocaleString("zh-CN", { hour12: false }) : null;
 
   return (
     <div className="space-y-3">
@@ -123,9 +147,21 @@ export default function ReportView({
       <div className="brutal bg-card p-3">
         <div className="flex items-center justify-between gap-2 mb-1">
           <span className="text-xs text-muted-foreground">经营可行性</span>
-          <span className={`brutal-chip px-2 py-0.5 text-xs font-bold ${FEASIBILITY_META[feasibility].accent}`}>{FEASIBILITY_META[feasibility].label}</span>
+          <div className="flex items-center gap-1.5">
+            {generatedAt && (
+              <span className="text-[10px] text-muted-foreground font-mono inline-flex items-center gap-1">
+                <Clock className="w-3 h-3" /> {generatedAt}
+              </span>
+            )}
+            <span className={`brutal-chip px-2 py-0.5 text-xs font-bold ${FEASIBILITY_META[feasibility].accent}`}>{FEASIBILITY_META[feasibility].label}</span>
+          </div>
         </div>
         {aiReport?.headline && <div className="text-sm font-bold text-foreground leading-relaxed">{aiReport.headline}</div>}
+        {stale && (
+          <div className="mt-2 brutal bg-orange-soft p-2 text-[11px] text-foreground flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> 店铺数据已修改，这份报告已过期，建议重新生成。
+          </div>
+        )}
       </div>
 
       {/* 顶部核心指标 */}
@@ -190,10 +226,6 @@ export default function ReportView({
 
       {resp?.kind === "error" && (
         <div className="brutal bg-orange-soft p-3 text-xs text-foreground">报告生成失败：{resp.message}</div>
-      )}
-
-      {resp?.kind === "ready" && resp.report === null && (
-        <div className="brutal bg-muted p-3 text-xs text-foreground">AI 分析暂时不可用，请查看上方经营指标。</div>
       )}
 
       {/* 数据可信度 + 复核 */}

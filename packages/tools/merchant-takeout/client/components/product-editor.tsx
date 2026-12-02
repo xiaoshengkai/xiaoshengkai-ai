@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { StoreProduct } from "../../lib/types";
 import { roundMoney } from "../../lib/numbers";
+import ReferenceField from "./reference-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -96,19 +97,8 @@ export default function ProductEditor({ products, onChange }: ProductEditorProps
                   <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
                   <NumInput id={`product-price-${p.id}`} value={p.price} onChange={(v) => patch(p.id, { price: v })} money />
                 </div>
-                <div>
-                  <label htmlFor={`product-cost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">食材总成本（元）</label>
-                  <NumInput id={`product-cost-${p.id}`} value={p.ingredientCost} onChange={(v) => patch(p.id, { ingredientCost: v })} money />
-                </div>
-                <div>
-                  <label htmlFor={`product-loss-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">损耗率（%）</label>
-                  <NumInput
-                    id={`product-loss-${p.id}`}
-                    value={p.lossRate * 100}
-                    onChange={(v) => patch(p.id, { lossRate: v / 100 })}
-                    step={0.1}
-                  />
-                </div>
+                <ReferenceField target={`product:${p.id}:ingredientCost`} label="食材总成本（元）" money />
+                <ReferenceField target={`product:${p.id}:lossRate`} label="损耗率（%）" percent step={0.1} />
                 <div>
                   <label htmlFor={`product-packcost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">包装成本（元）</label>
                   <NumInput id={`product-packcost-${p.id}`} value={p.packagingCost} onChange={(v) => patch(p.id, { packagingCost: v })} money />

@@ -5,6 +5,7 @@ import type { LocationCosts, StoreLocation } from "../../lib/types";
 import { formatMoney, roundMoney } from "../../lib/numbers";
 import { calculateLocationMonthlyCosts } from "../../lib/calculate";
 import CompetitorEditor from "./competitor-editor";
+import ReferenceField from "./reference-field";
 
 /** 零值 LocationCosts，新增候选地址时使用 */
 export function defaultLocationCosts(): LocationCosts {
@@ -110,7 +111,7 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">租金与押金</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <NumField label="年租金" unit="元" value={c.annualRent} onChange={(v) => set({ annualRent: v })} money />
+          <ReferenceField target={`location:${location.id}:annualRent`} label="年租金（元）" money />
           <NumField label="押金" unit="元" value={c.deposit} onChange={(v) => set({ deposit: v })} money />
           <NumField label="转让费" unit="元" value={c.transferFee} onChange={(v) => set({ transferFee: v })} money />
           <NumField label="中介费" unit="元" value={c.agencyFee} onChange={(v) => set({ agencyFee: v })} money />

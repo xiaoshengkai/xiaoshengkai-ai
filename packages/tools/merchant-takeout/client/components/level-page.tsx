@@ -17,6 +17,7 @@ import PlatformRulesEditor from "./platform-rules-editor";
 import ActivityEditor from "./activity-editor";
 import SalesPredictionPanel from "./sales-prediction-panel";
 import ScenarioEditor from "./scenario-editor";
+import { ReferenceProvider } from "./reference-context";
 
 interface LevelPageProps {
   store: MerchantStore;
@@ -182,7 +183,9 @@ export default function LevelPage({
       </div>
 
       {/* 关卡表单 */}
-      <LevelBody store={store} level={level} onChange={onChange} />
+      <ReferenceProvider store={store} updateStore={onChange}>
+        <LevelBody store={store} level={level} onChange={onChange} />
+      </ReferenceProvider>
 
       {/* 底部行动栏 */}
       <div className="fixed bottom-0 left-0 right-0 border-t-2 border-border bg-background/95 backdrop-blur px-4 py-3 z-40">

@@ -8,6 +8,7 @@
 import { z } from "zod";
 import type { AiReport, AiReportRisk, AiReportRecommendation, MerchantStore } from "./types";
 import { calculateSimulation, buildPhases } from "./calculate";
+import { getEvidenceSummary } from "./reference";
 import type { GetWorkflowModel } from "./model";
 import { formatFixed2 } from "./numbers";
 
@@ -55,6 +56,15 @@ export function buildReportContext(store: MerchantStore): string {
 
   lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
   lines.push(`【回本周期】${sim.paybackMonths === null ? "四个阶段内未回本" : `第 ${sim.paybackMonths} 个月回本`}`);
+
+  const ev = getEvidenceSummary(store);
+  lines.push(
+    `【数据来源可信度】${ev.trust === "high" ? "高" : ev.trust === "medium" ? "中" : "低"}——` +
+      `关键数据 ${ev.total} 项：用户实填 ${ev.user}、本地参考 ${ev.preset}、联网参考 ${ev.web}、AI 预测 ${ev.ai}、待确认 ${ev.unmarked}、已过期 ${ev.stale}。`,
+  );
+  if (ev.reviewTargets.length > 0) {
+    lines.push(`【需优先复核的估算项】${ev.reviewTargets.length} 项（参考/AI/联网或待确认数据）`);
+  }
 
   return lines.join("\n");
 }
@@ -120,6 +130,7 @@ const SYSTEM_PROMPT = `你是一名资深餐饮经营分析助手。你的任务
 2. 不得编造开店成功率或任何概率数字。
 3. 每条风险与每条建议都必须直接引用给定数据作为依据（evidence 字段）。
 4. 只输出一个 JSON 对象，不要输出任何解释文字、Markdown 代码块或前后缀。
+5. 对「本地参考 / 联网参考 / AI 预测」来源的数据，结论必须使用「如果该假设成立」等条件表述，不得描述成商家后台已确认的事实；「用户实填」的数据才可视为事实依据。
 
 JSON 结构（严格按此 schema）：
 {

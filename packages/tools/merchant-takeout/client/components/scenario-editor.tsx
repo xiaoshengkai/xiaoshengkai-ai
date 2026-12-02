@@ -12,6 +12,7 @@ import type {
 } from "../../lib/types";
 import ActivityEditor from "./activity-editor";
 import { formatMoney, roundMoney } from "../../lib/numbers";
+import { useReference } from "./reference-context";
 
 const PHASE_META = [
   { monthIndex: 1, label: "第1月" },
@@ -49,6 +50,7 @@ function PhaseCard({
 }) {
   const [open, setOpen] = useState(false);
   const uid = useId();
+  const { setUserValue } = useReference();
   const custom = phase.activities !== undefined;
   const totalOrders = (phase.naturalOrders || 0) + (phase.promotionOrders || 0);
   const acqCost = phase.promotionOrders > 0 ? (phase.promotionBudget || 0) / phase.promotionOrders : 0;
@@ -78,7 +80,7 @@ function PhaseCard({
             type="number"
             min={0}
             value={Number.isFinite(phase.naturalOrders) ? phase.naturalOrders : 0}
-            onChange={(e) => patch({ naturalOrders: e.target.value === "" ? 0 : Number(e.target.value) })}
+            onChange={(e) => setUserValue(`sales:${phase.monthIndex as 1 | 2 | 3 | 4}:naturalOrders`, e.target.value === "" ? 0 : Number(e.target.value))}
             className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
           />
         </div>
@@ -90,8 +92,8 @@ function PhaseCard({
             min={0}
             step={0.01}
             value={Number.isFinite(phase.promotionBudget) ? phase.promotionBudget : 0}
-            onChange={(e) => patch({ promotionBudget: e.target.value === "" ? 0 : Number(e.target.value) })}
-            onBlur={(e) => patch({ promotionBudget: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
+            onChange={(e) => setUserValue(`sales:${phase.monthIndex as 1 | 2 | 3 | 4}:promotionBudget`, e.target.value === "" ? 0 : Number(e.target.value))}
+            onBlur={(e) => setUserValue(`sales:${phase.monthIndex as 1 | 2 | 3 | 4}:promotionBudget`, roundMoney(e.target.value === "" ? 0 : Number(e.target.value)))}
             className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
           />
         </div>

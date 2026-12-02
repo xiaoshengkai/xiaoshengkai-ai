@@ -5,6 +5,7 @@ import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { LEVELS, getLevelReadiness, getEffectiveCompletedLevels, canOpenBusinessResult } from "../../lib/game";
 import { STATUS_META } from "./meta";
 import { LEVEL_ICONS } from "./level-icons";
+import EvidenceSummary from "./evidence-summary";
 
 interface LevelMapProps {
   store: MerchantStore;
@@ -45,6 +46,9 @@ export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack }: L
           </button>
         </div>
       </div>
+
+      {/* 数据可信度 */}
+      <EvidenceSummary store={store} />
 
       {/* 总进度 */}
       <div className="brutal bg-card p-4">

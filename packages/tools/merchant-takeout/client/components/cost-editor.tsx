@@ -3,8 +3,10 @@
 import { useId } from "react";
 import { MapPin } from "lucide-react";
 import type { OneTimeCosts, MonthlyFixedCosts, StoreCosts, StoreLocation } from "../../lib/types";
+import type { EvidenceTarget } from "../../lib/types";
 import { formatMoney, roundMoney } from "../../lib/numbers";
 import { calculateLocationMonthlyCosts } from "../../lib/calculate";
+import ReferenceField from "./reference-field";
 
 function NumField({
   label,
@@ -39,6 +41,12 @@ interface CostEditorProps {
   onChange: (costs: StoreCosts) => void;
   selectedLocation?: StoreLocation | null;
 }
+
+const REFERENCE_TARGETS: Partial<Record<keyof OneTimeCosts | keyof MonthlyFixedCosts, EvidenceTarget>> = {
+  renovation: "costs:oneTime:renovation",
+  equipment: "costs:oneTime:equipment",
+  utilities: "costs:monthlyFixed:utilities",
+};
 
 export default function CostEditor({ costs, onChange, selectedLocation }: CostEditorProps) {
   const setOneTime = (patch: Partial<OneTimeCosts>) =>
@@ -101,14 +109,19 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">一次性投入（进启动资金，不摊入月利润）</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {oneTimeFields.map((f) => (
-            <NumField
-              key={f.key}
-              label={f.label}
-              value={costs.oneTime[f.key]}
-              onChange={(v) => setOneTime({ [f.key]: v })}
-            />
-          ))}
+          {oneTimeFields.map((f) => {
+            const ref = REFERENCE_TARGETS[f.key];
+            return ref ? (
+              <ReferenceField key={f.key} target={ref} label={f.label} money />
+            ) : (
+              <NumField
+                key={f.key}
+                label={f.label}
+                value={costs.oneTime[f.key]}
+                onChange={(v) => setOneTime({ [f.key]: v })}
+              />
+            );
+          })}
           <NumField
             label="押金（可回收）"
             value={costs.oneTime.refundableDeposit}
@@ -127,14 +140,19 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">月固定成本（用于月经营利润与保本单量）</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {monthlyFields.map((f) => (
-            <NumField
-              key={f.key}
-              label={f.label}
-              value={costs.monthlyFixed[f.key]}
-              onChange={(v) => setMonthly({ [f.key]: v })}
-            />
-          ))}
+          {monthlyFields.map((f) => {
+            const ref = REFERENCE_TARGETS[f.key];
+            return ref ? (
+              <ReferenceField key={f.key} target={ref} label={f.label} money />
+            ) : (
+              <NumField
+                key={f.key}
+                label={f.label}
+                value={costs.monthlyFixed[f.key]}
+                onChange={(v) => setMonthly({ [f.key]: v })}
+              />
+            );
+          })}
         </div>
         <div className="flex items-start justify-between gap-3 mt-2">
           <div className="text-[11px] text-muted-foreground">人工成本由「人员与用工」模块统一维护，此处不含人工</div>

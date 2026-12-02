@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { FileText, Loader2, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { AiReport, MerchantStore } from "../../lib/types";
 import { calculateSimulation, buildPhases } from "../../lib/calculate";
+import { getEvidenceSummary } from "../../lib/reference";
 import { BASE } from "../../../client/base";
 import { formatFixed2 } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
@@ -97,10 +98,21 @@ export default function ReportView({ store }: { store: MerchantStore }) {
     }
   };
 
+  const evidence = getEvidenceSummary(store);
+
   return (
     <div className="space-y-4">
       {/* 确定性指标先行 */}
       <CompactMetrics store={store} />
+
+      {evidence.trust === "low" && evidence.reviewTargets.length > 0 && (
+        <div className="brutal bg-yellow-soft p-3 flex items-start gap-2 text-xs text-foreground">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，报告结论可能受影响，建议优先复核。
+          </span>
+        </div>
+      )}
 
       <div className="flex items-center gap-2">
         <button

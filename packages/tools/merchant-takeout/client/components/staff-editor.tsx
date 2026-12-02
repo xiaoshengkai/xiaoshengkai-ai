@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { StaffMember, StaffingTier, StoreStaffing } from "../../lib/types";
 import { formatMoney, roundMoney } from "../../lib/numbers";
+import ReferenceField from "./reference-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -24,7 +25,7 @@ function MemberRow({
   onRemove: () => void;
 }) {
   return (
-    <div className="grid grid-cols-[1fr_64px_96px_28px] gap-2 items-end">
+    <div className="grid grid-cols-[1fr_60px_124px_28px] gap-2 items-end">
       <input
         type="text"
         value={member.role}
@@ -42,17 +43,21 @@ function MemberRow({
         aria-label="人数"
         className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
       />
-      <input
-        type="number"
-        min={0}
-        step={0.01}
-        value={member.monthlySalary}
-        onChange={(e) => onChange({ ...member, monthlySalary: e.target.value === "" ? 0 : Number(e.target.value) })}
-        onBlur={(e) => onChange({ ...member, monthlySalary: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
-        placeholder="月薪/人"
-        aria-label="月薪（每人）"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-      />
+      {member.id ? (
+        <ReferenceField target={`staff:${member.id}:monthlySalary`} label="月薪/人" money compact />
+      ) : (
+        <input
+          type="number"
+          min={0}
+          step={0.01}
+          value={member.monthlySalary}
+          onChange={(e) => onChange({ ...member, monthlySalary: e.target.value === "" ? 0 : Number(e.target.value) })}
+          onBlur={(e) => onChange({ ...member, monthlySalary: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
+          placeholder="月薪/人"
+          aria-label="月薪（每人）"
+          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+        />
+      )}
       <button onClick={onRemove} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除人员">
         <Trash2 className="w-3.5 h-3.5" />
       </button>

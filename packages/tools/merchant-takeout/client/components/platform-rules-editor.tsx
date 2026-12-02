@@ -4,10 +4,12 @@ import { useId, useState } from "react";
 import { AlertTriangle, Loader2, Globe } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
-import type { CommissionBase, PlatformRules } from "../../lib/types";
+import type { CommissionBase, PlatformRules, MerchantStore } from "../../lib/types";
 import { COMMISSION_BASE_LABELS, describeRuleSource } from "../../lib/platform";
 import { roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
+import ReferenceField from "./reference-field";
+import { useReference } from "./reference-context";
 
 const fmtPct = (v?: number) => (Number.isFinite(v) ? (v as number) * 100 : 0);
 
@@ -53,6 +55,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
   const [fetching, setFetching] = useState(false);
   const uid = useId();
   const api = useMerchantApi();
+  const { store, updateStore } = useReference();
   const patch = (p: Partial<PlatformRules>) => onChange({ ...rules, ...p });
   const patchBase = (p: Partial<CommissionBase>) =>
     onChange({ ...rules, commissionBase: { ...rules.commissionBase, ...p } });
@@ -74,7 +77,14 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         toast("未找到可靠参考来源，请按商家后台手动填写");
         return;
       }
-      onChange(data.rules);
+      const fe: MerchantStore["fieldEvidence"] = { ...(store.fieldEvidence ?? {}) };
+      if (data.rules.commissionRate != null) {
+        fe["platform:commissionRate"] = { source: "web", status: "confirmed", appliedValue: data.rules.commissionRate, confirmedAt: Date.now() };
+      }
+      if (data.rules.merchantDeliveryFee != null) {
+        fe["platform:merchantDeliveryFee"] = { source: "web", status: "confirmed", appliedValue: data.rules.merchantDeliveryFee, confirmedAt: Date.now() };
+      }
+      updateStore({ ...store, platformRules: data.rules, fieldEvidence: fe });
       toast("已填充 AI 参考规则，请核对商家后台");
     } catch {
       toast.error("联网检索失败，请稍后重试");
@@ -96,10 +106,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
-          <label htmlFor={`${uid}-rate`} className="text-xs text-muted-foreground block mb-1">平台扣点（%）</label>
-          <NumInput id={`${uid}-rate`} value={fmtPct(rules.commissionRate)} onChange={(v) => patch({ commissionRate: v / 100 })} suffix="%" />
-        </div>
+        <ReferenceField target="platform:commissionRate" label="平台扣点（%）" percent step={0.1} />
         <div>
           <label htmlFor={`${uid}-fixed`} className="text-xs text-muted-foreground block mb-1">平台固定服务费（元/单）</label>
           <NumInput id={`${uid}-fixed`} value={rules.fixedServiceFee ?? 0} onChange={(v) => patch({ fixedServiceFee: v })} suffix="元" money />
@@ -108,10 +115,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
           <label htmlFor={`${uid}-customerFee`} className="text-xs text-muted-foreground block mb-1">向顾客收取配送费（元/单）</label>
           <NumInput id={`${uid}-customerFee`} value={rules.customerDeliveryFee ?? 0} onChange={(v) => patch({ customerDeliveryFee: v })} suffix="元" money />
         </div>
-        <div>
-          <label htmlFor={`${uid}-merchantFee`} className="text-xs text-muted-foreground block mb-1">商家承担配送费（元/单）</label>
-          <NumInput id={`${uid}-merchantFee`} value={rules.merchantDeliveryFee ?? 0} onChange={(v) => patch({ merchantDeliveryFee: v })} suffix="元" money />
-        </div>
+        <ReferenceField target="platform:merchantDeliveryFee" label="商家承担配送费（元/单）" money />
       </div>
 
       {/* 扣点基数 */}

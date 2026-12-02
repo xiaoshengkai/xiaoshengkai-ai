@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readStore, writeStore } from "../lib/store";
 import { predictSales, applyBaselinePrediction, sanitizePrediction } from "../lib/predict-sales";
+import { applySalesAiEvidence } from "../lib/reference";
 import type { GetWorkflowModel } from "../lib/model";
 
 export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel) {
@@ -24,7 +25,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           const pred = sanitizePrediction(body?.prediction, store);
           if (!pred) return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           store.salesPrediction = pred;
-          const applied = applyBaselinePrediction(store);
+          const applied = applySalesAiEvidence(applyBaselinePrediction(store));
           writeStore(applied);
           return NextResponse.json({ ok: true, prediction: pred, store: applied });
         }

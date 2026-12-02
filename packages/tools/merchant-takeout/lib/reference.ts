@@ -183,12 +183,44 @@ export function setBusinessValue(store: MerchantStore, target: EvidenceTarget, v
   if (month) {
     const field = target.endsWith(":naturalOrders") ? "naturalOrders" : target.endsWith(":promotionBudget") ? "promotionBudget" : null;
     if (!field) return store;
-    return {
-      ...store,
-      sales: store.sales.map((s) => (s.monthIndex === month ? { ...s, [field]: value } : s)),
-    };
+    const exists = store.sales.some((s) => s.monthIndex === month);
+    const sales = exists
+      ? store.sales.map((s) => (s.monthIndex === month ? { ...s, [field]: value } : s))
+      : [...store.sales, { monthIndex: month, naturalOrders: 0, promotionBudget: 0, promotionOrders: 0, [field]: value }];
+    return { ...store, sales };
   }
   return store;
+}
+
+/** 读取某目标当前业务值（无业务字段/实体缺失返回 null） */
+export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): number | null {
+  if (target === "costs:monthlyFixed:utilities") return store.costs.monthlyFixed.utilities;
+  if (target === "costs:oneTime:renovation") return store.costs.oneTime.renovation;
+  if (target === "costs:oneTime:equipment") return store.costs.oneTime.equipment;
+  if (target === "platform:commissionRate") return store.platformRules.commissionRate ?? null;
+  if (target === "platform:merchantDeliveryFee") return store.platformRules.merchantDeliveryFee ?? null;
+  const locId = locationId(target, "location");
+  if (locId) return store.locations.find((l) => l.id === locId)?.costs?.annualRent ?? null;
+  const staffId = locationId(target, "staff");
+  if (staffId) {
+    const all = [...store.staffing.base, ...store.staffing.tiers.flatMap((t) => t.members)];
+    return all.find((m) => m.id === staffId)?.monthlySalary ?? null;
+  }
+  const prodId = locationId(target, "product");
+  if (prodId) {
+    const p = productById(store, prodId);
+    if (!p) return null;
+    return target.endsWith(":lossRate") ? p.lossRate : p.ingredientCost;
+  }
+  const month = salesMonth(target);
+  if (month) {
+    const s = store.sales.find((x) => x.monthIndex === month);
+    if (!s) return null;
+    if (target.endsWith(":naturalOrders")) return s.naturalOrders;
+    if (target.endsWith(":promotionBudget")) return s.promotionBudget;
+    if (target.endsWith(":promotionCostPerOrder")) return (s.promotionOrders || 0) > 0 ? (s.promotionBudget || 0) / s.promotionOrders : null;
+  }
+  return null;
 }
 
 /** 依据参考区间和店铺上下文换算成实际业务值；上下文不足（如无面积/商品价）返回 null */

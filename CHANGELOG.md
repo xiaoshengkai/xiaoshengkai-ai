@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.94 (2026-12-02) — 外卖开店模拟器：图表改 Recharts + 参考值自由填写
+
+### 变更
+- **图表库切换**：自绘 SVG 全部替换为 Recharts v3（安装到 `@app/tools`），新增 `charts/chart-primitives.tsx`（共享配色 + 中文 tooltip）。四阶段订单/利润（`ComposedChart` 双轴）、稳定期盈亏曲线（`LineChart` + 参考线/点）、现金余额（`AreaChart` 渐变）、销量预测（分组柱）、单笔利润瀑布（stacked 透明底座 + delta bar）全部重写；成本构成保留 CSS 分段条（最清晰）。删除 `svg-utils.ts`。
+- **参考值自由填写**：`applyReference` 支持 `low/mid/high` 三档（新增 `ReferenceBand`），`reference-context` 的 `applyPreset` 改为 `applyBand`；参考卡去掉唯一「采用中位值」按钮与子弹图，改为「低/常见/高」三档一键填入，并明确「参考值仅作辅助，可直接输入任意数值」。删除 `getComparableReferenceValue`（仅子弹图使用）。
+
+### 验证
+- typecheck + test（104 tools）+ build 全绿。
+
 ## v0.11.93 (2026-12-02) — 外卖开店模拟器：经营图表与可操作数据复核
 
 ### 变更

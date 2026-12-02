@@ -3,13 +3,13 @@
 import { createContext, useCallback, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 import type { MerchantStore, EvidenceTarget, FieldEvidence } from "../../lib/types";
-import { updateByUser, applyReference, resolveReference } from "../../lib/reference";
+import { updateByUser, applyReference, resolveReference, type ReferenceBand } from "../../lib/reference";
 
 interface ReferenceContextValue {
   store: MerchantStore;
   updateStore: (next: MerchantStore) => void;
   setUserValue: (target: EvidenceTarget, value: number) => void;
-  applyPreset: (target: EvidenceTarget) => void;
+  applyBand: (target: EvidenceTarget, band: ReferenceBand) => void;
   getEvidence: (target: EvidenceTarget) => FieldEvidence | undefined;
 }
 
@@ -28,11 +28,11 @@ export function ReferenceProvider({
     (target: EvidenceTarget, value: number) => updateStore(updateByUser(store, target, value)),
     [store, updateStore],
   );
-  const applyPreset = useCallback(
-    (target: EvidenceTarget) => {
+  const applyBand = useCallback(
+    (target: EvidenceTarget, band: ReferenceBand) => {
       const r = resolveReference(store, target);
       if (!r) return;
-      const next = applyReference(store, target, r);
+      const next = applyReference(store, target, r, "preset", band);
       if (next) updateStore(next);
     },
     [store, updateStore],
@@ -42,8 +42,8 @@ export function ReferenceProvider({
     [store.fieldEvidence],
   );
   const value = useMemo(
-    () => ({ store, updateStore, setUserValue, applyPreset, getEvidence }),
-    [store, updateStore, setUserValue, applyPreset, getEvidence],
+    () => ({ store, updateStore, setUserValue, applyBand, getEvidence }),
+    [store, updateStore, setUserValue, applyBand, getEvidence],
   );
   return <ReferenceContext.Provider value={value}>{children}</ReferenceContext.Provider>;
 }

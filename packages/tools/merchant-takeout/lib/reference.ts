@@ -223,57 +223,30 @@ export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): 
   return null;
 }
 
-/** 把业务实际值换算回参考区间单位（用于子弹图定位当前值）；上下文不足返回 null */
-export function getComparableReferenceValue(store: MerchantStore, target: EvidenceTarget): number | null {
-  const value = getBusinessValue(store, target);
-  if (value === null) return null;
-  if (target.startsWith("location:")) {
-    const area = storeArea(store);
-    if (area <= 0) return null;
-    return value / 12 / area; // 年租金 → 元/㎡/月
-  }
-  if (target === "costs:monthlyFixed:utilities") {
-    const area = storeArea(store);
-    if (area <= 0) return null;
-    return value / area;
-  }
-  if (target === "costs:oneTime:renovation") {
-    const area = storeArea(store);
-    if (area <= 0) return null;
-    return value / area;
-  }
-  if (target.endsWith(":ingredientCost")) {
-    const id = locationId(target, "product");
-    const p = id ? productById(store, id) : null;
-    if (!p || p.price <= 0) return null;
-    return (value / p.price) * 100;
-  }
-  if (target.endsWith(":lossRate") || target === "platform:commissionRate") {
-    return value * 100;
-  }
-  return value; // 工资 / 设备 / 配送费 / 获客成本 原单位
-}
+/** 参考档位：低 / 常见（中位）/ 高 */
+export type ReferenceBand = "low" | "mid" | "high";
 
 /** 依据参考区间和店铺上下文换算成实际业务值；上下文不足（如无面积/商品价）返回 null */
-export function computeAppliedValue(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange): number | null {
-  if (target === "platform:commissionRate" || target.endsWith(":lossRate")) return ref.mid / 100;
+export function computeAppliedValue(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, band: ReferenceBand = "mid"): number | null {
+  const v = ref[band];
+  if (target === "platform:commissionRate" || target.endsWith(":lossRate")) return v / 100;
   if (target.endsWith(":ingredientCost")) {
     const id = locationId(target, "product");
     const p = id ? productById(store, id) : null;
     if (!p) return null;
-    return r2(p.price * (ref.mid / 100));
+    return r2(p.price * (v / 100));
   }
   if (target.startsWith("location:")) {
     const area = storeArea(store);
     if (area <= 0) return null;
-    return r2(ref.mid * 12 * area);
+    return r2(v * 12 * area);
   }
   if (target === "costs:monthlyFixed:utilities" || target === "costs:oneTime:renovation") {
     const area = storeArea(store);
     if (area <= 0) return null;
-    return r2(ref.mid * area);
+    return r2(v * area);
   }
-  return r2(ref.mid); // 设备 / 工资 / 配送费 / 获客成本
+  return r2(v); // 设备 / 工资 / 配送费 / 获客成本
 }
 
 function withEvidence(store: MerchantStore, target: EvidenceTarget, evidence: FieldEvidence): MerchantStore {
@@ -306,9 +279,9 @@ export function updateByUser(store: MerchantStore, target: EvidenceTarget, value
   return withEvidence(next, target, { source: "user", status: "confirmed", appliedValue: value, confirmedAt: Date.now() });
 }
 
-/** 采用参考值：写业务值（中位值换算）+ source + confirmed；上下文不足返回 null */
-export function applyReference(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, source: EvidenceSource = "preset"): MerchantStore | null {
-  const value = computeAppliedValue(store, target, ref);
+/** 采用参考值：写业务值（指定档位换算）+ source + confirmed；上下文不足返回 null */
+export function applyReference(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, source: EvidenceSource = "preset", band: ReferenceBand = "mid"): MerchantStore | null {
+  const value = computeAppliedValue(store, target, ref, band);
   if (value === null) return null;
   const next = setBusinessValue(store, target, value);
   return withEvidence(next, target, {

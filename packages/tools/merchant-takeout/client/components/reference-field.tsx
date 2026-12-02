@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { Lightbulb } from "lucide-react";
-import type { EvidenceTarget, EvidenceSource, ReferenceRange, MerchantStore } from "../../lib/types";
+import type { EvidenceTarget, EvidenceSource } from "../../lib/types";
 import { useReference } from "./reference-context";
-import { resolveReference, getBusinessValue, getComparableReferenceValue, isEvidenceStale } from "../../lib/reference";
+import { resolveReference, getBusinessValue, isEvidenceStale } from "../../lib/reference";
 import { roundMoney } from "../../lib/numbers";
 
 const SOURCE_META: Record<EvidenceSource, { label: string; cls: string }> = {
@@ -30,72 +30,8 @@ const DOT_CLS: Record<EvidenceSource, string> = {
   ai: "bg-purple",
 };
 
-function BulletChart({
-  store,
-  target,
-  range,
-}: {
-  store: MerchantStore;
-  target: EvidenceTarget;
-  range: ReferenceRange;
-}) {
-  const current = getComparableReferenceValue(store, target);
-  const width = range.high - range.low;
-  const hasRange = width > 0;
-  const pos = hasRange && current !== null ? (current - range.low) / width : null;
-
-  let color = "#16A34A";
-  if (pos !== null) {
-    const exceed = Math.max(0, -pos, pos - 1);
-    const ratio = hasRange ? exceed / 1 : 0;
-    if (ratio > 0.3) color = "#FF8C00";
-    else if (exceed > 0) color = "#FFE135";
-  }
-
-  return (
-    <div>
-      {hasRange && (
-        <div className="relative h-4 mb-1">
-          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-1.5 border border-border bg-card" />
-          <div
-            className="absolute top-1/2 -translate-y-1/2 h-2.5 border border-border"
-            style={{ left: "0%", width: "100%", background: "#F5F5F5", opacity: 0.6 }}
-          />
-          <div
-            className="absolute top-1/2 -translate-y-1/2 w-0.5 h-4 border border-border"
-            style={{ left: `${((range.mid - range.low) / width) * 100}%`, background: "#0A0A0A" }}
-          />
-          {pos !== null && (
-            <div
-              className="absolute top-0 -translate-x-1/2 w-1.5 h-4 border border-border"
-              style={{
-                left: `${Math.min(100, Math.max(0, pos * 100))}%`,
-                background: color,
-              }}
-              title={`当前 ${current}`}
-            />
-          )}
-        </div>
-      )}
-      <div className="flex items-center gap-2 text-[11px] font-mono">
-        <span>低 {range.low}</span>
-        <span className="text-muted-foreground">·</span>
-        <span className="font-bold">中 {range.mid}</span>
-        <span className="text-muted-foreground">·</span>
-        <span>高 {range.high}</span>
-        <span className="text-muted-foreground">{range.unit}</span>
-        {current !== null && (
-          <span className="ml-auto" style={{ color }}>
-            当前 {Number(current.toFixed(2))}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function ReferenceField({ target, label, money, percent, step, compact }: ReferenceFieldProps) {
-  const { store, setUserValue, applyPreset, getEvidence } = useReference();
+  const { store, setUserValue, applyBand, getEvidence } = useReference();
   const [open, setOpen] = useState(false);
 
   const raw = getBusinessValue(store, target);
@@ -116,9 +52,9 @@ export default function ReferenceField({ target, label, money, percent, step, co
     <button
       type="button"
       onClick={() => setOpen((v) => !v)}
-      title={badge ? `${badge.label}${stale ? "（已过期）" : ""} · 查看参考区间` : "查看参考区间"}
+      title={badge ? `${badge.label}${stale ? "（已过期）" : ""} · 查看行业参考` : "查看行业参考"}
       className="brutal-btn p-1.5 shrink-0 text-muted-foreground relative"
-      aria-label={`${label ?? ""}参考区间`}
+      aria-label={`${label ?? ""}行业参考`}
     >
       <Lightbulb className="w-3.5 h-3.5" />
       {evidence && <span className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${DOT_CLS[evidence.source]}`} />}
@@ -128,14 +64,23 @@ export default function ReferenceField({ target, label, money, percent, step, co
   const popover = open && range && (
     <div className="brutal bg-muted/40 p-2 mt-1.5 space-y-1.5">
       <div className="text-[11px] text-muted-foreground">{range.basis}</div>
-      <BulletChart target={target} range={range} store={store} />
-      <button
-        type="button"
-        onClick={() => applyPreset(target)}
-        className="brutal-btn px-2 py-1 text-[11px] font-bold bg-blue text-white"
-      >
-        采用中位值
-      </button>
+      <div className="text-[11px] font-mono">
+        行业参考：低 {range.low} · 常见 {range.mid} · 高 {range.high} {range.unit}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" onClick={() => applyBand(target, "low")} className="brutal-btn px-2 py-1 text-[11px] font-bold bg-card text-foreground">
+          填入低值 {range.low}
+        </button>
+        <button type="button" onClick={() => applyBand(target, "mid")} className="brutal-btn px-2 py-1 text-[11px] font-bold bg-card text-foreground">
+          填入常见值 {range.mid}
+        </button>
+        <button type="button" onClick={() => applyBand(target, "high")} className="brutal-btn px-2 py-1 text-[11px] font-bold bg-card text-foreground">
+          填入高值 {range.high}
+        </button>
+      </div>
+      <div className="text-[10px] text-muted-foreground">
+        参考值仅作辅助，你可以直接在上方输入任意数值。
+      </div>
     </div>
   );
 

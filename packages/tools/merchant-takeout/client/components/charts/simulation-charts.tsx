@@ -1,6 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  LineChart,
+  AreaChart,
+  Bar,
+  Line,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ReferenceDot,
+} from "recharts";
 import type { MerchantStore } from "../../../lib/types";
 import {
   buildPhaseTrend,
@@ -13,163 +28,86 @@ import {
   type CashFlowPoint,
 } from "../../../lib/chart-data";
 import { formatMoney } from "../../../lib/numbers";
-import { paddedDomain, linearScale, niceTicks, linePath } from "./svg-utils";
+import { COLORS, SEG_COLORS, fmtTick, BrutalTooltip } from "./chart-primitives";
 import ChartFrame from "./chart-frame";
 
-const C = {
-  lime: "#16A34A",
-  limeSoft: "#DCFCE7",
-  orange: "#FF8C00",
-  orangeSoft: "#FFE3C2",
-  blue: "#00BFFF",
-  blueSoft: "#C9ECFF",
-  purple: "#A855F7",
-  purpleSoft: "#ECDDFF",
-  yellow: "#FFE135",
-  pink: "#FF1493",
-  ink: "#0A0A0A",
-  muted: "#7A7A7A",
-  grid: "#E5E5E5",
-};
-
-const SEG_COLORS = [C.pink, C.yellow, C.blue, C.lime, C.orange, C.purple, "#38BDF8", "#F472B6", "#A3E635", "#FB923C"];
-
-function fmtTick(v: number): string {
-  const a = Math.abs(v);
-  if (a >= 10000) return `${(v / 10000).toFixed(1)}万`;
-  if (a >= 1000) return `${(v / 1000).toFixed(1)}k`;
-  return `${Math.round(v)}`;
+function profitDot(props: { cx?: number; cy?: number; payload?: PhaseTrendPoint }) {
+  const { cx, cy, payload } = props;
+  if (cx == null || cy == null || !payload) return null;
+  const neg = payload.netProfit < 0;
+  return <circle cx={cx} cy={cy} r={4} fill={neg ? COLORS.orange : COLORS.lime} stroke={COLORS.ink} strokeWidth={1} />;
 }
+
+function cashDot(props: { cx?: number; cy?: number; payload?: CashFlowPoint }) {
+  const { cx, cy, payload } = props;
+  if (cx == null || cy == null || !payload) return null;
+  if (!payload.lowest && !payload.payback) return null;
+  return <circle cx={cx} cy={cy} r={4} fill={payload.lowest ? COLORS.orange : COLORS.blue} stroke={COLORS.ink} strokeWidth={1} />;
+}
+
+const axisTick = { fontSize: 11, fill: COLORS.muted };
+const margin = { top: 8, right: 8, left: 0, bottom: 0 };
 
 // ============ 四阶段订单 + 利润组合图 ============
 function PhaseTrendChart({ points }: { points: PhaseTrendPoint[] }) {
-  const W = 360;
-  const H = 200;
-  const ML = 40;
-  const MR = 40;
-  const MT = 12;
-  const MB = 26;
-  const innerW = W - ML - MR;
-  const innerH = H - MT - MB;
-
-  const ordersMax = Math.max(1, ...points.map((p) => p.orders));
-  const profitDomain = paddedDomain(points.map((p) => p.netProfit));
-  const x = (i: number) => ML + (points.length <= 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
-  const yOrders = linearScale(0, ordersMax, H - MB, MT);
-  const yProfit = linearScale(profitDomain.min, profitDomain.max, H - MB, MT);
-  const yZero = yProfit(0);
-  const barW = points.length > 1 ? (innerW / points.length) * 0.5 : 40;
-
-  const profitTicks = niceTicks(profitDomain.min, profitDomain.max, 4);
-  const ordersTicks = niceTicks(0, ordersMax, 3);
-
-  const [hover, setHover] = useState<number | null>(null);
-
   return (
-    <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
-        {profitTicks.map((t) => (
-          <g key={`pt-${t}`}>
-            <line x1={ML} x2={W - MR} y1={yProfit(t)} y2={yProfit(t)} stroke={C.grid} strokeWidth={1} />
-            <text x={ML - 4} y={yProfit(t) + 3} textAnchor="end" fontSize={8} fill={C.muted}>{fmtTick(t)}</text>
-          </g>
-        ))}
-        {ordersTicks.map((t) => (
-          <text key={`ot-${t}`} x={W - MR + 4} y={yOrders(t) + 3} fontSize={8} fill={C.muted}>{fmtTick(t)}</text>
-        ))}
-        <line x1={ML} x2={W - MR} y1={yZero} y2={yZero} stroke={C.ink} strokeWidth={1} strokeDasharray="3 3" />
-
-        {points.map((p, i) => {
-          const cx = x(i);
-          const h = H - MB - yOrders(p.orders);
-          const py = yProfit(p.netProfit);
-          const neg = p.netProfit < 0;
-          return (
-            <g key={p.label}>
-              <rect x={cx - barW / 2} y={yOrders(p.orders)} width={barW} height={h} fill={C.blueSoft} stroke={C.blue} strokeWidth={1} />
-              <circle cx={cx} cy={py} r={3} fill={neg ? C.orange : C.lime} stroke={C.ink} strokeWidth={1} />
-            </g>
-          );
-        })}
-
-        {(() => {
-          const pathPts = points.map((p, i) => ({ x: x(i), y: yProfit(p.netProfit) }));
-          return <path d={linePath(pathPts)} fill="none" stroke={C.ink} strokeWidth={1.5} />;
-        })()}
-
-        {points.map((p, i) => (
-          <text key={`lbl-${p.label}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize={8} fill={C.muted}>{p.label}</text>
-        ))}
-      </svg>
-
-      {hover !== null && points[hover] && (
-        <div className="absolute top-0 right-0 bg-card border-2 border-border p-2 text-[10px] font-mono">
-          <div>{points[hover].label}</div>
-          <div>订单 {points[hover].orders.toLocaleString("zh-CN")} 单</div>
-          <div>净利润 {formatMoney(points[hover].netProfit)}</div>
-        </div>
-      )}
-      {/* 不可见 hover 热区 */}
-      <div className="absolute inset-0 flex">
-        {points.map((_, i) => (
-          <div key={i} className="flex-1" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
-        ))}
-      </div>
+    <div className="h-56">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={points} margin={margin}>
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={axisTick} />
+          <YAxis yAxisId="orders" tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} width={40} />
+          <YAxis yAxisId="profit" orientation="right" tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} width={40} />
+          <Tooltip
+            content={
+              <BrutalTooltip
+                formatValue={(v, name) => (name === "订单量" ? `${Number(v).toLocaleString("zh-CN")} 单` : formatMoney(v))}
+              />
+            }
+          />
+          <Bar yAxisId="orders" dataKey="orders" name="订单量" fill={COLORS.blueSoft} stroke={COLORS.blue} strokeWidth={1} />
+          <Line yAxisId="profit" type="monotone" dataKey="netProfit" name="净利润" stroke={COLORS.ink} strokeWidth={2} dot={profitDot} />
+        </ComposedChart>
+      </ResponsiveContainer>
     </div>
   );
 }
 
 // ============ 稳定期盈亏曲线 ============
 function BreakEvenChart({ points }: { points: BreakEvenPoint[] }) {
-  const W = 360;
-  const H = 180;
-  const ML = 44;
-  const MR = 8;
-  const MT = 12;
-  const MB = 26;
-  const innerW = W - ML - MR;
-  const domain = paddedDomain(points.map((p) => p.netProfit));
-  const ordersMin = Math.min(...points.map((p) => p.orders));
-  const ordersMax = Math.max(...points.map((p) => p.orders));
-  const x = linearScale(ordersMin, ordersMax, ML, W - MR);
-  const y = linearScale(domain.min, domain.max, H - MB, MT);
-  const yZero = y(0);
-  const ticks = niceTicks(domain.min, domain.max, 4);
   const crossed = points.find((p) => p.crossed);
   const current = points.find((p) => p.current);
-
-  const pathPts = points.map((p) => ({ x: x(p.orders), y: y(p.netProfit) }));
-
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
-      {ticks.map((t) => (
-        <g key={t}>
-          <line x1={ML} x2={W - MR} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth={1} />
-          <text x={ML - 4} y={y(t) + 3} textAnchor="end" fontSize={8} fill={C.muted}>{fmtTick(t)}</text>
-        </g>
-      ))}
-      <line x1={ML} x2={W - MR} y1={yZero} y2={yZero} stroke={C.ink} strokeWidth={1} strokeDasharray="3 3" />
-      <path d={linePath(pathPts)} fill="none" stroke={C.blue} strokeWidth={2} />
-
-      {crossed && (
-        <>
-          <line x1={x(crossed.orders)} x2={x(crossed.orders)} y1={yZero} y2={y(crossed.netProfit)} stroke={C.orange} strokeDasharray="2 2" />
-          <text x={x(crossed.orders)} y={yZero - 4} textAnchor="middle" fontSize={8} fill={C.orange}>约 {crossed.orders} 单开始盈利</text>
-        </>
-      )}
-      {current && (
-        <>
-          <line x1={x(current.orders)} x2={x(current.orders)} y1={MT} y2={H - MB} stroke={C.purple} strokeWidth={2} />
-          <circle cx={x(current.orders)} cy={y(current.netProfit)} r={3.5} fill={C.purple} stroke={C.ink} strokeWidth={1} />
-          <text x={x(current.orders)} y={MT + 6} textAnchor="middle" fontSize={8} fill={C.purple}>当前方案</text>
-        </>
-      )}
-      <text x={W - MR} y={H - 8} textAnchor="end" fontSize={8} fill={C.muted}>月订单量（单）</text>
-    </svg>
+    <div className="h-52">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={points} margin={margin}>
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <XAxis dataKey="orders" type="number" domain={["dataMin", "dataMax"]} tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} />
+          <YAxis tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} width={44} />
+          <Tooltip
+            content={
+              <BrutalTooltip
+                formatValue={(v, name) => (name === "月订单量" ? `${Number(v).toLocaleString("zh-CN")} 单` : formatMoney(v))}
+              />
+            }
+          />
+          <ReferenceLine y={0} stroke={COLORS.ink} strokeDasharray="3 3" />
+          <Line type="monotone" dataKey="netProfit" name="净利润" stroke={COLORS.blue} strokeWidth={2} dot={false} />
+          {crossed && (
+            <ReferenceDot x={crossed.orders} y={crossed.netProfit} r={5} fill={COLORS.orange} stroke={COLORS.ink} strokeWidth={1}
+              label={{ value: `约 ${crossed.orders} 单`, position: "top", fontSize: 10, fill: COLORS.orange }} />
+          )}
+          {current && (
+            <ReferenceDot x={current.orders} y={current.netProfit} r={5} fill={COLORS.purple} stroke={COLORS.ink} strokeWidth={1}
+              label={{ value: "当前方案", position: "top", fontSize: 10, fill: COLORS.purple }} />
+          )}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
-// ============ 稳定期成本构成（横向堆叠条） ============
+// ============ 稳定期成本构成（CSS 分段条，最清晰） ============
 function CostStackChart({ segments }: { segments: CostSegment[] }) {
   return (
     <div className="space-y-2">
@@ -198,45 +136,25 @@ function CostStackChart({ segments }: { segments: CostSegment[] }) {
 
 // ============ 现金余额变化 ============
 function CashFlowChart({ points }: { points: CashFlowPoint[] }) {
-  const W = 360;
-  const H = 180;
-  const ML = 44;
-  const MR = 8;
-  const MT = 12;
-  const MB = 26;
-  const domain = paddedDomain(points.map((p) => p.balance));
-  const x = (i: number) => ML + (points.length <= 1 ? (W - ML - MR) / 2 : (i / (points.length - 1)) * (W - ML - MR));
-  const y = linearScale(domain.min, domain.max, H - MB, MT);
-  const yZero = y(0);
-  const ticks = niceTicks(domain.min, domain.max, 4);
-  const pathPts = points.map((p, i) => ({ x: x(i), y: y(p.balance) }));
-
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
-      {ticks.map((t) => (
-        <g key={t}>
-          <line x1={ML} x2={W - MR} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth={1} />
-          <text x={ML - 4} y={y(t) + 3} textAnchor="end" fontSize={8} fill={C.muted}>{fmtTick(t)}</text>
-        </g>
-      ))}
-      <line x1={ML} x2={W - MR} y1={yZero} y2={yZero} stroke={C.orange} strokeWidth={1} />
-      <path d={`${linePath(pathPts)} L ${x(points.length - 1)} ${yZero} L ${x(0)} ${yZero} Z`} fill={C.limeSoft} opacity={0.5} />
-      <path d={linePath(pathPts)} fill="none" stroke={C.lime} strokeWidth={2} />
-      {points.map((p, i) => {
-        if (!p.lowest && !p.payback) return null;
-        return (
-          <g key={p.label}>
-            <circle cx={x(i)} cy={y(p.balance)} r={3.5} fill={p.lowest ? C.orange : C.blue} stroke={C.ink} strokeWidth={1} />
-            <text x={x(i)} y={MT + (p.lowest ? 6 : 0)} textAnchor="middle" fontSize={8} fill={p.lowest ? C.orange : C.blue}>
-              {p.lowest ? "现金最低点" : "回本"}
-            </text>
-          </g>
-        );
-      })}
-      {points.map((p, i) => (
-        <text key={`lbl-${p.label}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize={8} fill={C.muted}>{p.label}</text>
-      ))}
-    </svg>
+    <div className="h-52">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={points} margin={margin}>
+          <defs>
+            <linearGradient id="cashFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={COLORS.lime} stopOpacity={0.35} />
+              <stop offset="95%" stopColor={COLORS.lime} stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={axisTick} />
+          <YAxis tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} width={44} />
+          <Tooltip content={<BrutalTooltip />} />
+          <ReferenceLine y={0} stroke={COLORS.orange} />
+          <Area type="monotone" dataKey="balance" name="现金余额" stroke={COLORS.lime} strokeWidth={2} fill="url(#cashFill)" dot={cashDot} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 

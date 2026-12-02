@@ -11,7 +11,6 @@ import {
   getEvidenceSummary,
   getActiveEvidenceTargets,
   applySalesAiEvidence,
-  getComparableReferenceValue,
   confirmEvidenceTargets,
 } from "../merchant-takeout/lib/reference";
 
@@ -181,20 +180,15 @@ test("getEvidenceSummary 可信度分级：空=低，全预设=中，全实填=�
   assert.equal(getEvidenceSummary(allUser).trust, "high");
 });
 
-test("getComparableReferenceValue 把业务值换算回参考单位", () => {
+test("applyReference 支持低/常见/高三个档位", () => {
   const store = baseStore();
-  store.locations[0].costs.annualRent = 65 * 12 * 40; // 65 元/㎡/月
-  store.costs.monthlyFixed.utilities = 40 * 40; // 40 元/㎡/月
-  store.products[0].ingredientCost = 30 * 0.35; // 35%
-  store.products[0].lossRate = 0.05; // 5%
-
-  assert.equal(getComparableReferenceValue(store, "location:loc-1:annualRent"), 65);
-  assert.equal(getComparableReferenceValue(store, "costs:monthlyFixed:utilities"), 40);
-  assert.ok(Math.abs(getComparableReferenceValue(store, "product:p1:ingredientCost")! - 35) < 1e-9);
-  assert.ok(Math.abs(getComparableReferenceValue(store, "product:p1:lossRate")! - 5) < 1e-9);
-
-  store.locations[0].costs.area = 0;
-  assert.equal(getComparableReferenceValue(store, "location:loc-1:annualRent"), null);
+  const r = resolveReference(store, "location:loc-1:annualRent")!;
+  const low = applyReference(store, "location:loc-1:annualRent", r, "preset", "low")!;
+  assert.equal(low.locations[0].costs.annualRent, 35 * 1.15 * 12 * 40);
+  const mid = applyReference(store, "location:loc-1:annualRent", r, "preset", "mid")!;
+  assert.equal(mid.locations[0].costs.annualRent, 65 * 1.15 * 12 * 40);
+  const high = applyReference(store, "location:loc-1:annualRent", r, "preset", "high")!;
+  assert.equal(high.locations[0].costs.annualRent, 55200); // round(100*1.15)*12*40
 });
 
 test("applySalesAiEvidence 写四阶段销量/推广/获客成本为 ai", () => {

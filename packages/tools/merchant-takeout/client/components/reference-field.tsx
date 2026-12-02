@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { Lightbulb } from "lucide-react";
-import type { EvidenceTarget, EvidenceSource } from "../../lib/types";
+import type { EvidenceTarget, EvidenceSource, ReferenceRange, MerchantStore } from "../../lib/types";
 import { useReference } from "./reference-context";
-import { resolveReference, getBusinessValue, isEvidenceStale } from "../../lib/reference";
+import { resolveReference, getBusinessValue, getComparableReferenceValue, isEvidenceStale } from "../../lib/reference";
 import { roundMoney } from "../../lib/numbers";
 
 const SOURCE_META: Record<EvidenceSource, { label: string; cls: string }> = {
@@ -29,6 +29,70 @@ const DOT_CLS: Record<EvidenceSource, string> = {
   web: "bg-blue",
   ai: "bg-purple",
 };
+
+function BulletChart({
+  store,
+  target,
+  range,
+}: {
+  store: MerchantStore;
+  target: EvidenceTarget;
+  range: ReferenceRange;
+}) {
+  const current = getComparableReferenceValue(store, target);
+  const width = range.high - range.low;
+  const hasRange = width > 0;
+  const pos = hasRange && current !== null ? (current - range.low) / width : null;
+
+  let color = "#16A34A";
+  if (pos !== null) {
+    const exceed = Math.max(0, -pos, pos - 1);
+    const ratio = hasRange ? exceed / 1 : 0;
+    if (ratio > 0.3) color = "#FF8C00";
+    else if (exceed > 0) color = "#FFE135";
+  }
+
+  return (
+    <div>
+      {hasRange && (
+        <div className="relative h-4 mb-1">
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-1.5 border border-border bg-card" />
+          <div
+            className="absolute top-1/2 -translate-y-1/2 h-2.5 border border-border"
+            style={{ left: "0%", width: "100%", background: "#F5F5F5", opacity: 0.6 }}
+          />
+          <div
+            className="absolute top-1/2 -translate-y-1/2 w-0.5 h-4 border border-border"
+            style={{ left: `${((range.mid - range.low) / width) * 100}%`, background: "#0A0A0A" }}
+          />
+          {pos !== null && (
+            <div
+              className="absolute top-0 -translate-x-1/2 w-1.5 h-4 border border-border"
+              style={{
+                left: `${Math.min(100, Math.max(0, pos * 100))}%`,
+                background: color,
+              }}
+              title={`当前 ${current}`}
+            />
+          )}
+        </div>
+      )}
+      <div className="flex items-center gap-2 text-[11px] font-mono">
+        <span>低 {range.low}</span>
+        <span className="text-muted-foreground">·</span>
+        <span className="font-bold">中 {range.mid}</span>
+        <span className="text-muted-foreground">·</span>
+        <span>高 {range.high}</span>
+        <span className="text-muted-foreground">{range.unit}</span>
+        {current !== null && (
+          <span className="ml-auto" style={{ color }}>
+            当前 {Number(current.toFixed(2))}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function ReferenceField({ target, label, money, percent, step, compact }: ReferenceFieldProps) {
   const { store, setUserValue, applyPreset, getEvidence } = useReference();
@@ -64,14 +128,7 @@ export default function ReferenceField({ target, label, money, percent, step, co
   const popover = open && range && (
     <div className="brutal bg-muted/40 p-2 mt-1.5 space-y-1.5">
       <div className="text-[11px] text-muted-foreground">{range.basis}</div>
-      <div className="flex items-center gap-2 text-[11px] font-mono">
-        <span>低 {range.low}</span>
-        <span className="text-muted-foreground">·</span>
-        <span className="font-bold">中 {range.mid}</span>
-        <span className="text-muted-foreground">·</span>
-        <span>高 {range.high}</span>
-        <span className="text-muted-foreground">{range.unit}</span>
-      </div>
+      <BulletChart target={target} range={range} store={store} />
       <button
         type="button"
         onClick={() => applyPreset(target)}

@@ -11,6 +11,7 @@ import {
   getEvidenceSummary,
   getActiveEvidenceTargets,
   applySalesAiEvidence,
+  getComparableReferenceValue,
 } from "../merchant-takeout/lib/reference";
 
 function loc(over: Partial<StoreLocation> = {}): StoreLocation {
@@ -177,6 +178,22 @@ test("getEvidenceSummary 可信度分级：空=低，全预设=中，全实填=�
   }
   const allUser: MerchantStore = { ...store, fieldEvidence: fe as MerchantStore["fieldEvidence"] };
   assert.equal(getEvidenceSummary(allUser).trust, "high");
+});
+
+test("getComparableReferenceValue 把业务值换算回参考单位", () => {
+  const store = baseStore();
+  store.locations[0].costs.annualRent = 65 * 12 * 40; // 65 元/㎡/月
+  store.costs.monthlyFixed.utilities = 40 * 40; // 40 元/㎡/月
+  store.products[0].ingredientCost = 30 * 0.35; // 35%
+  store.products[0].lossRate = 0.05; // 5%
+
+  assert.equal(getComparableReferenceValue(store, "location:loc-1:annualRent"), 65);
+  assert.equal(getComparableReferenceValue(store, "costs:monthlyFixed:utilities"), 40);
+  assert.ok(Math.abs(getComparableReferenceValue(store, "product:p1:ingredientCost")! - 35) < 1e-9);
+  assert.ok(Math.abs(getComparableReferenceValue(store, "product:p1:lossRate")! - 5) < 1e-9);
+
+  store.locations[0].costs.area = 0;
+  assert.equal(getComparableReferenceValue(store, "location:loc-1:annualRent"), null);
 });
 
 test("applySalesAiEvidence 写四阶段销量/推广/获客成本为 ai", () => {

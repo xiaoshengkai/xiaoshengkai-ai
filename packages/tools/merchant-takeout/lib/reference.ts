@@ -223,6 +223,37 @@ export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): 
   return null;
 }
 
+/** 把业务实际值换算回参考区间单位（用于子弹图定位当前值）；上下文不足返回 null */
+export function getComparableReferenceValue(store: MerchantStore, target: EvidenceTarget): number | null {
+  const value = getBusinessValue(store, target);
+  if (value === null) return null;
+  if (target.startsWith("location:")) {
+    const area = storeArea(store);
+    if (area <= 0) return null;
+    return value / 12 / area; // 年租金 → 元/㎡/月
+  }
+  if (target === "costs:monthlyFixed:utilities") {
+    const area = storeArea(store);
+    if (area <= 0) return null;
+    return value / area;
+  }
+  if (target === "costs:oneTime:renovation") {
+    const area = storeArea(store);
+    if (area <= 0) return null;
+    return value / area;
+  }
+  if (target.endsWith(":ingredientCost")) {
+    const id = locationId(target, "product");
+    const p = id ? productById(store, id) : null;
+    if (!p || p.price <= 0) return null;
+    return (value / p.price) * 100;
+  }
+  if (target.endsWith(":lossRate") || target === "platform:commissionRate") {
+    return value * 100;
+  }
+  return value; // 工资 / 设备 / 配送费 / 获客成本 原单位
+}
+
 /** 依据参考区间和店铺上下文换算成实际业务值；上下文不足（如无面积/商品价）返回 null */
 export function computeAppliedValue(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange): number | null {
   if (target === "platform:commissionRate" || target.endsWith(":lossRate")) return ref.mid / 100;

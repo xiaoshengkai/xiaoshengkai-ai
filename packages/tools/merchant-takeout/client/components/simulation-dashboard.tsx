@@ -10,6 +10,7 @@ import {
   getReportReadiness,
 } from "../../lib/calculate";
 import { formatFixed2 } from "../../lib/numbers";
+import SimulationCharts from "./charts/simulation-charts";
 
 const fmt = (n: number) => `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 const fmtSigned = (n: number) => `${n >= 0 ? "+" : ""}${fmt(n)}`;
@@ -84,9 +85,11 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
             <Metric label="回本周期" value={sim.paybackMonths === null ? "未回本" : `第 ${sim.paybackMonths} 月`} />
           </div>
 
-          <div className="brutal bg-card p-3 overflow-x-auto">
-            <div className="text-sm font-bold text-foreground mb-2">各阶段推演</div>
-            <table className="w-full text-xs font-mono border-collapse">
+          <SimulationCharts store={store} />
+
+          <details className="brutal bg-card p-3 overflow-x-auto">
+            <summary className="cursor-pointer text-sm font-bold text-foreground">查看各阶段推演明细</summary>
+            <table className="w-full text-xs font-mono border-collapse mt-2">
               <thead>
                 <tr className="text-muted-foreground text-left">
                   <th className="py-1 pr-3 font-normal">阶段</th>
@@ -138,14 +141,14 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
                 })}
               </tbody>
             </table>
-          </div>
+          </details>
         </>
       )}
 
       {sweepRows.length > 0 && (
         <details className="brutal bg-card p-3">
           <summary className="cursor-pointer text-sm font-bold text-foreground">
-            稳定期敏感性扫描（{fmt(store.sweep.minOrders)} ~ {fmt(store.sweep.maxOrders)} 单）
+            查看完整敏感性数据（{fmt(store.sweep.minOrders)} ~ {fmt(store.sweep.maxOrders)} 单）
           </summary>
           <div className="overflow-x-auto mt-2">
             <table className="w-full text-xs font-mono border-collapse">

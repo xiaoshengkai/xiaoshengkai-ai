@@ -18,6 +18,7 @@ import ActivityEditor from "./activity-editor";
 import SalesPredictionPanel from "./sales-prediction-panel";
 import ScenarioEditor from "./scenario-editor";
 import { ReferenceProvider } from "./reference-context";
+import BasketWaterfallPanel from "./basket-waterfall-panel";
 
 interface LevelPageProps {
   store: MerchantStore;
@@ -87,6 +88,7 @@ function LevelBody({
             products={store.products}
             onChange={(baskets) => set({ baskets })}
           />
+          <BasketWaterfallPanel store={store} />
         </div>
       );
     case 5:
@@ -98,6 +100,7 @@ function LevelBody({
             city={store.profile.city}
           />
           <ActivityEditor activities={store.activities} onChange={(activities) => set({ activities })} />
+          <BasketWaterfallPanel store={store} />
         </div>
       );
     case 6:

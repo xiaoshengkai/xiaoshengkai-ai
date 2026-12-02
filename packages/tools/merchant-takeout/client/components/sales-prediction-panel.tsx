@@ -6,6 +6,7 @@ import type { MerchantStore, SalesPrediction, SalesPhasePrediction } from "../..
 import { BASE } from "../../../client/base";
 import { formatMoney, roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
+import PredictionRangeChart from "./charts/prediction-range-chart";
 
 const PHASE_LABELS: Record<number, string> = { 1: "第1月", 2: "第2月", 3: "第3月", 4: "稳定期" };
 
@@ -148,39 +149,58 @@ export default function SalesPredictionPanel({ store, onUpdate }: SalesPredictio
             </div>
           )}
 
-          <div className="overflow-x-auto border-2 border-border">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-2 py-1.5 font-bold">阶段</th>
-                  <th className="px-2 py-1.5 font-bold">保守</th>
-                  <th className="px-2 py-1.5 font-bold">基准</th>
-                  <th className="px-2 py-1.5 font-bold">乐观</th>
-                  <th className="px-2 py-1.5 font-bold">推荐预算</th>
-                  <th className="px-2 py-1.5 font-bold">新增订单</th>
-                  <th className="px-2 py-1.5 font-bold">获客成本</th>
-                </tr>
-              </thead>
-              <tbody>
-                {prediction.phases.map((p: SalesPhasePrediction) => {
-                  const acq = p.promotionOrders > 0 ? p.promotionBudget / p.promotionOrders : 0;
-                  return (
-                    <tr key={p.monthIndex} className="border-t-2 border-border">
-                      <td className="px-2 py-1.5 font-bold">{PHASE_LABELS[p.monthIndex] ?? p.monthIndex}</td>
-                      <td className="px-2 py-1.5 font-mono">{fmt(p.conservative)}</td>
-                      <td className="px-2 py-1.5 font-mono font-bold">{fmt(p.baseline)}</td>
-                      <td className="px-2 py-1.5 font-mono">{fmt(p.optimistic)}</td>
-                      <td className="px-2 py-1.5 font-mono">{formatMoney(p.promotionBudget)}</td>
-                      <td className="px-2 py-1.5 font-mono">{fmt(p.promotionOrders)}</td>
-                      <td className="px-2 py-1.5 font-mono">
-                        {p.promotionOrders > 0 ? `${acq.toFixed(2)} 元/单` : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <PredictionRangeChart phases={prediction.phases} />
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {prediction.phases.map((p: SalesPhasePrediction) => {
+              const acq = p.promotionOrders > 0 ? p.promotionBudget / p.promotionOrders : 0;
+              return (
+                <div key={p.monthIndex} className="brutal bg-card p-2">
+                  <div className="text-[10px] text-muted-foreground">{PHASE_LABELS[p.monthIndex] ?? p.monthIndex}</div>
+                  <div className="text-xs font-mono mt-1">预算 {formatMoney(p.promotionBudget)}</div>
+                  <div className="text-xs font-mono">新增 {fmt(p.promotionOrders)} 单</div>
+                  <div className="text-xs font-mono">{p.promotionOrders > 0 ? `获客 ${acq.toFixed(2)} 元/单` : "无推广"}</div>
+                </div>
+              );
+            })}
           </div>
+
+          <details className="brutal bg-card p-2">
+            <summary className="cursor-pointer text-xs font-bold text-foreground">查看完整预测明细</summary>
+            <div className="overflow-x-auto mt-2">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-muted">
+                  <tr>
+                    <th className="px-2 py-1.5 font-bold">阶段</th>
+                    <th className="px-2 py-1.5 font-bold">保守</th>
+                    <th className="px-2 py-1.5 font-bold">基准</th>
+                    <th className="px-2 py-1.5 font-bold">乐观</th>
+                    <th className="px-2 py-1.5 font-bold">推荐预算</th>
+                    <th className="px-2 py-1.5 font-bold">新增订单</th>
+                    <th className="px-2 py-1.5 font-bold">获客成本</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prediction.phases.map((p: SalesPhasePrediction) => {
+                    const acq = p.promotionOrders > 0 ? p.promotionBudget / p.promotionOrders : 0;
+                    return (
+                      <tr key={p.monthIndex} className="border-t-2 border-border">
+                        <td className="px-2 py-1.5 font-bold">{PHASE_LABELS[p.monthIndex] ?? p.monthIndex}</td>
+                        <td className="px-2 py-1.5 font-mono">{fmt(p.conservative)}</td>
+                        <td className="px-2 py-1.5 font-mono font-bold">{fmt(p.baseline)}</td>
+                        <td className="px-2 py-1.5 font-mono">{fmt(p.optimistic)}</td>
+                        <td className="px-2 py-1.5 font-mono">{formatMoney(p.promotionBudget)}</td>
+                        <td className="px-2 py-1.5 font-mono">{fmt(p.promotionOrders)}</td>
+                        <td className="px-2 py-1.5 font-mono">
+                          {p.promotionOrders > 0 ? `${acq.toFixed(2)} 元/单` : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
 
           <Collapsible title="预测依据" items={prediction.basis} />
           <Collapsible title="资料来源" items={prediction.sources} />

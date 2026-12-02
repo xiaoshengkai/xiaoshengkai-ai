@@ -105,19 +105,20 @@ export interface CashFlowPoint {
   payback: boolean;
 }
 
-/** 累计现金余额序列：开业前 → 12 个月，标记最低点与回本节点 */
+/** 累计现金余额序列：开业前 → 12 个月，标记最低点与现金回收节点 */
 export function buildCashFlowSeries(store: MerchantStore): CashFlowPoint[] {
   if (!computable(store) || store.sales.length < 12) return [];
   const sim = calculateSimulation(store, buildPhases(store));
+  const opening = sim.openingCapital.cashAfterOpening;
   const pts: CashFlowPoint[] = [
-    { label: "开业前", balance: sim.startingCash, lowest: sim.startingCash === sim.minCash, payback: false },
+    { label: "开业前", balance: opening, lowest: opening === sim.minCash, payback: false },
   ];
   sim.months.forEach((m, i) => {
     pts.push({
       label: m.label,
       balance: sim.cumulativeCash[i],
       lowest: sim.cumulativeCash[i] === sim.minCash,
-      payback: sim.paybackMonths === i + 1,
+      payback: sim.cashRecoveryMonths === i + 1,
     });
   });
   return pts;

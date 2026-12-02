@@ -34,7 +34,7 @@ function makeStore(): MerchantStore {
   store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
   store.costs.oneTime = {
     renovation: 10000, equipment: 10000, franchiseFee: 0, transferFee: 0, agencyFee: 0,
-    license: 0, initialInventory: 0, openingPromotion: 0, refundableDeposit: 0,
+    license: 0, initialInventory: 0, openingPromotion: 0,
   };
   store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 5000, utilities: 1000 };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };

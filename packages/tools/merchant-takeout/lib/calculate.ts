@@ -16,6 +16,7 @@ import type {
   OneTimeCosts,
   MonthlyFixedCosts,
   LocationCosts,
+  RentPaymentMonths,
 } from "./types";
 
 export interface BasketResult {
@@ -71,13 +72,32 @@ export interface SimulationPhase extends MonthInput {
   monthIndex: number;
 }
 
+export interface SimulationMonth {
+  label: string;
+  monthIndex: number;
+  result: MonthResult;
+  rentCashPayment: number; // 本月实际支付的租金现金
+  cashNetInflow: number; // 本月现金净流入（净利 + 已计提月租 - 实付租金）
+}
+
+export interface OpeningCapital {
+  nonRecoverableCosts: number; // 不可回收开办成本（装修/设备/首批原料等）
+  initialRentPayment: number; // 开业前首期实际支付租金
+  deposit: number; // 开业时占用的押金现金
+  openingCashRequirement: number; // 开业前现金需求
+  cashAfterOpening: number; // 开业后现金余额
+  workingCapitalReserve: number; // 预留周转金
+  safetyHeadroom: number; // 周转金安全余量
+}
+
 export interface SimulationResult {
-  months: { label: string; monthIndex: number; result: MonthResult }[];
-  totalOneTimeCosts: number;
-  startingCash: number;
+  openingCapital: OpeningCapital;
+  months: SimulationMonth[];
   cumulativeCash: number[];
   minCash: number;
-  paybackMonths: number | null;
+  minSafetyHeadroom: number;
+  setupPaybackMonths: number | null; // 开办投入回收期（累计净利覆盖不可回收开办成本）
+  cashRecoveryMonths: number | null; // 开业现金回收期（累计现金恢复到开业前总资金）
 }
 
 export function calculateBasket(
@@ -184,8 +204,8 @@ function laborCost(store: MerchantStore, totalOrders: number): number {
   return top ? base + staffCostTotal(top.members) : base;
 }
 
-// ponytail: 押金可回收，不计入一次性投入；但开业初期仍占用现金、此处未体现，经营现金流应自行留意。
-function totalOneTimeCosts(costs: OneTimeCosts): number {
+/** 不可回收开办成本：装修/设备/加盟/转让/中介/证照/首批原料/开业推广（押金不在内） */
+export function nonRecoverableCosts(costs: OneTimeCosts): number {
   return (
     costs.renovation +
     costs.equipment +
@@ -196,6 +216,52 @@ function totalOneTimeCosts(costs: OneTimeCosts): number {
     costs.initialInventory +
     costs.openingPromotion
   );
+}
+
+/** 选中地址成本（无选中时取第一个，无地址则 null） */
+export function selectedLocation(store: MerchantStore): LocationCosts | null {
+  const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
+  return loc?.costs ?? null;
+}
+
+/** 月租金（权责口径）：年租 / 12 */
+export function monthlyRent(store: MerchantStore): number {
+  return (selectedLocation(store)?.annualRent || 0) / 12;
+}
+
+/** 开业前现金需求与安全余量 */
+export function buildOpeningCapital(store: MerchantStore): OpeningCapital {
+  const non = nonRecoverableCosts(store.costs.oneTime);
+  const loc = selectedLocation(store);
+  const annualRent = loc?.annualRent || 0;
+  const rentPaymentMonths = loc?.rentPaymentMonths ?? 12;
+  const deposit = loc?.deposit || 0;
+  const initialRentPayment = (annualRent / 12) * rentPaymentMonths;
+
+  const openingCashRequirement = non + initialRentPayment + deposit;
+  const cashAfterOpening = store.profile.availableCapital - openingCashRequirement;
+  const workingCapitalReserve = store.profile.workingCapital || 0;
+
+  return {
+    nonRecoverableCosts: non,
+    initialRentPayment,
+    deposit,
+    openingCashRequirement,
+    cashAfterOpening,
+    workingCapitalReserve,
+    safetyHeadroom: cashAfterOpening - workingCapitalReserve,
+  };
+}
+
+/** 各月实付租金现金（长度 = months，index 对应第 i+1 月）；首期已开业前支付，此处只含续付 */
+export function rentCashPayments(rentPaymentMonths: RentPaymentMonths, monthlyRent: number, months: number): number[] {
+  const out = new Array(months).fill(0);
+  const step = rentPaymentMonths;
+  for (let i = 0; i < months; i++) {
+    const month = i + 1;
+    if (month > 1 && (month - 1) % step === 0) out[i] = step * monthlyRent;
+  }
+  return out;
 }
 
 function taxBaseValue(
@@ -371,14 +437,17 @@ export function calculateSimulation(
   store: MerchantStore,
   phases: SimulationPhase[],
 ): SimulationResult {
-  const oneTime = totalOneTimeCosts(store.costs.oneTime);
-  const startingCash = store.profile.availableCapital - oneTime;
+  const opening = buildOpeningCapital(store);
+  const rentPerMonth = monthlyRent(store);
+  const rentPayment = rentCashPayments(selectedLocation(store)?.rentPaymentMonths ?? 12, rentPerMonth, phases.length);
 
-  let cash = startingCash;
-  let minCash = startingCash;
+  let cash = opening.cashAfterOpening;
+  let minCash = cash;
   let cumProfit = 0;
-  let paybackMonths: number | null = oneTime <= 0 ? 0 : null;
+  let setupPaybackMonths: number | null = opening.nonRecoverableCosts <= 0 ? 0 : null;
+  let cashRecoveryMonths: number | null = opening.openingCashRequirement <= 0 ? 0 : null;
   const cumulativeCash: number[] = [];
+
   const months = phases.map((p, idx) => {
     const result = calculateMonth(store, {
       naturalOrders: p.naturalOrders,
@@ -386,21 +455,25 @@ export function calculateSimulation(
       promotionBudget: p.promotionBudget,
       activities: p.activities,
     });
+    // 现金净流入 = 净利 + 已计提月租（净利里已扣）- 本月实付租金现金
+    const cashNetInflow = result.netProfit + rentPerMonth - rentPayment[idx];
     cumProfit += result.netProfit;
-    cash += result.netProfit;
+    cash += cashNetInflow;
     cumulativeCash.push(cash);
     if (cash < minCash) minCash = cash;
-    if (paybackMonths === null && cumProfit >= oneTime) paybackMonths = idx + 1;
-    return { label: p.label, monthIndex: p.monthIndex, result };
+    if (setupPaybackMonths === null && cumProfit >= opening.nonRecoverableCosts) setupPaybackMonths = idx + 1;
+    if (cashRecoveryMonths === null && cash >= store.profile.availableCapital) cashRecoveryMonths = idx + 1;
+    return { label: p.label, monthIndex: p.monthIndex, result, rentCashPayment: rentPayment[idx], cashNetInflow };
   });
 
   return {
+    openingCapital: opening,
     months,
-    totalOneTimeCosts: oneTime,
-    startingCash,
     cumulativeCash,
     minCash,
-    paybackMonths,
+    minSafetyHeadroom: minCash - opening.workingCapitalReserve,
+    setupPaybackMonths,
+    cashRecoveryMonths,
   };
 }
 
@@ -414,10 +487,12 @@ export interface AnnualSummary {
   annualRevenue: number;
   annualSettlement: number;
   annualNetProfit: number;
-  totalOneTimeCosts: number;
-  startingCash: number;
+  openingCashRequirement: number;
+  cashAfterOpening: number;
   minCash: number;
-  paybackMonths: number | null;
+  minSafetyHeadroom: number;
+  setupPaybackMonths: number | null;
+  cashRecoveryMonths: number | null;
   medianMonth: AnnualMonthPick;
   bestMonth: { label: string; monthIndex: number; netProfit: number };
   worstMonth: { label: string; monthIndex: number; netProfit: number };
@@ -442,10 +517,12 @@ export function calculateAnnualSummary(store: MerchantStore): AnnualSummary | nu
     annualRevenue,
     annualSettlement,
     annualNetProfit,
-    totalOneTimeCosts: sim.totalOneTimeCosts,
-    startingCash: sim.startingCash,
+    openingCashRequirement: sim.openingCapital.openingCashRequirement,
+    cashAfterOpening: sim.openingCapital.cashAfterOpening,
     minCash: sim.minCash,
-    paybackMonths: sim.paybackMonths,
+    minSafetyHeadroom: sim.minSafetyHeadroom,
+    setupPaybackMonths: sim.setupPaybackMonths,
+    cashRecoveryMonths: sim.cashRecoveryMonths,
     medianMonth: { label: median.label, monthIndex: median.monthIndex, result: median.result },
     bestMonth: { label: best.label, monthIndex: best.monthIndex, netProfit: best.result.netProfit },
     worstMonth: { label: worst.label, monthIndex: worst.monthIndex, netProfit: worst.result.netProfit },

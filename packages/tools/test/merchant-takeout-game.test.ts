@@ -24,7 +24,7 @@ function completeStore(): MerchantStore {
     targetNetProfit: 20000,
   };
   store.locations = [
-    { id: "l1", name: "中山公园店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
+    { id: "l1", name: "中山公园店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
   ];
   store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
   store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
@@ -65,7 +65,7 @@ test("第 2 关就绪条件：已选定地址", () => {
   const store = baseStore();
   assert.equal(getLevelReadiness(store, 2).ready, false);
   store.locations = [
-    { id: "l1", name: "店", address: "", lng: 0, lat: 0, deliveryRadius: 0, poi: [], competitors: "", competitorList: [], selected: false, costs: { annualRent: 0, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
+    { id: "l1", name: "店", address: "", lng: 0, lat: 0, deliveryRadius: 0, poi: [], competitors: "", competitorList: [], selected: false, costs: { annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
   ];
   assert.equal(getLevelReadiness(store, 2).ready, false);
   store.locations[0].selected = true;

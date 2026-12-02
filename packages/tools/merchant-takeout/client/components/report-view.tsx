@@ -39,8 +39,8 @@ function CompactMetrics({ store }: { store: MerchantStore }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
       <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">启动投入</div>
-        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.totalOneTimeCosts)}</div>
+        <div className="text-[11px] text-muted-foreground">开业前现金需求</div>
+        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.openingCapital.openingCashRequirement)}</div>
       </div>
       <div className="brutal bg-card p-2">
         <div className="text-[11px] text-muted-foreground">保本单量</div>
@@ -61,9 +61,9 @@ function CompactMetrics({ store }: { store: MerchantStore }) {
         <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.minCash)}</div>
       </div>
       <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">回本周期</div>
+        <div className="text-[11px] text-muted-foreground">开业现金回收期</div>
         <div className="text-sm font-black font-mono">
-          {sim.paybackMonths === null ? "未回本" : `第 ${sim.paybackMonths} 月`}
+          {sim.cashRecoveryMonths === null ? "12个月内未回收" : `第 ${sim.cashRecoveryMonths} 月`}
         </div>
       </div>
     </div>

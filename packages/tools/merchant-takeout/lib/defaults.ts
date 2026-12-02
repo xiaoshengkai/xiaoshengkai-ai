@@ -53,7 +53,6 @@ export function createEmptyStore(name: string): MerchantStore {
         license: 0,
         initialInventory: 0,
         openingPromotion: 0,
-        refundableDeposit: 0,
       },
       monthlyFixed: {
         rent: 0,

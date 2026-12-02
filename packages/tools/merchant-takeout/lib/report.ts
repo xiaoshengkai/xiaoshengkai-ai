@@ -31,7 +31,10 @@ export function buildReportContext(store: MerchantStore): string {
   lines.push(`可投入资金=¥${fmtMoney(p.availableCapital)}，预留周转金=¥${fmtMoney(p.workingCapital)}，目标月净利润=¥${fmtMoney(p.targetNetProfit)}`);
   lines.push(`经营经验=${p.experience || "未填写"}，风险提示=${p.riskNotes || "未填写"}`);
 
-  lines.push(`【一次性投入总额】¥${fmtMoney(sim.totalOneTimeCosts)}（押金可回收不计入）`);
+  const cap = sim.openingCapital;
+  lines.push(
+    `【开业资金】不可回收开办成本=¥${fmtMoney(cap.nonRecoverableCosts)}，首期租金=¥${fmtMoney(cap.initialRentPayment)}，押金=¥${fmtMoney(cap.deposit)}，开业前现金需求=¥${fmtMoney(cap.openingCashRequirement)}，开业后现金余额=¥${fmtMoney(cap.cashAfterOpening)}，周转金安全余量=¥${fmtMoney(cap.safetyHeadroom)}`,
+  );
 
   const fixed = store.costs.monthlyFixed;
   const fixedSum = fixed.rent + fixed.utilities + fixed.property + fixed.network + fixed.garbage + fixed.other;
@@ -63,7 +66,7 @@ export function buildReportContext(store: MerchantStore): string {
   lines.push(`【代表月成本明细（中位月）】食材=¥${fmtMoney(rep?.foodCost ?? 0)}，包装=¥${fmtMoney(rep?.packagingCost ?? 0)}，损耗=¥${fmtMoney(rep?.lossCost ?? 0)}，平台扣点=¥${fmtMoney(rep?.commissionCost ?? 0)}，商家优惠=¥${fmtMoney(rep?.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(rep?.orderLossCost ?? 0)}`);
 
   lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
-  lines.push(`【回本周期】${sim.paybackMonths === null ? "首年内未回本" : `第 ${sim.paybackMonths} 个月回本`}`);
+  lines.push(`【回本周期】${sim.cashRecoveryMonths === null ? "首年内未回收开业现金" : `第 ${sim.cashRecoveryMonths} 个月回收开业现金`}`);
 
   const ev = getEvidenceSummary(store);
   lines.push(

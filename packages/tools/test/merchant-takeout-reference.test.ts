@@ -28,6 +28,7 @@ function loc(over: Partial<StoreLocation> = {}): StoreLocation {
     selected: true,
     costs: {
       annualRent: 0,
+      rentPaymentMonths: 12,
       deposit: 0,
       depositRefundable: true,
       transferFee: 0,

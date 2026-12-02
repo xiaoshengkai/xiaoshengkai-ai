@@ -305,7 +305,6 @@ test("一次性投入只进现金流与回本，不进月利润", () => {
     license: 0,
     initialInventory: 0,
     openingPromotion: 0,
-    refundableDeposit: 0,
   };
   store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 1000 };
   store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 4000 }], tiers: [] };
@@ -320,11 +319,12 @@ test("一次性投入只进现金流与回本，不进月利润", () => {
   }));
 
   const sim = calculateSimulation(store, phases);
-  assert.equal(sim.totalOneTimeCosts, 15000);
-  assert.equal(sim.startingCash, 35000);
+  assert.equal(sim.openingCapital.nonRecoverableCosts, 15000);
+  assert.equal(sim.openingCapital.cashAfterOpening, 35000);
   assert.equal(sim.minCash, 35000);
   assert.deepEqual(sim.months.map((m) => m.result.netProfit), [5000, 5000, 5000, 5000]);
-  assert.equal(sim.paybackMonths, 3);
+  assert.equal(sim.setupPaybackMonths, 3);
+  assert.equal(sim.cashRecoveryMonths, 3);
   assert.deepEqual(sim.cumulativeCash, [40000, 45000, 50000, 55000]);
 });
 
@@ -347,7 +347,6 @@ test("一次性投入超四个月回本则 payback 为 null", () => {
     license: 0,
     initialInventory: 0,
     openingPromotion: 0,
-    refundableDeposit: 0,
   };
   const phases = [1, 2, 3, 4].map((i) => ({
     label: `第${i}月`,
@@ -358,8 +357,8 @@ test("一次性投入超四个月回本则 payback 为 null", () => {
     activities: store.activities,
   }));
   const sim = calculateSimulation(store, phases);
-  assert.equal(sim.totalOneTimeCosts, 100000);
-  assert.equal(sim.paybackMonths, null);
+  assert.equal(sim.openingCapital.nonRecoverableCosts, 100000);
+  assert.equal(sim.setupPaybackMonths, null);
 });
 
 test("保本单量计入订单损失的手算锚点", () => {
@@ -452,6 +451,7 @@ test("月度指标：营业额/结算收入/各项成本/活动订单增量", ()
 test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真源", () => {
   const costs: LocationCosts = {
     annualRent: 120000,
+    rentPaymentMonths: 12,
     deposit: 0,
     depositRefundable: true,
     transferFee: 0,

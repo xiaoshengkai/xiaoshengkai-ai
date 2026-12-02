@@ -56,10 +56,10 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
       {sim && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Metric label="一次性投入" value={`¥ ${fmtMoney(sim.totalOneTimeCosts)}`} />
-            <Metric label="启动资金" value={`¥ ${fmtMoney(sim.startingCash)}`} />
+            <Metric label="开业前现金需求" value={`¥ ${fmtMoney(sim.openingCapital.openingCashRequirement)}`} />
+            <Metric label="开业后现金余额" value={`¥ ${fmtMoney(sim.openingCapital.cashAfterOpening)}`} />
             <Metric label="现金流最低点" value={`¥ ${fmtMoney(sim.minCash)}`} />
-            <Metric label="回本周期" value={sim.paybackMonths === null ? "未回本" : `第 ${sim.paybackMonths} 月`} />
+            <Metric label="开业现金回收期" value={sim.cashRecoveryMonths === null ? "12个月内未回收" : `第 ${sim.cashRecoveryMonths} 月`} />
           </div>
 
           <SimulationCharts store={store} />

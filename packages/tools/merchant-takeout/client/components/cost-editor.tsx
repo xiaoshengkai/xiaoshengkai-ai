@@ -122,15 +122,10 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
               />
             );
           })}
-          <NumField
-            label="押金（可回收）"
-            value={costs.oneTime.refundableDeposit}
-            onChange={(v) => setOneTime({ refundableDeposit: v })}
-          />
         </div>
         <div className="flex items-start justify-between gap-3 mt-2">
           <div className="text-[11px] text-muted-foreground">
-            押金到期可回收，不计入一次性投入，也不摊入月利润
+            押金在选址成本中维护，不计入一次性投入，也不摊入月利润
           </div>
           <div className="text-xs font-mono font-bold shrink-0">合计 {formatMoney(oneTimeTotal)}</div>
         </div>

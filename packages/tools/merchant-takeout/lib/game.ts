@@ -252,7 +252,7 @@ export function getLevelMetrics(store: MerchantStore, levelId: MerchantLevelId):
       return [
         { label: "年度净利润", value: annual?.annualNetProfit ?? null, format: "money" },
         { label: "最佳月净利润", value: annual?.bestMonth.netProfit ?? null, format: "money" },
-        { label: "回本周期（月）", value: sim.paybackMonths, format: "count" },
+        { label: "开业现金回收期（月）", value: sim.cashRecoveryMonths, format: "count" },
         { label: "现金流最低点", value: sim.minCash, format: "money" },
       ];
     }

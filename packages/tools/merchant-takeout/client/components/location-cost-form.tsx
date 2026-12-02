@@ -11,6 +11,7 @@ import ReferenceField from "./reference-field";
 export function defaultLocationCosts(): LocationCosts {
   return {
     annualRent: 0,
+    rentPaymentMonths: 12,
     deposit: 0,
     depositRefundable: true,
     transferFee: 0,
@@ -112,6 +113,19 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
         <div className="text-xs font-bold text-foreground mb-1.5">租金与押金</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <ReferenceField target={`location:${location.id}:annualRent`} label="年租金（元）" money />
+          <div>
+            <label className="text-xs text-muted-foreground block mb-1">租金付款周期</label>
+            <select
+              value={c.rentPaymentMonths}
+              onChange={(e) => set({ rentPaymentMonths: Number(e.target.value) as LocationCosts["rentPaymentMonths"] })}
+              className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+            >
+              <option value={1}>按月付</option>
+              <option value={3}>按季付</option>
+              <option value={6}>半年付</option>
+              <option value={12}>一年付</option>
+            </select>
+          </div>
           <NumField label="押金" unit="元" value={c.deposit} onChange={(v) => set({ deposit: v })} money />
           <NumField label="转让费" unit="元" value={c.transferFee} onChange={(v) => set({ transferFee: v })} money />
           <NumField label="中介费" unit="元" value={c.agencyFee} onChange={(v) => set({ agencyFee: v })} money />

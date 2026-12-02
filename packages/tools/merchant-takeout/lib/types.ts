@@ -43,9 +43,13 @@ export interface StoreProfile {
   businessHours?: BusinessHour[]; // 营业时段
 }
 
+/** 租金付款周期（月） */
+export type RentPaymentMonths = 1 | 3 | 6 | 12;
+
 /** 单个候选地址的成本明细（年租金/押金/转让费/水电燃气/面积楼层等） */
 export interface LocationCosts {
   annualRent: number; // 年租金（元）
+  rentPaymentMonths: RentPaymentMonths; // 租金付款周期：按月/按季/半年/一年
   deposit: number; // 押金（元）
   depositRefundable: boolean; // 押金是否可回收
   transferFee: number; // 转让费（元）
@@ -104,7 +108,7 @@ export interface StoreLocation {
   costs: LocationCosts; // 该候选地址的成本明细
 }
 
-/** 一次性投入（进启动资金/现金流/回本周期，不摊入月利润） */
+/** 一次性投入（进启动资金/现金流/回本周期，不摊入月利润）；押金单源在选址成本 LocationCosts.deposit */
 export interface OneTimeCosts {
   renovation: number; // 装修
   equipment: number; // 设备
@@ -114,7 +118,6 @@ export interface OneTimeCosts {
   license: number; // 证照
   initialInventory: number; // 首批原料
   openingPromotion: number; // 开业推广
-  refundableDeposit: number; // 押金（可回收）
 }
 
 /** 月固定成本（用于月经营利润和保本单量） */

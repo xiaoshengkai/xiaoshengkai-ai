@@ -195,8 +195,36 @@ export function calculateBasket(
 }
 
 // ponytail: 人工走阶梯用工（staffing），月度固定成本里的 labor 字段不再计入，避免重复
-function otherFixedCosts(costs: MonthlyFixedCosts): number {
-  return costs.rent + costs.utilities + costs.property + costs.network + costs.garbage + costs.other;
+/** 月场地成本：优先选址成本，缺省回退 monthlyFixed（旧数据兼容） */
+export function venueMonthlyCosts(store: MerchantStore): {
+  rent: number;
+  utilities: number;
+  property: number;
+  total: number;
+} {
+  const loc = selectedLocation(store);
+  let rent = 0;
+  let utilities = 0;
+  let property = 0;
+  if (loc) {
+    rent = (loc.annualRent || 0) / 12;
+    utilities =
+      (loc.waterPrice || 0) * (loc.waterUsage || 0) +
+      (loc.electricityPrice || 0) * (loc.electricityUsage || 0) +
+      (loc.gasPrice || 0) * (loc.gasUsage || 0);
+    property = loc.propertyFee || 0;
+  }
+  // 旧数据兼容：选址成本为零时回退 monthlyFixed
+  if (rent === 0) rent = store.costs.monthlyFixed.rent || 0;
+  if (utilities === 0) utilities = store.costs.monthlyFixed.utilities || 0;
+  if (property === 0) property = store.costs.monthlyFixed.property || 0;
+  return { rent, utilities, property, total: rent + utilities + property };
+}
+
+function otherFixedCosts(store: MerchantStore): number {
+  const venue = venueMonthlyCosts(store);
+  const c = store.costs.monthlyFixed;
+  return venue.total + c.network + c.garbage + c.other;
 }
 
 function staffCostTotal(members: { count: number; monthlySalary: number }[]): number {
@@ -211,17 +239,19 @@ function laborCost(store: MerchantStore, totalOrders: number): number {
   return top ? base + staffCostTotal(top.members) : base;
 }
 
-/** 不可回收开办成本：装修/设备/加盟/转让/中介/证照/首批原料/开业推广（押金不在内） */
-export function nonRecoverableCosts(costs: OneTimeCosts): number {
+/** 不可回收开办成本：优先选址成本，缺省回退 oneTime（旧数据兼容） */
+export function nonRecoverableCosts(store: MerchantStore): number {
+  const c = store.costs.oneTime;
+  const loc = selectedLocation(store);
   return (
-    costs.renovation +
-    costs.equipment +
-    costs.franchiseFee +
-    costs.transferFee +
-    costs.agencyFee +
-    costs.license +
-    costs.initialInventory +
-    costs.openingPromotion
+    (loc?.renovation || c.renovation) +
+    c.equipment +
+    c.franchiseFee +
+    (loc?.transferFee || c.transferFee) +
+    (loc?.agencyFee || c.agencyFee) +
+    c.license +
+    c.initialInventory +
+    c.openingPromotion
   );
 }
 
@@ -244,7 +274,7 @@ export function buildOpeningCapital(store: MerchantStore): OpeningCapital {
   const deposit = loc?.deposit || 0;
   // 不可退押金是不可回收开办成本；可退押金仅占用现金
   const nonRefundableDeposit = loc?.depositRefundable === false ? deposit : 0;
-  const non = nonRecoverableCosts(store.costs.oneTime) + nonRefundableDeposit;
+  const non = nonRecoverableCosts(store) + nonRefundableDeposit;
   const initialRentPayment = (annualRent / 12) * rentPaymentMonths;
 
   const openingCashRequirement = non + initialRentPayment + deposit;
@@ -379,7 +409,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
     totalOrders * (store.loss.orderLossRate || 0) * (store.loss.lossAmountPerOrder || 0);
 
   const labor = laborCost(store, totalOrders);
-  const fixed = otherFixedCosts(store.costs.monthlyFixed);
+  const fixed = otherFixedCosts(store);
 
   const preTaxProfit = monthContribution - labor - fixed - orderLossCost;
 

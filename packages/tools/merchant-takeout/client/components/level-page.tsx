@@ -72,11 +72,7 @@ function LevelBody({
     case 3:
       return (
         <div className="space-y-4">
-          <CostEditor
-            costs={store.costs}
-            selectedLocation={selectedLocation}
-            onChange={(costs) => set({ costs })}
-          />
+          <CostEditor costs={store.costs} onChange={(costs) => set({ costs })} />
           <StaffEditor staffing={store.staffing} onChange={(staffing) => set({ staffing })} />
         </div>
       );

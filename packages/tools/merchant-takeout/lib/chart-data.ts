@@ -4,7 +4,7 @@
  * 返回空数组表示「数据不足，不画图」。以 12 个自然月为轴。
  */
 import type { MerchantStore } from "./types";
-import { calculateSimulation, buildPhases, calculateMonth, calculateBasket, calculateAnnualSummary } from "./calculate";
+import { calculateSimulation, buildPhases, calculateMonth, calculateBasket, calculateAnnualSummary, venueMonthlyCosts } from "./calculate";
 
 function computable(store: MerchantStore): boolean {
   return store.baskets.length > 0 && store.products.length > 0;
@@ -76,8 +76,9 @@ export function buildStableCostSegments(store: MerchantStore): CostSegment[] {
   if (!summary) return [];
   const result = summary.medianMonth.result;
   const repPhase = store.sales.find((s) => s.monthIndex === summary.medianMonth.monthIndex);
-  const fixed = store.costs.monthlyFixed;
-  const otherFixed = fixed.rent + fixed.utilities + fixed.property + fixed.network + fixed.garbage + fixed.other;
+  const { rent: locationRent, utilities: locationUtilities, property: locationProperty } = venueMonthlyCosts(store);
+  const c = store.costs.monthlyFixed;
+  const otherFixed = locationRent + locationUtilities + locationProperty + c.network + c.garbage + c.other;
 
   const segs: CostSegment[] = [
     { key: "food", label: "食材", value: result.foodCost, ratio: 0 },

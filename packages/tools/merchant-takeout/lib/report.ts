@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import type { AiReport, MerchantStore } from "./types";
-import { calculateSimulation, buildPhases, calculateAnnualSummary } from "./calculate";
+import { calculateSimulation, buildPhases, calculateAnnualSummary, venueMonthlyCosts } from "./calculate";
 import { getEvidenceSummary } from "./reference";
 import type { GetWorkflowModel } from "./model";
 import { formatFixed2 } from "./numbers";
@@ -36,9 +36,10 @@ export function buildReportContext(store: MerchantStore): string {
     `【开业资金】不可回收开办成本=¥${fmtMoney(cap.nonRecoverableCosts)}，首期租金=¥${fmtMoney(cap.initialRentPayment)}，押金=¥${fmtMoney(cap.deposit)}，开业前现金需求=¥${fmtMoney(cap.openingCashRequirement)}，开业后现金余额=¥${fmtMoney(cap.cashAfterOpening)}，周转金安全余量=¥${fmtMoney(cap.safetyHeadroom)}`,
   );
 
-  const fixed = store.costs.monthlyFixed;
-  const fixedSum = fixed.rent + fixed.utilities + fixed.property + fixed.network + fixed.garbage + fixed.other;
-  lines.push(`【月固定成本】合计 ¥${fmtMoney(fixedSum)}（房租 ¥${fmtMoney(fixed.rent)}、水电气 ¥${fmtMoney(fixed.utilities)}、物业 ¥${fmtMoney(fixed.property)}、网络 ¥${fmtMoney(fixed.network)}、垃圾 ¥${fmtMoney(fixed.garbage)}、其他 ¥${fmtMoney(fixed.other)}）`);
+  const venue = venueMonthlyCosts(store);
+  const c = store.costs.monthlyFixed;
+  const fixedSum = venue.total + c.network + c.garbage + c.other;
+  lines.push(`【月固定成本】合计 ¥${fmtMoney(fixedSum)}（房租 ¥${fmtMoney(venue.rent)}、水电气 ¥${fmtMoney(venue.utilities)}、物业 ¥${fmtMoney(venue.property)}、网络 ¥${fmtMoney(c.network)}、垃圾 ¥${fmtMoney(c.garbage)}、其他 ¥${fmtMoney(c.other)}）`);
   const baseStaff = store.staffing.base.reduce((s, m) => s + m.count * m.monthlySalary, 0);
   lines.push(`【阶梯人工】基础人工 ¥${fmtMoney(baseStaff)}/月，增员档位：${store.staffing.tiers.length === 0 ? "无" : store.staffing.tiers.map((t) => `≥${t.minMonthlyOrders}单 加 ¥${fmtMoney(t.members.reduce((s, m) => s + m.count * m.monthlySalary, 0))}`).join("；")}`);
 

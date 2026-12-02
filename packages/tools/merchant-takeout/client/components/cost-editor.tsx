@@ -39,42 +39,27 @@ function NumField({
 interface CostEditorProps {
   costs: StoreCosts;
   onChange: (costs: StoreCosts) => void;
-  selectedLocation?: StoreLocation | null;
 }
 
 const REFERENCE_TARGETS: Partial<Record<keyof OneTimeCosts | keyof MonthlyFixedCosts, EvidenceTarget>> = {
-  renovation: "costs:oneTime:renovation",
   equipment: "costs:oneTime:equipment",
-  utilities: "costs:monthlyFixed:utilities",
 };
 
-export default function CostEditor({ costs, onChange, selectedLocation }: CostEditorProps) {
+export default function CostEditor({ costs, onChange }: CostEditorProps) {
   const setOneTime = (patch: Partial<OneTimeCosts>) =>
     onChange({ ...costs, oneTime: { ...costs.oneTime, ...patch } });
   const setMonthly = (patch: Partial<MonthlyFixedCosts>) =>
     onChange({ ...costs, monthlyFixed: { ...costs.monthlyFixed, ...patch } });
 
-  const applyFromLocation = () => {
-    if (!selectedLocation) return;
-    const r = calculateLocationMonthlyCosts(selectedLocation.costs);
-    setMonthly({ rent: r.monthlyRent, utilities: r.utilities, property: selectedLocation.costs.propertyFee || 0 });
-  };
-
   const oneTimeFields: { key: keyof OneTimeCosts; label: string }[] = [
-    { key: "renovation", label: "装修" },
     { key: "equipment", label: "设备" },
     { key: "franchiseFee", label: "加盟费" },
-    { key: "transferFee", label: "转让费" },
-    { key: "agencyFee", label: "中介费" },
     { key: "license", label: "证照" },
     { key: "initialInventory", label: "首批原料" },
     { key: "openingPromotion", label: "开业推广" },
   ];
 
   const monthlyFields: { key: keyof MonthlyFixedCosts; label: string }[] = [
-    { key: "rent", label: "房租" },
-    { key: "utilities", label: "水电气" },
-    { key: "property", label: "物业" },
     { key: "network", label: "网络" },
     { key: "garbage", label: "垃圾处理" },
     { key: "other", label: "其他" },
@@ -85,25 +70,10 @@ export default function CostEditor({ costs, onChange, selectedLocation }: CostEd
 
   return (
     <div className="space-y-4">
-      {/* 地址带入 */}
-      {selectedLocation && (
-        <div className="brutal bg-muted/40 p-3 space-y-2">
-          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 shrink-0" />
-            来源地址：{selectedLocation.name || selectedLocation.address || "当前经营地址"}
-          </div>
-          <button
-            type="button"
-            onClick={applyFromLocation}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
-          >
-            从选中地址带入租金、水电与物业
-          </button>
-          <div className="text-[11px] text-muted-foreground">
-            带入后仍可手动修改，避免地址成本重复维护
-          </div>
-        </div>
-      )}
+      {/* 场地成本提示 */}
+      <div className="text-[11px] text-muted-foreground">
+        🏠 租金、水电气、物业、装修、转让费、中介费在选址表单中维护，自动参与计算。
+      </div>
 
       {/* 一次性投入 */}
       <div>

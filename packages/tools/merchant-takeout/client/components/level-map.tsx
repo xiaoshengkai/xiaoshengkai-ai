@@ -12,9 +12,10 @@ interface LevelMapProps {
   onOpenLevel: (level: MerchantLevelId) => void;
   onOpenResult: () => void;
   onBack: () => void;
+  onUpdate: (next: MerchantStore) => void;
 }
 
-export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack }: LevelMapProps) {
+export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack, onUpdate }: LevelMapProps) {
   const meta = STATUS_META[store.status] || STATUS_META.simulation;
   const effective = getEffectiveCompletedLevels(store);
   const doneSet = new Set(effective);
@@ -48,7 +49,7 @@ export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack }: L
       </div>
 
       {/* 数据可信度 */}
-      <EvidenceSummary store={store} />
+      <EvidenceSummary store={store} onUpdate={onUpdate} />
 
       {/* 总进度 */}
       <div className="brutal bg-card p-4">

@@ -12,6 +12,7 @@ import {
   getActiveEvidenceTargets,
   applySalesAiEvidence,
   getComparableReferenceValue,
+  confirmEvidenceTargets,
 } from "../merchant-takeout/lib/reference";
 
 function loc(over: Partial<StoreLocation> = {}): StoreLocation {
@@ -208,6 +209,18 @@ test("applySalesAiEvidence 写四阶段销量/推广/获客成本为 ai", () => 
   assert.equal(next.fieldEvidence!["sales:1:naturalOrders"]!.source, "ai");
   assert.equal(next.fieldEvidence!["sales:4:promotionBudget"]!.source, "ai");
   assert.equal(next.fieldEvidence!["sales:4:promotionCostPerOrder"]!.appliedValue, 5); // 200/40
+});
+
+test("confirmEvidenceTargets 保留业务值、来源改 user", () => {
+  const store = baseStore();
+  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
+  const ai = applySalesAiEvidence(store);
+  assert.equal(ai.fieldEvidence!["sales:1:naturalOrders"]!.source, "ai");
+
+  const next = confirmEvidenceTargets(ai, ["sales:1:naturalOrders", "sales:1:promotionBudget"]);
+  assert.equal(next.fieldEvidence!["sales:1:naturalOrders"]!.source, "user");
+  assert.equal(next.fieldEvidence!["sales:1:naturalOrders"]!.status, "confirmed");
+  assert.equal(next.sales[0].naturalOrders, 500, "业务值不变");
 });
 
 function confirmAll(store: MerchantStore): MerchantStore {

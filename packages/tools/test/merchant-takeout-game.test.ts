@@ -26,7 +26,8 @@ function completeStore(): MerchantStore {
   store.locations = [
     { id: "l1", name: "中山公园店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
   ];
-  store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
   store.products = [{ id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 }];
   store.baskets = [{ id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
@@ -65,10 +66,12 @@ test("第 2 关就绪条件：已选定地址", () => {
   assert.equal(getLevelReadiness(store, 2).ready, true);
 });
 
-test("第 3 关就绪条件：至少一名基础人员，成本允许为零", () => {
+test("第 3 关就绪条件：人员有效且工资已确认", () => {
   const store = baseStore();
   assert.equal(getLevelReadiness(store, 3).ready, false);
-  store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  assert.equal(getLevelReadiness(store, 3).ready, false, "工资未确认不能通关");
+  store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
   assert.equal(getLevelReadiness(store, 3).ready, true);
 });
 

@@ -8,6 +8,7 @@ import { getEvidenceSummary } from "../../lib/reference";
 import { BASE } from "../../../client/base";
 import { formatFixed2 } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
+import EvidenceReviewList from "./evidence-review-list";
 
 const fmt = (n: number) =>
   `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
@@ -69,7 +70,13 @@ function CompactMetrics({ store }: { store: MerchantStore }) {
   );
 }
 
-export default function ReportView({ store }: { store: MerchantStore }) {
+export default function ReportView({
+  store,
+  onUpdate,
+}: {
+  store: MerchantStore;
+  onUpdate: (next: MerchantStore) => void;
+}) {
   const [loading, setLoading] = useState(false);
   const [resp, setResp] = useState<Resp | null>(null);
   const api = useMerchantApi();
@@ -105,13 +112,16 @@ export default function ReportView({ store }: { store: MerchantStore }) {
       {/* 确定性指标先行 */}
       <CompactMetrics store={store} />
 
-      {evidence.trust === "low" && evidence.reviewTargets.length > 0 && (
-        <div className="brutal bg-yellow-soft p-3 flex items-start gap-2 text-xs text-foreground">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，报告结论可能受影响，建议优先复核。
-          </span>
-        </div>
+      {evidence.reviewTargets.length > 0 && (
+        <details className="brutal bg-yellow-soft p-3">
+          <summary className="flex items-start gap-2 text-xs text-foreground cursor-pointer">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，报告结论可能受影响，展开查看并复核。</span>
+          </summary>
+          <div className="mt-2">
+            <EvidenceReviewList store={store} onUpdate={onUpdate} />
+          </div>
+        </details>
       )}
 
       <div className="flex items-center gap-2">

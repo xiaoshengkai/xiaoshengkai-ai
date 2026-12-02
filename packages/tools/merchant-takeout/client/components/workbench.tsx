@@ -72,7 +72,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
   };
 
   if (view.kind === "result") {
-    return <BusinessResult store={store} onBack={() => go("")} />;
+    return <BusinessResult store={store} onBack={() => go("")} onUpdate={setStore} />;
   }
 
   if (view.kind === "level") {
@@ -108,6 +108,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
       onOpenLevel={(level) => go(`?level=${level}`)}
       onOpenResult={() => go("?result=1")}
       onBack={() => router.push("/tools/merchant-takeout")}
+      onUpdate={setStore}
     />
   );
 }

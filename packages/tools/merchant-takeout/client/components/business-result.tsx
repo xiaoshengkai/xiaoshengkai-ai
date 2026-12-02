@@ -11,9 +11,10 @@ import SnapshotPanel from "./snapshot-panel";
 interface BusinessResultProps {
   store: MerchantStore;
   onBack: () => void;
+  onUpdate: (next: MerchantStore) => void;
 }
 
-export default function BusinessResult({ store, onBack }: BusinessResultProps) {
+export default function BusinessResult({ store, onBack, onUpdate }: BusinessResultProps) {
   if (!canOpenBusinessResult(store)) {
     const missing = getReportReadiness(store);
     return (
@@ -61,7 +62,7 @@ export default function BusinessResult({ store, onBack }: BusinessResultProps) {
       </div>
       <div className="brutal bg-card p-4">
         <div className="text-sm font-bold text-foreground mb-3">AI 经营报告</div>
-        <ReportView store={store} />
+        <ReportView store={store} onUpdate={onUpdate} />
       </div>
       <div className="brutal bg-card p-4">
         <div className="text-sm font-bold text-foreground mb-3">方案快照</div>

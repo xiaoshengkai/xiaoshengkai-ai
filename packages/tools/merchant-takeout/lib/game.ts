@@ -66,7 +66,17 @@ export const LEVELS: LevelMeta[] = [
     icon: "coins",
     accent: "bg-yellow-soft",
     checks: [
-      { label: "基础人员与老板工资", test: (s) => s.staffing.base.length > 0 },
+      {
+        label: "基础人员与老板工资",
+        test: (s) =>
+          s.staffing.base.length > 0 &&
+          s.staffing.base.every(
+            (m) =>
+              m.role.trim() !== "" &&
+              m.count > 0 &&
+              (m.id ? s.fieldEvidence?.[`staff:${m.id}:monthlySalary`]?.status === "confirmed" : false),
+          ),
+      },
     ],
   },
   {

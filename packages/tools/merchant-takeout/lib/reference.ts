@@ -285,6 +285,21 @@ export function recordEvidence(store: MerchantStore, target: EvidenceTarget, evi
   return withEvidence(store, target, evidence);
 }
 
+/** 批量确认证据：保留业务值不变，来源改为 user、状态 confirmed（用于「确认 AI 预测 / 确认按 0 测算」） */
+export function confirmEvidenceTargets(store: MerchantStore, targets: EvidenceTarget[]): MerchantStore {
+  let next = store;
+  for (const t of targets) {
+    const value = getBusinessValue(next, t);
+    next = withEvidence(next, t, {
+      source: "user",
+      status: "confirmed",
+      appliedValue: value ?? undefined,
+      confirmedAt: Date.now(),
+    });
+  }
+  return next;
+}
+
 /** 用户手工输入：写业务值 + source=user + confirmed */
 export function updateByUser(store: MerchantStore, target: EvidenceTarget, value: number): MerchantStore {
   const next = setBusinessValue(store, target, value);

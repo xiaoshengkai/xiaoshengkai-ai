@@ -1,0 +1,218 @@
+"use client";
+
+import { useRef } from "react";
+import { ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, Trophy } from "lucide-react";
+import type { MerchantStore, MerchantLevelId } from "../../lib/types";
+import { getLevelMeta, getLevelReadiness } from "../../lib/game";
+import type { SaveStatus } from "./use-auto-save";
+import { LEVEL_ICONS } from "./level-icons";
+import ProfileEditor from "./profile-editor";
+import LocationEditor from "./location-editor";
+import LocationCostForm from "./location-cost-form";
+import CostEditor from "./cost-editor";
+import StaffEditor from "./staff-editor";
+import ProductEditor from "./product-editor";
+import BasketEditor from "./basket-editor";
+import PlatformRulesEditor from "./platform-rules-editor";
+import ActivityEditor from "./activity-editor";
+import SalesPredictionPanel from "./sales-prediction-panel";
+import ScenarioEditor from "./scenario-editor";
+
+interface LevelPageProps {
+  store: MerchantStore;
+  level: MerchantLevelId;
+  onChange: (store: MerchantStore) => void;
+  saveStatus: SaveStatus;
+  saveError: string | null;
+  onRetrySave: () => void;
+  onBack: () => void;
+  onComplete: (baseline: MerchantStore) => void;
+}
+
+function LevelBody({
+  store,
+  level,
+  onChange,
+}: {
+  store: MerchantStore;
+  level: MerchantLevelId;
+  onChange: (store: MerchantStore) => void;
+}) {
+  const set = (patch: Partial<MerchantStore>) => onChange({ ...store, ...patch });
+  const selectedLocation = store.locations.find((l) => l.selected) ?? null;
+
+  switch (level) {
+    case 1:
+      return <ProfileEditor profile={store.profile} onChange={(profile) => set({ profile })} />;
+    case 2:
+      return (
+        <div className="space-y-4">
+          <LocationEditor
+            locations={store.locations}
+            onChange={(locations) => set({ locations })}
+            city={store.profile.city}
+          />
+          {selectedLocation && (
+            <LocationCostForm
+              location={selectedLocation}
+              onChange={(patch) =>
+                set({
+                  locations: store.locations.map((l) =>
+                    l.id === selectedLocation.id ? { ...l, ...patch } : l,
+                  ),
+                })
+              }
+            />
+          )}
+        </div>
+      );
+    case 3:
+      return (
+        <div className="space-y-4">
+          <CostEditor
+            costs={store.costs}
+            selectedLocation={selectedLocation}
+            onChange={(costs) => set({ costs })}
+          />
+          <StaffEditor staffing={store.staffing} onChange={(staffing) => set({ staffing })} />
+        </div>
+      );
+    case 4:
+      return (
+        <div className="space-y-4">
+          <ProductEditor products={store.products} onChange={(products) => set({ products })} />
+          <BasketEditor
+            baskets={store.baskets}
+            products={store.products}
+            onChange={(baskets) => set({ baskets })}
+          />
+        </div>
+      );
+    case 5:
+      return (
+        <div className="space-y-4">
+          <PlatformRulesEditor
+            rules={store.platformRules}
+            onChange={(platformRules) => set({ platformRules })}
+            city={store.profile.city}
+          />
+          <ActivityEditor activities={store.activities} onChange={(activities) => set({ activities })} />
+        </div>
+      );
+    case 6:
+      return (
+        <div className="space-y-4">
+          <SalesPredictionPanel store={store} onUpdate={onChange} />
+          <ScenarioEditor
+            sales={store.sales}
+            loss={store.loss}
+            tax={store.tax}
+            sweep={store.sweep}
+            activities={store.activities}
+            onChange={(patch) => set(patch)}
+          />
+        </div>
+      );
+  }
+}
+
+export default function LevelPage({
+  store,
+  level,
+  onChange,
+  saveStatus,
+  saveError,
+  onRetrySave,
+  onBack,
+  onComplete,
+}: LevelPageProps) {
+  const meta = getLevelMeta(level);
+  const readiness = getLevelReadiness(store, level);
+  const Icon = LEVEL_ICONS[meta.icon];
+  // 进入关卡时的经营指标基线，仅用于通关后的前后对比，不落盘
+  const baselineRef = useRef<MerchantStore>(store);
+
+  return (
+    <div className="flex flex-col gap-4 p-4 pb-24">
+      {/* 关卡封面 */}
+      <div className="brutal bg-card p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`w-11 h-11 border-2 border-border flex items-center justify-center shrink-0 ${meta.accent}`}>
+              <Icon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-mono text-muted-foreground">关卡 0{meta.id}</div>
+              <h2 className="text-lg font-black font-heading text-foreground truncate">{meta.name}</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">{meta.goal}</p>
+            </div>
+          </div>
+          <button
+            onClick={onBack}
+            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> 关卡地图
+          </button>
+        </div>
+      </div>
+
+      {/* 任务清单 */}
+      <div className="brutal bg-card p-4">
+        <div className="flex items-center justify-between gap-3 mb-2">
+          <span className="text-sm font-bold text-foreground">本关任务</span>
+          <span className="text-xs font-mono text-muted-foreground">
+            {readiness.completedTasks}/{readiness.totalTasks}
+          </span>
+        </div>
+        <ul className="space-y-1.5">
+          {meta.checks.map((c) => {
+            const ok = c.test(store);
+            return (
+              <li key={c.label} className="flex items-center gap-2 text-xs">
+                {ok ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-lime shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5 text-orange shrink-0" />
+                )}
+                <span className={ok ? "text-foreground" : "text-muted-foreground"}>{c.label}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      {/* 关卡表单 */}
+      <LevelBody store={store} level={level} onChange={onChange} />
+
+      {/* 底部行动栏 */}
+      <div className="fixed bottom-0 left-0 right-0 border-t-2 border-border bg-background/95 backdrop-blur px-4 py-3 z-40">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            {saveStatus === "saving" && (
+              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-blue-soft">保存中…</span>
+            )}
+            {saveStatus === "saved" && (
+              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-lime-soft">已保存</span>
+            )}
+            {saveStatus === "error" && (
+              <button
+                onClick={onRetrySave}
+                title={saveError || undefined}
+                className="brutal-btn px-2 py-0.5 text-[11px] bg-orange-soft text-foreground"
+              >
+                保存失败·点击重试
+              </button>
+            )}
+          </div>
+          <button
+            onClick={() => onComplete(baselineRef.current)}
+            disabled={!readiness.ready}
+            className="brutal-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-black bg-primary text-primary-foreground disabled:opacity-50"
+          >
+            <Trophy className="w-4 h-4" /> 结算并通关
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,13 @@
  * 「已通关」只代表用户主动点击过通关且当前资料仍满足最低条件，不构成经营成功暗示。
  */
 import type { MerchantStore, MerchantLevelId } from "./types";
-import { getReportReadiness } from "./calculate";
+import {
+  getReportReadiness,
+  calculateBasket,
+  calculateSimulation,
+  buildPhases,
+  calculateLocationMonthlyCosts,
+} from "./calculate";
 
 export interface LevelCheck {
   label: string;
@@ -135,4 +141,107 @@ export function canOpenBusinessResult(store: MerchantStore): boolean {
   const done = new Set(getEffectiveCompletedLevels(store));
   const allLevelsDone = LEVELS.every((l) => done.has(l.id));
   return allLevelsDone && getReportReadiness(store).length === 0;
+}
+
+export type MetricFormat = "money" | "count" | "percent";
+
+export interface LevelMetric {
+  label: string;
+  value: number | null; // null = 暂不可算
+  format: MetricFormat;
+}
+
+/** 按购物篮订单占比加权平均某个单笔指标（客单价/贡献利润等） */
+function basketWeighted(store: MerchantStore, pick: (r: ReturnType<typeof calculateBasket>) => number): number | null {
+  if (store.baskets.length === 0) return null;
+  const total = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
+  if (total <= 0) return null;
+  let sum = 0;
+  for (const b of store.baskets) {
+    const r = calculateBasket(b, store.products, store.platformRules, store.activities);
+    sum += pick(r) * ((b.orderShare || 0) / total);
+  }
+  return sum;
+}
+
+function oneTimeTotal(store: MerchantStore): number {
+  const c = store.costs.oneTime;
+  return (
+    c.renovation +
+    c.equipment +
+    c.franchiseFee +
+    c.transferFee +
+    c.agencyFee +
+    c.license +
+    c.initialInventory +
+    c.openingPromotion
+  );
+}
+
+function monthlyFixedTotal(store: MerchantStore): number {
+  const c = store.costs.monthlyFixed;
+  return c.rent + c.utilities + c.property + c.network + c.garbage + c.other;
+}
+
+function baseLaborTotal(store: MerchantStore): number {
+  return store.staffing.base.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
+}
+
+/** 各关卡通关结算时展示的经营指标；纯函数，与关卡校验同源 */
+export function getLevelMetrics(store: MerchantStore, levelId: MerchantLevelId): LevelMetric[] {
+  switch (levelId) {
+    case 1:
+      return [
+        { label: "可投入资金", value: store.profile.availableCapital || 0, format: "money" },
+        { label: "预留周转金", value: store.profile.workingCapital || 0, format: "money" },
+        { label: "目标月净利润", value: store.profile.targetNetProfit || 0, format: "money" },
+      ];
+    case 2: {
+      const loc = store.locations.find((l) => l.selected);
+      if (!loc) {
+        return [
+          { label: "年租金", value: null, format: "money" },
+          { label: "月场地成本", value: null, format: "money" },
+        ];
+      }
+      return [
+        { label: "年租金", value: loc.costs.annualRent || 0, format: "money" },
+        { label: "月场地成本", value: calculateLocationMonthlyCosts(loc.costs).venueMonthlyTotal, format: "money" },
+      ];
+    }
+    case 3:
+      return [
+        { label: "一次性投入合计", value: oneTimeTotal(store), format: "money" },
+        { label: "月固定成本", value: monthlyFixedTotal(store), format: "money" },
+        { label: "基础人工月成本", value: baseLaborTotal(store), format: "money" },
+      ];
+    case 4:
+      return [
+        { label: "平均客单价", value: basketWeighted(store, (r) => r.grossProduct), format: "money" },
+        { label: "单均贡献利润", value: basketWeighted(store, (r) => r.contribution), format: "money" },
+      ];
+    case 5:
+      return [
+        { label: "活动后单均贡献利润", value: basketWeighted(store, (r) => r.contribution), format: "money" },
+        { label: "平台扣点率", value: (store.platformRules.commissionRate ?? 0) * 100, format: "percent" },
+      ];
+    case 6: {
+      if (store.baskets.length === 0 || store.products.length === 0 || store.sales.length < 4) {
+        return [
+          { label: "稳定期月净利润", value: null, format: "money" },
+          { label: "保本月单量", value: null, format: "count" },
+          { label: "回本周期", value: null, format: "count" },
+          { label: "现金流最低点", value: null, format: "money" },
+        ];
+      }
+      const sim = calculateSimulation(store, buildPhases(store));
+      const last = sim.months[sim.months.length - 1]?.result;
+      return [
+        { label: "稳定期月净利润", value: last?.netProfit ?? null, format: "money" },
+        { label: "保本月单量", value: last?.breakevenOrders ?? null, format: "count" },
+        { label: "回本周期（月）", value: sim.paybackMonths, format: "count" },
+        { label: "现金流最低点", value: sim.minCash, format: "money" },
+      ];
+    }
+  }
 }

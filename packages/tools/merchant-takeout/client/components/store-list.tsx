@@ -2,8 +2,8 @@
 
 import { ArrowRight, Trash2, Store, MapPin, LineChart } from "lucide-react";
 import type { MerchantStore } from "../../lib/types";
-import { getReportReadiness } from "../../lib/calculate";
-import { STATUS_META, READINESS_TOTAL } from "./meta";
+import { getEffectiveCompletedLevels, LEVELS } from "../../lib/game";
+import { STATUS_META } from "./meta";
 
 interface StoreListProps {
   stores: MerchantStore[];
@@ -14,9 +14,10 @@ interface StoreListProps {
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
 
-function completeness(store: MerchantStore): number {
-  const missing = getReportReadiness(store).length;
-  return Math.max(0, Math.round(((READINESS_TOTAL - missing) / READINESS_TOTAL) * 100));
+function levelSummary(store: MerchantStore): { done: number; next: string } {
+  const done = getEffectiveCompletedLevels(store);
+  const next = LEVELS.find((l) => !done.includes(l.id))?.name ?? "经营结算";
+  return { done: done.length, next };
 }
 
 const STEPS = [
@@ -84,7 +85,7 @@ export default function StoreList({ stores, onOpen, onDelete, onCreate }: StoreL
     <div className="space-y-2">
       {stores.map((store) => {
         const meta = STATUS_META[store.status] || STATUS_META.simulation;
-        const pct = completeness(store);
+        const { done, next } = levelSummary(store);
         return (
           <div key={store.id} className="brutal bg-card p-3">
             <div className="flex items-center justify-between gap-3">
@@ -110,16 +111,17 @@ export default function StoreList({ stores, onOpen, onDelete, onCreate }: StoreL
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <div className="hidden sm:flex flex-col items-end gap-1">
-                  <span className="text-[10px] text-muted-foreground font-mono">完整度 {pct}%</span>
+                  <span className="text-[10px] text-muted-foreground font-mono">已通关 {done}/6</span>
                   <div className="w-20 h-2 border-2 border-border bg-muted overflow-hidden">
-                    <div className="h-full bg-lime" style={{ width: `${pct}%` }} />
+                    <div className="h-full bg-lime" style={{ width: `${(done / LEVELS.length) * 100}%` }} />
                   </div>
+                  <span className="text-[10px] text-muted-foreground/70 font-mono">下一关：{next}</span>
                 </div>
                 <button
                   onClick={() => onOpen(store.id)}
                   className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
                 >
-                  继续完善 <ArrowRight className="w-3 h-3" />
+                  进入闯关地图 <ArrowRight className="w-3 h-3" />
                 </button>
                 <button
                   onClick={() => onDelete(store.id)}

@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import type { AiReport, AiReportRisk, AiReportRecommendation, MerchantStore } from "./types";
+import type { AiReport, MerchantStore } from "./types";
 import { calculateSimulation, buildPhases, calculateAnnualSummary } from "./calculate";
 import { getEvidenceSummary } from "./reference";
 import type { GetWorkflowModel } from "./model";
@@ -80,26 +80,46 @@ export function buildReportContext(store: MerchantStore): string {
   return lines.join("\n");
 }
 
-const riskSchema = z.object({
-  title: z.string(),
-  evidence: z.string(),
-  impact: z.string(),
-});
-const recommendationSchema = z.object({
-  action: z.string(),
-  evidence: z.string(),
-  expectedImpact: z.string(),
-});
-const reportSchema = z.object({
-  feasibility: z.enum(["较可行", "谨慎考虑", "风险较高", "信息不足"]),
-  summary: z.string(),
-  conditions: z.array(z.string()),
-  risks: z.array(riskSchema),
-  recommendations: z.array(recommendationSchema),
+const DIMENSION_IDS = ["capital", "profitability", "demand", "unitEconomics", "execution"] as const;
+
+const dimensionSchema = z.object({
+  id: z.enum(DIMENSION_IDS),
+  status: z.enum(["ready", "attention", "risk"]),
+  headline: z.string(),
+  explanation: z.string(),
+  evidence: z.array(z.string()),
 });
 
+const actionSchema = z.object({
+  priority: z.number().int().min(1),
+  action: z.string(),
+  reason: z.string(),
+  metric: z.string(),
+});
+
+const reportSchema = z.object({
+  feasibility: z.enum(["较可行", "谨慎考虑", "风险较高", "信息不足"]),
+  headline: z.string(),
+  dimensions: z.array(dimensionSchema),
+  topActions: z.array(actionSchema),
+});
+
+/** 维度中文标题（用于缺省补全） */
+const DIMENSION_TITLES: Record<string, string> = {
+  capital: "资金安全",
+  profitability: "盈利能力",
+  demand: "流量与淡旺季",
+  unitEconomics: "单位经济与成本",
+  execution: "执行准备度",
+};
+
+function stringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 3) : [];
+}
+
 /**
- * 防御性解析模型返回的 JSON：剥掉代码围栏/前缀噪声，再 JSON.parse + Zod 校验归一化。
+ * 防御性解析模型返回的 JSON：剥代码围栏 → JSON.parse → Zod 校验 → 归一化。
+ * 归一化规则：五个维度缺一补一；topActions 按 priority 排序并截到 3 条。
  * 失败返回 null（路由据此降级）。
  */
 export function parseReportJson(text: string): AiReport | null {
@@ -107,9 +127,8 @@ export function parseReportJson(text: string): AiReport | null {
     const trimmed = text.trim();
     let jsonText = trimmed;
     const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fence) {
-      jsonText = fence[1].trim();
-    } else {
+    if (fence) jsonText = fence[1].trim();
+    else {
       const start = trimmed.indexOf("{");
       const end = trimmed.lastIndexOf("}");
       if (start !== -1 && end > start) jsonText = trimmed.slice(start, end + 1);
@@ -118,41 +137,66 @@ export function parseReportJson(text: string): AiReport | null {
     const parsed = JSON.parse(jsonText);
     const result = reportSchema.parse(parsed);
 
-    return {
-      feasibility: result.feasibility,
-      summary: result.summary,
-      conditions: result.conditions.map(String),
-      risks: result.risks.map((r) => ({ title: r.title, evidence: r.evidence, impact: r.impact })),
-      recommendations: result.recommendations.map((r) => ({
-        action: r.action,
-        evidence: r.evidence,
-        expectedImpact: r.expectedImpact,
-      })),
-    };
+    const dimMap = new Map(result.dimensions.map((d) => [d.id, d]));
+    const dimensions = DIMENSION_IDS.map((id) => {
+      const d = dimMap.get(id);
+      return d
+        ? { id, status: d.status, headline: d.headline, explanation: d.explanation, evidence: stringArray(d.evidence) }
+        : { id, status: "ready" as const, headline: DIMENSION_TITLES[id], explanation: "", evidence: [] };
+    });
+
+    const topActions = [...result.topActions]
+      .sort((a, b) => a.priority - b.priority)
+      .slice(0, 3)
+      .map((a) => ({
+        priority: Math.min(3, Math.max(1, a.priority)) as 1 | 2 | 3,
+        action: a.action,
+        reason: a.reason,
+        metric: a.metric,
+      }));
+
+    return { feasibility: result.feasibility, headline: result.headline, dimensions, topActions };
   } catch {
     return null;
   }
 }
 
-const SYSTEM_PROMPT = `你是一名资深餐饮经营分析助手。你的任务是根据用户提供的确定性财务测算数据，输出一份外卖开店经营可行性报告。
+const SYSTEM_PROMPT = `你是一名资深餐饮经营分析助手。根据确定性测算数据，为一份「5 维度经营决策看板」补齐文字部分。
 
 必须遵守：
 1. 不得重新计算任何数字，只能使用给定数据。
 2. 不得编造开店成功率或任何概率数字。
-3. 每条风险与每条建议都必须直接引用给定数据作为依据（evidence 字段）。
-4. 只输出一个 JSON 对象，不要输出任何解释文字、Markdown 代码块或前后缀。
-5. 对「本地参考 / 联网参考 / AI 预测」来源的数据，结论必须使用「如果该假设成立」等条件表述，不得描述成商家后台已确认的事实；「用户实填」的数据才可视为事实依据。
+3. 只输出一个 JSON 对象，不要输出任何解释文字、Markdown 代码块或前后缀。
+4. 对「本地参考 / 联网参考 / AI 预测」来源的数据，结论必须使用「如果该假设成立」等条件表述；「用户实填」才可视为事实。
+5. 五个维度（capital/profitability/demand/unitEconomics/execution）必须各出现一次。
+
+每个维度要求：
+- headline：一句话结论（≤20 字）。
+- explanation：最多两句解释（每句 ≤40 字）。
+- evidence：最多 3 条依据，每条直接引用给定数据。
+- status：ready（无问题）/ attention（需关注）/ risk（高风险）。
+
+topActions：固定最多 3 条，priority 为 1/2/3，按优先级排序。
 
 JSON 结构（严格按此 schema）：
 {
   "feasibility": "较可行" | "谨慎考虑" | "风险较高" | "信息不足",
-  "summary": "一段 2~4 句的中文摘要，概括财务表现与主要结论",
-  "conditions": ["关键成立条件1", "条件2", ...],
-  "risks": [{ "title": "风险标题", "evidence": "引用给定数据的依据", "impact": "可能造成的影响" }, ...],
-  "recommendations": [{ "action": "具体调整动作", "evidence": "引用给定数据的依据", "expectedImpact": "预期影响" }, ...]
+  "headline": "一句话总体结论",
+  "dimensions": [
+    { "id": "capital", "status": "ready", "headline": "...", "explanation": "...", "evidence": ["..."] },
+    { "id": "profitability", "status": "attention", "headline": "...", "explanation": "...", "evidence": ["..."] },
+    { "id": "demand", "status": "ready", "headline": "...", "explanation": "...", "evidence": ["..."] },
+    { "id": "unitEconomics", "status": "ready", "headline": "...", "explanation": "...", "evidence": ["..."] },
+    { "id": "execution", "status": "attention", "headline": "...", "explanation": "...", "evidence": ["..."] }
+  ],
+  "topActions": [
+    { "priority": 1, "action": "...", "reason": "...", "metric": "..." },
+    { "priority": 2, "action": "...", "reason": "...", "metric": "..." },
+    { "priority": 3, "action": "...", "reason": "...", "metric": "..." }
+  ]
 }`;
 
-/** 调用 AI 生成经营报告（模型工厂由宿主注入；动态 import SDK 避免模块级服务端依赖） */
+/** 调用 AI 生成经营报告文字（模型工厂由宿主注入；动态 import SDK 避免模块级服务端依赖） */
 export async function generateReport(store: MerchantStore, getWorkflowModel: GetWorkflowModel): Promise<AiReport> {
   const context = buildReportContext(store);
 
@@ -161,7 +205,7 @@ export async function generateReport(store: MerchantStore, getWorkflowModel: Get
   const { text } = await generateText({
     model: getWorkflowModel("pro"),
     system: SYSTEM_PROMPT,
-    prompt: `以下是你必须基于其分析、且不得修改的经营测算数据：\n\n${context}\n\n请输出经营可行性报告 JSON。`,
+    prompt: `以下是你必须基于其分析、且不得修改的经营测算数据：\n\n${context}\n\n请输出 5 维度经营决策看板的 JSON。`,
   });
 
   const report = parseReportJson(text);

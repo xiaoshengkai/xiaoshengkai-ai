@@ -1,18 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileText, Loader2, AlertTriangle, CheckCircle2, Info } from "lucide-react";
-import type { AiReport, MerchantStore } from "../../lib/types";
-import { calculateSimulation, buildPhases } from "../../lib/calculate";
+import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight } from "lucide-react";
+import type { AiReport, MerchantStore, ReportStatus, ReportDimension } from "../../lib/types";
 import { getEvidenceSummary } from "../../lib/reference";
+import { buildDecisionDashboard, type DashboardMetric, type DashboardDimension } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
-import { formatFixed2 } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 import EvidenceReviewList from "./evidence-review-list";
-
-const fmt = (n: number) =>
-  `${(Number.isFinite(n) ? n : 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
-const fmtMoney = formatFixed2;
 
 const FEASIBILITY_META: Record<AiReport["feasibility"], { label: string; accent: string }> = {
   较可行: { label: "较可行", accent: "bg-lime-soft" },
@@ -21,51 +16,61 @@ const FEASIBILITY_META: Record<AiReport["feasibility"], { label: string; accent:
   信息不足: { label: "信息不足", accent: "bg-muted" },
 };
 
+const STATUS_META: Record<ReportStatus, { label: string; accent: string }> = {
+  ready: { label: "已就绪", accent: "bg-lime-soft" },
+  attention: { label: "需关注", accent: "bg-yellow-soft" },
+  risk: { label: "有风险", accent: "bg-orange-soft" },
+};
+
 type Resp =
   | { kind: "missing"; missing: string[] }
   | { kind: "ready"; report: AiReport | null; error?: string }
   | { kind: "error"; message: string };
 
-function CompactMetrics({ store }: { store: MerchantStore }) {
-  const computable = store.baskets.length > 0 && store.products.length > 0;
-  const sim = useMemo(
-    () => (computable ? calculateSimulation(store, buildPhases(store)) : null),
-    [store, computable],
-  );
-  if (!sim) {
-    return <div className="text-xs text-muted-foreground">完善商品与购物篮后可查看经营指标</div>;
-  }
-  const stable = sim.months[sim.months.length - 1]?.result;
+function TopMetric({ m }: { m: DashboardMetric }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-      <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">开业前现金需求</div>
-        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.openingCapital.openingCashRequirement)}</div>
+    <div className="brutal bg-card p-3">
+      <div className="text-xs text-muted-foreground">{m.label}</div>
+      <div className={`text-lg font-black font-mono mt-1 ${m.tone === "negative" ? "text-orange" : "text-foreground"}`}>{m.value}</div>
+    </div>
+  );
+}
+
+function DimensionCard({ d, ai }: { d: DashboardDimension; ai?: ReportDimension }) {
+  const [open, setOpen] = useState(false);
+  const meta = STATUS_META[d.status];
+  return (
+    <div className="brutal bg-card p-3">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className="text-sm font-bold text-foreground">{d.title}</span>
+        <span className={`brutal-chip px-2 py-0.5 text-[11px] ${meta.accent}`}>{meta.label}</span>
       </div>
-      <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">保本单量</div>
-        <div className="text-sm font-black font-mono">
-          {stable?.breakevenOrders === null || stable?.breakevenOrders === undefined
-            ? "—"
-            : fmt(stable.breakevenOrders)}
-        </div>
+
+      {ai?.headline && <div className="text-sm font-bold text-foreground mb-1">{ai.headline}</div>}
+      {ai?.explanation && <div className="text-xs text-muted-foreground mb-2 leading-relaxed">{ai.explanation}</div>}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {d.metrics.map((m) => (
+          <div key={m.label} className="brutal bg-muted/40 p-2">
+            <div className="text-[10px] text-muted-foreground">{m.label}</div>
+            <div className={`text-sm font-black font-mono ${m.tone === "negative" ? "text-orange" : "text-foreground"}`}>{m.value}</div>
+          </div>
+        ))}
       </div>
-      <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">基准月净利润</div>
-        <div className="text-sm font-black font-mono">
-          {stable ? `${stable.netProfit >= 0 ? "+" : ""}¥ ${fmtMoney(stable.netProfit)}` : "—"}
-        </div>
-      </div>
-      <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">现金最低点</div>
-        <div className="text-sm font-black font-mono">¥ {fmtMoney(sim.minCash)}</div>
-      </div>
-      <div className="brutal bg-card p-2">
-        <div className="text-[11px] text-muted-foreground">开业现金回收期</div>
-        <div className="text-sm font-black font-mono">
-          {sim.cashRecoveryMonths === null ? "12个月内未回收" : `第 ${sim.cashRecoveryMonths} 月`}
-        </div>
-      </div>
+
+      {ai?.evidence && ai.evidence.length > 0 && (
+        <button onClick={() => setOpen((v) => !v)} className="mt-2 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+          依据 {ai.evidence.length} 条
+        </button>
+      )}
+      {open && ai?.evidence && (
+        <ul className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
+          {ai.evidence.map((e, i) => (
+            <li key={i}>· {e}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -80,6 +85,8 @@ export default function ReportView({
   const [loading, setLoading] = useState(false);
   const [resp, setResp] = useState<Resp | null>(null);
   const api = useMerchantApi();
+
+  const dashboard = useMemo(() => buildDecisionDashboard(store), [store]);
 
   const generate = async () => {
     setLoading(true);
@@ -105,25 +112,55 @@ export default function ReportView({
     }
   };
 
+  const aiReport = resp?.kind === "ready" ? resp.report : undefined;
+  const feasibility = aiReport?.feasibility ?? dashboard.feasibility;
+  const dimMap = new Map((aiReport?.dimensions ?? []).map((d) => [d.id, d]));
   const evidence = getEvidenceSummary(store);
 
   return (
-    <div className="space-y-4">
-      {/* 确定性指标先行 */}
-      <CompactMetrics store={store} />
+    <div className="space-y-3">
+      {/* 结论 */}
+      <div className="brutal bg-card p-3">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="text-xs text-muted-foreground">经营可行性</span>
+          <span className={`brutal-chip px-2 py-0.5 text-xs font-bold ${FEASIBILITY_META[feasibility].accent}`}>{FEASIBILITY_META[feasibility].label}</span>
+        </div>
+        {aiReport?.headline && <div className="text-sm font-bold text-foreground leading-relaxed">{aiReport.headline}</div>}
+      </div>
 
-      {evidence.reviewTargets.length > 0 && (
-        <details className="brutal bg-yellow-soft p-3">
-          <summary className="flex items-start gap-2 text-xs text-foreground cursor-pointer">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，报告结论可能受影响，展开查看并复核。</span>
-          </summary>
-          <div className="mt-2">
-            <EvidenceReviewList store={store} onUpdate={onUpdate} />
+      {/* 顶部核心指标 */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {dashboard.topMetrics.map((m) => (
+          <TopMetric key={m.label} m={m} />
+        ))}
+      </div>
+
+      {/* 五维度 */}
+      <div className="space-y-2">
+        {dashboard.dimensions.map((d) => (
+          <DimensionCard key={d.id} d={d} ai={dimMap.get(d.id)} />
+        ))}
+      </div>
+
+      {/* 优先行动 */}
+      {aiReport && aiReport.topActions.length > 0 && (
+        <div className="brutal bg-card p-3">
+          <div className="text-sm font-bold text-foreground mb-2">优先行动</div>
+          <div className="space-y-2">
+            {aiReport.topActions.map((a) => (
+              <div key={a.priority} className="flex items-start gap-2">
+                <span className="brutal-chip px-1.5 py-0 text-[11px] bg-foreground text-background shrink-0">P{a.priority}</span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-foreground">{a.action}</div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5">依据：{a.reason} · 观察 {a.metric}</div>
+                </div>
+              </div>
+            ))}
           </div>
-        </details>
+        </div>
       )}
 
+      {/* 生成按钮 */}
       <div className="flex items-center gap-2">
         <button
           onClick={() => void generate()}
@@ -131,11 +168,11 @@ export default function ReportView({
           className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-foreground text-background disabled:opacity-60"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-          {loading ? "生成中…" : "生成经营报告"}
+          {loading ? "生成中…" : aiReport ? "重新生成报告" : "生成 AI 报告"}
         </button>
       </div>
 
-      {resp && resp.kind === "missing" && (
+      {resp?.kind === "missing" && (
         <div className="brutal bg-yellow-soft p-3">
           <div className="flex items-start gap-2 text-xs text-foreground">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -151,95 +188,31 @@ export default function ReportView({
         </div>
       )}
 
-      {resp && resp.kind === "error" && (
-        <div className="brutal bg-orange-soft p-3">
-          <div className="flex items-start gap-2 text-xs text-foreground">
+      {resp?.kind === "error" && (
+        <div className="brutal bg-orange-soft p-3 text-xs text-foreground">报告生成失败：{resp.message}</div>
+      )}
+
+      {resp?.kind === "ready" && resp.report === null && (
+        <div className="brutal bg-muted p-3 text-xs text-foreground">AI 分析暂时不可用，请查看上方经营指标。</div>
+      )}
+
+      {/* 数据可信度 + 复核 */}
+      {evidence.reviewTargets.length > 0 && (
+        <details className="brutal bg-yellow-soft p-3">
+          <summary className="flex items-start gap-2 text-xs text-foreground cursor-pointer">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-bold mb-1">报告生成失败</div>
-              <div>{resp.message}</div>
-            </div>
+            <span>有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，展开查看并复核。</span>
+          </summary>
+          <div className="mt-2">
+            <EvidenceReviewList store={store} onUpdate={onUpdate} />
           </div>
-        </div>
-      )}
-
-      {resp && resp.kind === "ready" && resp.report === null && (
-        <div className="brutal bg-muted p-3 text-xs text-foreground">
-          AI 分析暂时不可用，请查看下方经营指标。
-        </div>
-      )}
-
-      {resp && resp.kind === "ready" && resp.report && (
-        <ReportCard report={resp.report} />
+        </details>
       )}
 
       <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
         <Info className="w-3 h-3 shrink-0 mt-0.5" />
-        <span>以上 AI 结论基于你填写的经营数据与确定性测算，不构成开店成功率的概率预测。</span>
+        <span>以上结论基于经营数据与确定性测算，不构成开店成功率的概率预测。</span>
       </div>
-    </div>
-  );
-}
-
-function ReportCard({ report }: { report: AiReport }) {
-  const meta = FEASIBILITY_META[report.feasibility];
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">可行性结论</span>
-        <span className={`brutal-chip px-2 py-0.5 text-xs font-bold ${meta.accent}`}>{meta.label}</span>
-      </div>
-      <div className="brutal bg-card p-3 text-sm text-foreground leading-relaxed">{report.summary}</div>
-
-      {report.conditions.length > 0 && (
-        <div className="brutal bg-card p-3">
-          <div className="text-sm font-bold text-foreground mb-2 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-lime" /> 关键成立条件
-          </div>
-          <ul className="space-y-1.5 text-xs text-foreground">
-            {report.conditions.map((c, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="text-muted-foreground shrink-0">{i + 1}.</span>
-                <span>{c}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {report.risks.length > 0 && (
-        <div className="brutal bg-card p-3">
-          <div className="text-sm font-bold text-foreground mb-2 flex items-center gap-1.5">
-            <AlertTriangle className="w-4 h-4 text-orange" /> 风险
-          </div>
-          <div className="space-y-3">
-            {report.risks.map((r, i) => (
-              <div key={i} className="border-l-2 border-orange pl-3">
-                <div className="text-sm font-bold text-foreground">{r.title}</div>
-                <div className="text-xs text-muted-foreground mt-0.5">依据：{r.evidence}</div>
-                <div className="text-xs text-foreground mt-0.5">影响：{r.impact}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {report.recommendations.length > 0 && (
-        <div className="brutal bg-card p-3">
-          <div className="text-sm font-bold text-foreground mb-2 flex items-center gap-1.5">
-            <FileText className="w-4 h-4 text-blue" /> 调整建议
-          </div>
-          <div className="space-y-3">
-            {report.recommendations.map((r, i) => (
-              <div key={i} className="border-l-2 border-blue pl-3">
-                <div className="text-sm font-bold text-foreground">{r.action}</div>
-                <div className="text-xs text-muted-foreground mt-0.5">依据：{r.evidence}</div>
-                <div className="text-xs text-foreground mt-0.5">预期影响：{r.expectedImpact}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -61,7 +61,7 @@ export default function BusinessResult({ store, onBack, onUpdate }: BusinessResu
         <SimulationDashboard store={store} />
       </div>
       <div className="brutal bg-card p-4">
-        <div className="text-sm font-bold text-foreground mb-3">AI 经营报告</div>
+        <div className="text-sm font-bold text-foreground mb-3">经营决策看板</div>
         <ReportView store={store} onUpdate={onUpdate} />
       </div>
       <div className="brutal bg-card p-4">

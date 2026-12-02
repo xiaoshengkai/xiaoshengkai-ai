@@ -312,27 +312,35 @@ export interface StoreScenario {
   tax: number; // 预计税费
 }
 
-/** AI 分析报告中的单条风险（标题 + 依据 + 影响，均基于确定性测算，不输出伪概率） */
-export interface AiReportRisk {
-  title: string;
-  evidence: string;
-  impact: string;
+/** 经营报告维度 id */
+export type ReportDimensionId = "capital" | "profitability" | "demand" | "unitEconomics" | "execution";
+
+/** 报告维度状态 */
+export type ReportStatus = "ready" | "attention" | "risk";
+
+/** 经营报告单个维度（数字来自确定性计算，说明/证据来自 AI） */
+export interface ReportDimension {
+  id: ReportDimensionId;
+  status: ReportStatus;
+  headline: string; // 一句话
+  explanation: string; // 最多两句
+  evidence: string[]; // 最多三条，折叠展示
 }
 
-/** AI 分析报告中的单条调整建议（动作 + 依据 + 预期影响） */
-export interface AiReportRecommendation {
+/** 优先行动（固定最多 3 条） */
+export interface ReportAction {
+  priority: 1 | 2 | 3;
   action: string;
-  evidence: string;
-  expectedImpact: string;
+  reason: string;
+  metric: string;
 }
 
-/** AI 分析报告（可行性等级 + 摘要 + 成立条件 + 风险 + 调整建议） */
+/** AI 经营报告（可行性等级 + 一句话结论 + 5 维度 + 最多 3 条行动） */
 export interface AiReport {
   feasibility: "较可行" | "谨慎考虑" | "风险较高" | "信息不足";
-  summary: string;
-  conditions: string[];
-  risks: AiReportRisk[];
-  recommendations: AiReportRecommendation[];
+  headline: string;
+  dimensions: ReportDimension[];
+  topActions: ReportAction[];
 }
 
 /** 方案快照（生成报告时的完整输入 + 沙盘计算结果 + AI 分析，不可变，用于前后比较） */

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.91 (2026-12-02) — 外卖开店模拟器：闯关地图工作台
+
+### 变更
+- **闯关地图**：超长单页工作台改为 6 关可自由跳转的经营闯关地图（`lib/game.ts` 确定性关卡规则 + `components/level-map.tsx`）。关卡：定位起航 → 黄金选址 → 成本防线 → 菜单炼金 → 平台攻坚 → 流量决战；每关只展示本关编辑器，老店铺直接进入地图，无迁移。
+- **同页任务卡 + 主动通关**：每关顶部任务清单（`getLevelReadiness` 实时校验最低条件）+ 底部固定行动栏（保存状态 / 结算并通关）；未满足条件时通关按钮禁用并列出缺失项，保存失败不盖通关章。
+- **通关结算卡**（`level-result.tsx`）：展示本关真实经营数字变化（`getLevelMetrics` 前后对比），不做伪概率/战斗力；进入关卡时的基线仅存客户端用于本次对比，正式历史对比沿用方案快照。
+- **经营结算解锁**（`business-result.tsx`）：六关有效通关且 `getReportReadiness` 无缺项后才开放，聚合现有经营沙盘 / AI 报告 / 方案快照。
+- **进度持久化**：`MerchantStore.gameProgress.completedLevels` 记录用户主动点击过通关的关卡；关键资料被删后该关自动失效（`getEffectiveCompletedLevels` 实时重校验），无后台修复任务。
+- **列表升级**：店铺列表「完整度 %」改为「已通关 N/6 + 下一关推荐」，按钮「继续完善」→「进入闯关地图」。
+
+### 验证
+- 新增 `merchant-takeout-game.test.ts` 11 项覆盖空店铺/各关最低条件/删资料失效/旧店铺无进度/结算解锁；typecheck + test（shared/tools/mm/search）+ build 全绿。
+
 ## v0.11.90 (2026-12-01) — Seedream 5.0 lite → 5.0 flash 图片模型切换
 
 ### 变更

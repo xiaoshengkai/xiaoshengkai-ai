@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.96 (2026-12-02) — 外卖开店模拟器：现金模型修正 + 5 维度经营决策看板
+
+### 变更
+- **现金模型修正**：`LocationCosts` 新增 `rentPaymentMonths`（按月/按季/半年/一年付），押金单源收敛到选址成本（删除 `OneTimeCosts.refundableDeposit`）。新增 `buildOpeningCapital`（不可回收开办成本 / 首期租金 / 押金 / 开业前现金需求 / 开业后现金余额 / 周转金安全余量）与 `rentCashPayments`（实付租金现金事件）。
+- **真实现金流 + 双回本**：`calculateSimulation` 改为「净利 + 已计提月租 - 实付租金」的现金净流入；回本拆成 `setupPaybackMonths`（开办投入回收期）与 `cashRecoveryMonths`（开业现金回收期，恢复至开业前总资金）。移除误导字段 `totalOneTimeCosts`/`startingCash`/`paybackMonths`。
+- **5 维度决策看板** `lib/report-dashboard.ts`：资金安全 / 盈利能力 / 流量淡旺季 / 单位经济 / 执行准备度，数字与状态全部确定性计算；`AiReport` 从长文（summary/conditions/risks/recommendations）改为 `headline + dimensions + topActions(≤3)`，AI 只负责说明文案与排序。
+- **报告页重构** `report-view.tsx`：结论 + 4 核心指标 + 5 维度卡片（状态/说明/依据折叠）+ 3 条优先行动，取代原长篇风险/建议列表。
+
+### 验证
+- 新增 `merchant-takeout-capital.test.ts`（5 项）+ `merchant-takeout-dashboard.test.ts`（4 项）；typecheck + test（102 tools）+ build 全绿。
+
 ## v0.11.95 (2026-12-02) — 外卖开店模拟器：第 6 关年度 12 个月 AI 预测
 
 ### 变更

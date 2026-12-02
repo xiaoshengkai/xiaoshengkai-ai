@@ -28,21 +28,21 @@ import {
   type CashFlowPoint,
 } from "../../../lib/chart-data";
 import { formatMoney } from "../../../lib/numbers";
-import { COLORS, SEG_COLORS, fmtTick, BrutalTooltip } from "./chart-primitives";
+import { COLORS, ORANGE, SEG_COLORS, SEG_OTHER_COLOR, fmtTick, BrutalTooltip } from "./chart-primitives";
 import ChartFrame from "./chart-frame";
 
 function profitDot(props: { cx?: number; cy?: number; payload?: PhaseTrendPoint }) {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null || !payload) return null;
   const neg = payload.netProfit < 0;
-  return <circle cx={cx} cy={cy} r={4} fill={neg ? COLORS.orange : COLORS.lime} stroke={COLORS.ink} strokeWidth={1} />;
+  return <circle cx={cx} cy={cy} r={4} fill={neg ? COLORS.loss : COLORS.primary} stroke={COLORS.ink} strokeWidth={1} />;
 }
 
 function cashDot(props: { cx?: number; cy?: number; payload?: CashFlowPoint }) {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null || !payload) return null;
   if (!payload.lowest && !payload.payback) return null;
-  return <circle cx={cx} cy={cy} r={4} fill={payload.lowest ? COLORS.orange : COLORS.blue} stroke={COLORS.ink} strokeWidth={1} />;
+  return <circle cx={cx} cy={cy} r={4} fill={payload.lowest ? COLORS.loss : COLORS.marker} stroke={COLORS.ink} strokeWidth={1} />;
 }
 
 const axisTick = { fontSize: 11, fill: COLORS.muted };
@@ -65,7 +65,7 @@ function PhaseTrendChart({ points }: { points: PhaseTrendPoint[] }) {
               />
             }
           />
-          <Bar yAxisId="orders" dataKey="orders" name="订单量" fill={COLORS.blueSoft} stroke={COLORS.blue} strokeWidth={1} />
+          <Bar yAxisId="orders" dataKey="orders" name="订单量" fill={ORANGE[100]} stroke={ORANGE[400]} strokeWidth={1} />
           <Line yAxisId="profit" type="monotone" dataKey="netProfit" name="净利润" stroke={COLORS.ink} strokeWidth={2} dot={profitDot} />
         </ComposedChart>
       </ResponsiveContainer>
@@ -92,14 +92,14 @@ function BreakEvenChart({ points }: { points: BreakEvenPoint[] }) {
             }
           />
           <ReferenceLine y={0} stroke={COLORS.ink} strokeDasharray="3 3" />
-          <Line type="monotone" dataKey="netProfit" name="净利润" stroke={COLORS.blue} strokeWidth={2} dot={false} />
+          <Line type="monotone" dataKey="netProfit" name="净利润" stroke={COLORS.primary} strokeWidth={2} dot={false} />
           {crossed && (
-            <ReferenceDot x={crossed.orders} y={crossed.netProfit} r={5} fill={COLORS.orange} stroke={COLORS.ink} strokeWidth={1}
-              label={{ value: `约 ${crossed.orders} 单`, position: "top", fontSize: 10, fill: COLORS.orange }} />
+            <ReferenceDot x={crossed.orders} y={crossed.netProfit} r={5} fill={COLORS.loss} stroke={COLORS.ink} strokeWidth={1}
+              label={{ value: `约 ${crossed.orders} 单`, position: "top", fontSize: 10, fill: COLORS.loss }} />
           )}
           {current && (
-            <ReferenceDot x={current.orders} y={current.netProfit} r={5} fill={COLORS.purple} stroke={COLORS.ink} strokeWidth={1}
-              label={{ value: "当前方案", position: "top", fontSize: 10, fill: COLORS.purple }} />
+            <ReferenceDot x={current.orders} y={current.netProfit} r={5} fill={COLORS.marker} stroke={COLORS.ink} strokeWidth={1}
+              label={{ value: "当前方案", position: "top", fontSize: 10, fill: COLORS.marker }} />
           )}
         </LineChart>
       </ResponsiveContainer>
@@ -107,23 +107,37 @@ function BreakEvenChart({ points }: { points: BreakEvenPoint[] }) {
   );
 }
 
-// ============ 稳定期成本构成（CSS 分段条，最清晰） ============
+// ============ 稳定期成本构成（CSS 分段条，前 5 大 + 其他） ============
 function CostStackChart({ segments }: { segments: CostSegment[] }) {
+  const sorted = [...segments].sort((a, b) => b.value - a.value);
+  const TOP_N = 5;
+  const shown = sorted.slice(0, TOP_N);
+  const rest = sorted.slice(TOP_N);
+  const otherValue = rest.reduce((s, x) => s + x.value, 0);
+  const display: Array<{ key: string; label: string; value: number; ratio: number; other: boolean }> = shown.map((s) => ({
+    ...s,
+    other: false,
+  }));
+  if (rest.length > 0) {
+    const total = segments.reduce((s, x) => s + x.value, 0);
+    display.push({ key: "other", label: "其他", value: otherValue, ratio: total > 0 ? otherValue / total : 0, other: true });
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex h-6 w-full border-2 border-border overflow-hidden">
-        {segments.map((s, i) => (
+        {display.map((s, i) => (
           <div
             key={s.key}
             title={`${s.label} ${formatMoney(s.value)}（${(s.ratio * 100).toFixed(1)}%）`}
-            style={{ width: `${s.ratio * 100}%`, background: SEG_COLORS[i % SEG_COLORS.length] }}
+            style={{ width: `${s.ratio * 100}%`, background: s.other ? SEG_OTHER_COLOR : SEG_COLORS[i % SEG_COLORS.length] }}
           />
         ))}
       </div>
       <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
-        {segments.map((s, i) => (
+        {display.map((s, i) => (
           <li key={s.key} className="flex items-center gap-1.5 text-[11px]">
-            <span className="w-2.5 h-2.5 shrink-0 border border-border" style={{ background: SEG_COLORS[i % SEG_COLORS.length] }} />
+            <span className="w-2.5 h-2.5 shrink-0 border border-border" style={{ background: s.other ? SEG_OTHER_COLOR : SEG_COLORS[i % SEG_COLORS.length] }} />
             <span className="text-foreground">{s.label}</span>
             <span className="text-muted-foreground font-mono ml-auto">{formatMoney(s.value)}</span>
             <span className="text-muted-foreground/70 font-mono">{(s.ratio * 100).toFixed(1)}%</span>
@@ -142,16 +156,16 @@ function CashFlowChart({ points }: { points: CashFlowPoint[] }) {
         <AreaChart data={points} margin={margin}>
           <defs>
             <linearGradient id="cashFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor={COLORS.lime} stopOpacity={0.35} />
-              <stop offset="95%" stopColor={COLORS.lime} stopOpacity={0} />
+              <stop offset="5%" stopColor={ORANGE[300]} stopOpacity={0.35} />
+              <stop offset="95%" stopColor={ORANGE[300]} stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid stroke={COLORS.grid} vertical={false} />
           <XAxis dataKey="label" tickLine={false} axisLine={false} tick={axisTick} />
           <YAxis tickLine={false} axisLine={false} tick={axisTick} tickFormatter={fmtTick} width={44} />
           <Tooltip content={<BrutalTooltip />} />
-          <ReferenceLine y={0} stroke={COLORS.orange} />
-          <Area type="monotone" dataKey="balance" name="现金余额" stroke={COLORS.lime} strokeWidth={2} fill="url(#cashFill)" dot={cashDot} />
+          <ReferenceLine y={0} stroke={COLORS.loss} />
+          <Area type="monotone" dataKey="balance" name="现金余额" stroke={COLORS.primary} strokeWidth={2} fill="url(#cashFill)" dot={cashDot} />
         </AreaChart>
       </ResponsiveContainer>
     </div>

@@ -10,7 +10,7 @@ import {
   Tooltip,
 } from "recharts";
 import type { SalesPhasePrediction } from "../../../lib/types";
-import { COLORS, fmtTick, BrutalTooltip } from "./chart-primitives";
+import { COLORS, ORANGE, fmtTick, BrutalTooltip } from "./chart-primitives";
 
 const PHASE_LABELS: Record<number, string> = { 1: "第1月", 2: "第2月", 3: "第3月", 4: "稳定期" };
 
@@ -34,9 +34,9 @@ export default function PredictionRangeChart({ phases }: { phases: SalesPhasePre
               <BrutalTooltip formatValue={(v) => `${Number(v).toLocaleString("zh-CN")} 单`} />
             }
           />
-          <Bar dataKey="保守" fill={COLORS.blueSoft} stroke={COLORS.blue} strokeWidth={1} />
-          <Bar dataKey="基准" fill={COLORS.blue} stroke={COLORS.ink} strokeWidth={1} />
-          <Bar dataKey="乐观" fill={COLORS.purpleSoft} stroke={COLORS.purple} strokeWidth={1} />
+          <Bar dataKey="保守" fill={ORANGE[100]} stroke={ORANGE[300]} strokeWidth={1} />
+          <Bar dataKey="基准" fill={ORANGE[400]} stroke={ORANGE[600]} strokeWidth={1} />
+          <Bar dataKey="乐观" fill={ORANGE[200]} stroke={ORANGE[300]} strokeWidth={1} />
         </BarChart>
       </ResponsiveContainer>
     </div>

@@ -12,12 +12,12 @@ import {
 } from "recharts";
 import type { WaterfallStep } from "../../../lib/chart-data";
 import { formatMoney } from "../../../lib/numbers";
-import { COLORS, fmtTick, BrutalTooltip } from "./chart-primitives";
+import { COLORS, ORANGE, fmtTick, BrutalTooltip } from "./chart-primitives";
 
 function colorOf(kind: WaterfallStep["kind"]): string {
-  if (kind === "income") return COLORS.lime;
-  if (kind === "cost") return COLORS.orange;
-  return COLORS.purple;
+  if (kind === "income") return ORANGE[500];
+  if (kind === "cost") return ORANGE[200];
+  return COLORS.marker;
 }
 
 export default function BasketWaterfallChart({ steps }: { steps: WaterfallStep[] }) {

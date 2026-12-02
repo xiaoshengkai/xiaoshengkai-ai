@@ -68,5 +68,6 @@ export function createEmptyStore(name: string): MerchantStore {
     sweep: { minOrders: 500, maxOrders: 3000, step: 100 },
     scenarios: [],
     salesPrediction: undefined,
+    gameProgress: { completedLevels: [] },
   };
 }

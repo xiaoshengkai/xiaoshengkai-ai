@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createEmptyStore } from "../merchant-takeout/lib/defaults";
+import type { MerchantStore } from "../merchant-takeout/lib/types";
+import {
+  LEVELS,
+  getLevelReadiness,
+  getEffectiveCompletedLevels,
+  canOpenBusinessResult,
+} from "../merchant-takeout/lib/game";
+
+function baseStore(): MerchantStore {
+  return createEmptyStore("闯关店");
+}
+
+/** 补齐各关最低条件，返回六关均就绪的店铺 */
+function completeStore(): MerchantStore {
+  const store = baseStore();
+  store.profile = {
+    ...store.profile,
+    category: "快餐便当",
+    city: "杭州",
+    availableCapital: 100000,
+    targetNetProfit: 20000,
+  };
+  store.locations = [
+    { id: "l1", name: "中山公园店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
+  ];
+  store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  store.products = [{ id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 }];
+  store.baskets = [{ id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.platformRules = {
+    ...store.platformRules,
+    commissionRate: 0.1,
+    confirmed: true,
+  };
+  store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };
+  store.tax = { rate: 0, base: "preTaxProfit", confirmed: true };
+  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
+  return store;
+}
+
+test("空店铺六关均未就绪", () => {
+  const store = baseStore();
+  for (const level of LEVELS) {
+    assert.equal(getLevelReadiness(store, level.id).ready, false, `第 ${level.id} 关应未就绪`);
+  }
+});
+
+test("第 1 关就绪条件：品类/城市/资金/目标利润", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 1).ready, false);
+  store.profile = { ...store.profile, category: "快餐", city: "杭州", availableCapital: 10000, targetNetProfit: 5000 };
+  assert.equal(getLevelReadiness(store, 1).ready, true);
+});
+
+test("第 2 关就绪条件：已选定地址", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 2).ready, false);
+  store.locations = [
+    { id: "l1", name: "店", address: "", lng: 0, lat: 0, deliveryRadius: 0, poi: [], competitors: "", competitorList: [], selected: false, costs: { annualRent: 0, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
+  ];
+  assert.equal(getLevelReadiness(store, 2).ready, false);
+  store.locations[0].selected = true;
+  assert.equal(getLevelReadiness(store, 2).ready, true);
+});
+
+test("第 3 关就绪条件：至少一名基础人员，成本允许为零", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 3).ready, false);
+  store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  assert.equal(getLevelReadiness(store, 3).ready, true);
+});
+
+test("第 4 关就绪条件：商品+购物篮+占比 100%", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 4).ready, false);
+  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 50 }];
+  assert.equal(getLevelReadiness(store, 4).ready, false);
+  store.baskets[0].orderShare = 100;
+  assert.equal(getLevelReadiness(store, 4).ready, true);
+});
+
+test("第 5 关就绪条件：平台规则确认，活动可选", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 5).ready, false);
+  store.platformRules = { ...store.platformRules, confirmed: true };
+  assert.equal(getLevelReadiness(store, 5).ready, true);
+});
+
+test("第 6 关就绪条件：四阶段订单+推广非负+损失税费确认", () => {
+  const store = baseStore();
+  assert.equal(getLevelReadiness(store, 6).ready, false);
+  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }));
+  store.loss = { ...store.loss, confirmed: true };
+  store.tax = { ...store.tax, confirmed: true };
+  assert.equal(getLevelReadiness(store, 6).ready, true);
+});
+
+test("旧店铺缺 gameProgress 时安全返回空进度", () => {
+  const store = completeStore();
+  delete (store as Partial<MerchantStore>).gameProgress;
+  assert.deepEqual(getEffectiveCompletedLevels(store), []);
+});
+
+test("已通关关卡删除关键资料后失效", () => {
+  const store = completeStore();
+  store.gameProgress = { completedLevels: [1, 2, 3, 4, 5, 6] };
+  assert.equal(getEffectiveCompletedLevels(store).length, 6);
+  store.locations = [];
+  const effective = getEffectiveCompletedLevels(store);
+  assert.ok(!effective.includes(2), "删除地址后第 2 关应失效");
+  assert.ok(effective.includes(1), "其他关保持有效");
+});
+
+test("六关有效通关且报告就绪才可开放经营结算", () => {
+  const store = completeStore();
+  store.gameProgress = { completedLevels: [1, 2, 3, 4, 5, 6] };
+  assert.equal(canOpenBusinessResult(store), true);
+
+  const partial = completeStore();
+  partial.gameProgress = { completedLevels: [1, 2, 3, 4, 5] };
+  assert.equal(canOpenBusinessResult(partial), false);
+});
+
+test("店铺创建即带 gameProgress 空进度", () => {
+  const store = createEmptyStore("新店");
+  assert.deepEqual(store.gameProgress, { completedLevels: [] });
+});

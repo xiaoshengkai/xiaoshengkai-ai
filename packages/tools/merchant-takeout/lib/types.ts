@@ -305,6 +305,14 @@ export interface StoreSnapshot {
   report?: AiReport; // AI 分析（Task 9 填）
 }
 
+/** 闯关地图关卡号（1~6 主关） */
+export type MerchantLevelId = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** 闯关进度：仅记录用户主动点击过通关的关卡，资料是否仍完整由 game.ts 实时校验 */
+export interface MerchantGameProgress {
+  completedLevels: MerchantLevelId[];
+}
+
 export interface MerchantStore {
   id: string;
   createdAt: number;
@@ -324,4 +332,5 @@ export interface MerchantStore {
   sweep: SweepConfig;
   scenarios: StoreScenario[];
   salesPrediction?: SalesPrediction;
+  gameProgress?: MerchantGameProgress;
 }

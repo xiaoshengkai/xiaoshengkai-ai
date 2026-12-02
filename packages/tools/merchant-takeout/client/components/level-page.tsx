@@ -15,8 +15,9 @@ import ProductEditor from "./product-editor";
 import BasketEditor from "./basket-editor";
 import PlatformRulesEditor from "./platform-rules-editor";
 import ActivityEditor from "./activity-editor";
-import SalesPredictionPanel from "./sales-prediction-panel";
-import ScenarioEditor from "./scenario-editor";
+import AudienceMixEditor from "./audience-mix-editor";
+import AnnualForecastPanel from "./annual-forecast-panel";
+import RiskTaxEditor from "./risk-tax-editor";
 import { ReferenceProvider } from "./reference-context";
 import BasketWaterfallPanel from "./basket-waterfall-panel";
 
@@ -106,13 +107,11 @@ function LevelBody({
     case 6:
       return (
         <div className="space-y-4">
-          <SalesPredictionPanel store={store} onUpdate={onChange} />
-          <ScenarioEditor
-            sales={store.sales}
+          <AudienceMixEditor store={store} onChange={(profile) => set({ profile })} />
+          <AnnualForecastPanel store={store} onUpdate={onChange} />
+          <RiskTaxEditor
             loss={store.loss}
             tax={store.tax}
-            sweep={store.sweep}
-            activities={store.activities}
             onChange={(patch) => set(patch)}
           />
         </div>

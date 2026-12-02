@@ -73,7 +73,7 @@ function PhaseTrendChart({ points }: { points: PhaseTrendPoint[] }) {
   );
 }
 
-// ============ 稳定期盈亏曲线 ============
+// ============ 盈亏曲线（代表月） ============
 function BreakEvenChart({ points }: { points: BreakEvenPoint[] }) {
   const crossed = points.find((p) => p.crossed);
   const current = points.find((p) => p.current);
@@ -107,7 +107,7 @@ function BreakEvenChart({ points }: { points: BreakEvenPoint[] }) {
   );
 }
 
-// ============ 稳定期成本构成（CSS 分段条，前 5 大 + 其他） ============
+// ============ 代表月成本构成（CSS 分段条，前 5 大 + 其他） ============
 function CostStackChart({ segments }: { segments: CostSegment[] }) {
   const sorted = [...segments].sort((a, b) => b.value - a.value);
   const TOP_N = 5;
@@ -183,9 +183,9 @@ export default function SimulationCharts({ store }: { store: MerchantStore }) {
   return (
     <div className="space-y-3">
       <ChartFrame
-        title="四阶段经营趋势"
+        title="12 个月经营趋势"
         description="看订单增长是否真的带来利润增长"
-        ariaLabel="四阶段订单量与税后净利润组合图"
+        ariaLabel="12 个月订单量与税后净利润组合图"
         empty={trend.length === 0}
         emptyText="完善商品与购物篮后可查看趋势"
       >
@@ -193,21 +193,21 @@ export default function SimulationCharts({ store }: { store: MerchantStore }) {
       </ChartFrame>
 
       <ChartFrame
-        title="稳定期盈亏曲线"
+        title="盈亏曲线（代表月）"
         description={breakevenEver ? "看做到多少单开始盈利" : "看订单增长是否拉近盈亏线"}
-        ariaLabel="稳定期订单量对净利润的盈亏曲线"
+        ariaLabel="代表月订单量对净利润的盈亏曲线"
         empty={breakeven.length === 0}
-        emptyText="完善稳定期销量与敏感性范围后可查看"
+        emptyText="完善销量与敏感性范围后可查看"
       >
         <BreakEvenChart points={breakeven} />
       </ChartFrame>
 
       <ChartFrame
-        title="稳定期成本构成"
+        title="代表月成本构成"
         description="看钱主要花到哪里"
-        ariaLabel="稳定期各成本项占比堆叠图"
+        ariaLabel="代表月各成本项占比堆叠图"
         empty={segments.length === 0}
-        emptyText="完善商品、购物篮与稳定期销量后可查看"
+        emptyText="完善商品、购物篮与销量后可查看"
       >
         <CostStackChart segments={segments} />
       </ChartFrame>

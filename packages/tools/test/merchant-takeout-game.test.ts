@@ -37,7 +37,13 @@ function completeStore(): MerchantStore {
   };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };
   store.tax = { rate: 0, base: "preTaxProfit", confirmed: true };
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
+  store.profile = {
+    ...store.profile,
+    openMonth: "2026-09",
+    audience: { students: 40, workers: 30, residents: 20, shoppers: 5, other: 5, confirmed: true },
+    businessHours: ["lunch", "dinner"],
+  };
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
   return store;
 }
 
@@ -92,10 +98,16 @@ test("第 5 关就绪条件：平台规则确认，活动可选", () => {
   assert.equal(getLevelReadiness(store, 5).ready, true);
 });
 
-test("第 6 关就绪条件：四阶段订单+推广非负+损失税费确认", () => {
+test("第 6 关就绪条件：开业月+客群+时段+12 个月+损失税费确认", () => {
   const store = baseStore();
   assert.equal(getLevelReadiness(store, 6).ready, false);
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }));
+  store.profile = {
+    ...store.profile,
+    openMonth: "2026-09",
+    audience: { students: 40, workers: 30, residents: 20, shoppers: 5, other: 5, confirmed: true },
+    businessHours: ["lunch", "dinner"],
+  };
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }));
   store.loss = { ...store.loss, confirmed: true };
   store.tax = { ...store.tax, confirmed: true };
   assert.equal(getLevelReadiness(store, 6).ready, true);

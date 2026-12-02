@@ -31,7 +31,9 @@ const SOURCE_LABEL: Record<EvidenceSource, string> = {
   ai: "AI 预测",
 };
 
-const PHASE_LABEL: Record<number, string> = { 1: "第1月", 2: "第2月", 3: "第3月", 4: "稳定期" };
+const PHASE_LABEL: Record<number, string> = Object.fromEntries(
+  Array.from({ length: 12 }, (_, i) => [i + 1, `第${i + 1}月`]),
+);
 
 const REASON: Record<EvidenceReviewStatus, string> = {
   unmarked: "没有来源信息，需要确认当前值",
@@ -55,7 +57,7 @@ function locationId(target: EvidenceTarget, prefix: "location" | "staff" | "prod
 }
 
 function salesMonth(target: EvidenceTarget): number | null {
-  const m = target.match(/^sales:([1-4]):/);
+  const m = target.match(/^sales:(\d{1,2}):/);
   return m ? Number(m[1]) : null;
 }
 

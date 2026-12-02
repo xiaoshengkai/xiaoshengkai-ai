@@ -239,17 +239,25 @@ export function calculateLocationMonthlyCosts(costs: LocationCosts): LocationMon
 }
 
 export function buildPhases(store: MerchantStore): SimulationPhase[] {
-  const labels: Record<number, string> = { 1: "第1月", 2: "第2月", 3: "第3月", 4: "稳定期" };
   return [...store.sales]
     .sort((a, b) => a.monthIndex - b.monthIndex)
     .map((p) => ({
-      label: labels[p.monthIndex] ?? `第${p.monthIndex}月`,
+      label: phaseLabel(p),
       monthIndex: p.monthIndex,
       naturalOrders: p.naturalOrders,
       promotionOrders: p.promotionOrders,
       promotionBudget: p.promotionBudget,
       activities: p.activities ?? store.activities,
     }));
+}
+
+/** 阶段展示标签：优先自然月，否则第 N 月 */
+export function phaseLabel(p: { monthIndex: number; calendarMonth?: string }): string {
+  if (p.calendarMonth) {
+    const m = Number(p.calendarMonth.split("-")[1]);
+    if (Number.isFinite(m)) return `${m}月`;
+  }
+  return `第${p.monthIndex}月`;
 }
 
 export function calculateMonth(store: MerchantStore, input: MonthInput): MonthResult {
@@ -396,6 +404,54 @@ export function calculateSimulation(
   };
 }
 
+export interface AnnualMonthPick {
+  label: string;
+  monthIndex: number;
+  result: MonthResult;
+}
+
+export interface AnnualSummary {
+  annualRevenue: number;
+  annualSettlement: number;
+  annualNetProfit: number;
+  totalOneTimeCosts: number;
+  startingCash: number;
+  minCash: number;
+  paybackMonths: number | null;
+  medianMonth: AnnualMonthPick;
+  bestMonth: { label: string; monthIndex: number; netProfit: number };
+  worstMonth: { label: string; monthIndex: number; netProfit: number };
+}
+
+/** 年度汇总：以 12 个月为轴计算营收/利润/中位月/最佳最差月/现金最低点；不足 12 个月返回 null */
+export function calculateAnnualSummary(store: MerchantStore): AnnualSummary | null {
+  const phases = buildPhases(store);
+  if (phases.length < 12) return null;
+  const sim = calculateSimulation(store, phases);
+
+  const annualRevenue = sim.months.reduce((s, m) => s + m.result.grossRevenue, 0);
+  const annualSettlement = sim.months.reduce((s, m) => s + m.result.settlementRevenue, 0);
+  const annualNetProfit = sim.months.reduce((s, m) => s + m.result.netProfit, 0);
+
+  const sorted = [...sim.months].sort((a, b) => a.result.netProfit - b.result.netProfit);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const best = sim.months.reduce((a, b) => (b.result.netProfit > a.result.netProfit ? b : a));
+  const worst = sim.months.reduce((a, b) => (b.result.netProfit < a.result.netProfit ? b : a));
+
+  return {
+    annualRevenue,
+    annualSettlement,
+    annualNetProfit,
+    totalOneTimeCosts: sim.totalOneTimeCosts,
+    startingCash: sim.startingCash,
+    minCash: sim.minCash,
+    paybackMonths: sim.paybackMonths,
+    medianMonth: { label: median.label, monthIndex: median.monthIndex, result: median.result },
+    bestMonth: { label: best.label, monthIndex: best.monthIndex, netProfit: best.result.netProfit },
+    worstMonth: { label: worst.label, monthIndex: worst.monthIndex, netProfit: worst.result.netProfit },
+  };
+}
+
 export function getReportReadiness(store: MerchantStore): string[] {
   const missing: string[] = [];
   const EPS = 1e-9;
@@ -412,11 +468,11 @@ export function getReportReadiness(store: MerchantStore): string[] {
   if (store.profile.availableCapital <= 0) missing.push("未填写可投入资金");
 
   const phases = store.sales;
-  if (phases.length < 4 || phases.some((p) => !(p.naturalOrders > 0))) {
-    missing.push("未确认四个阶段自然订单量");
+  if (phases.length < 12 || phases.some((p) => !(p.naturalOrders > 0))) {
+    missing.push("未生成 12 个月自然订单量");
   }
-  if (phases.length < 4 || phases.some((p) => p.promotionBudget < 0 || p.promotionOrders < 0)) {
-    missing.push("未填写推广预算及预期新增订单");
+  if (phases.length < 12 || phases.some((p) => p.promotionBudget < 0 || p.promotionOrders < 0)) {
+    missing.push("未生成推广预算及预期新增订单");
   }
 
   if (!store.loss || !store.loss.confirmed) missing.push("未确认订单损失参数");

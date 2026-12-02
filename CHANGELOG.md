@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.95 (2026-12-02) — 外卖开店模拟器：第 6 关年度 12 个月 AI 预测
+
+### 变更
+- **年度预测替代四阶段**：`SalesPhase.monthIndex` 1..4 → 1..12 自然月（新增 `calendarMonth`）；`profile` 新增 `openMonth`（计划开业月）/ `audience`（客群构成）/ `businessHours`（营业时段）；`salesPrediction` 字段更名为 `annualForecast`。
+- **客群构成推断** `lib/audience.ts`：POI 名称关键词分类（大学生/上班族/居民/商圈/其他），学校类 POI 不直接等同大学生；poiStats 作弱信号，归一化到 100，用户校正确认。
+- **确定性季节性引擎** `lib/seasonality.ts`：开业爬坡（0.45→1.0）+ 客群季节（寒暑假/开学季）+ 品类季节（饮品夏、热食冬、轻食夏）+ 营业时段，月订单 = 基础单量 × 各系数。
+- **年度预测引擎** `lib/annual-forecast.ts`：确定性骨架 + AI ±20% 校正订单 + 推荐推广（截到上限），失败回退确定性；`predict-sales.ts` 收敛为纯函数工具。
+- **第 6 关 AI 工作流**：删除 `scenario-editor`/`sales-prediction-panel`，改为客群校正 + 开业月/时段 + 生成 12 个月预测 + 年度区间图 + 确认采用；用户不再逐月手填订单/预算。
+- **财务引擎年度化**：`calculateAnnualSummary`（年度营收/净利润/中位月/最佳最差月/现金最低点），`buildPhases` 按自然月标签，`getReportReadiness` 要求 12 个月；盈亏曲线/成本构成改用代表月（中位月），报告改年度口径。
+- **证据层 1..12 月**：`EvidenceTarget` 扩展到 12 个月；第 6 关通关条件改为开业月 + 客群确认 + 时段 + 12 个月完整 + 损失/税费确认。
+
+### 验证
+- 新增 `merchant-takeout-audience.test.ts`（10 项）+ `merchant-takeout-annual-forecast.test.ts`（6 项），改造 chart-data/game/evidence/reference/calculate 测试；typecheck + test（93 tools）+ build 全绿。
+
 ## v0.11.94 (2026-12-02) — 外卖开店模拟器：图表改 Recharts + 参考值自由填写
 
 ### 变更

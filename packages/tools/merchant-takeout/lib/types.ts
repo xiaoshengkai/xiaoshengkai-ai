@@ -9,6 +9,22 @@ export type StoreStatus = "simulation" | "preparing" | "trial" | "running" | "cl
 /** 开店阶段，对应三类用户入口：第一次准备开店 / 线下转外卖 / 已经营外卖店 */
 export type StoreStage = "first-time" | "offline-to-takeout" | "already-running";
 
+/** 营业时段 */
+export type BusinessHour = "lunch" | "dinner" | "lateNight";
+
+/** 客群分桶 */
+export type AudienceBucket = "students" | "workers" | "residents" | "shoppers" | "other";
+
+/** 周边客群构成（占比合计 100，用户确认） */
+export interface AudienceMix {
+  students: number; // 大学生
+  workers: number; // 上班族
+  residents: number; // 居民
+  shoppers: number; // 商圈客流
+  other: number; // 其他（医院/工厂/学校教职工等）
+  confirmed: boolean; // 是否已用户确认
+}
+
 /** 店铺基本信息 + 品类初筛 */
 export interface StoreProfile {
   name: string; // 店铺名称
@@ -22,6 +38,9 @@ export interface StoreProfile {
   experience: string; // 经营经验
   riskNotes: string; // 风险提示
   promotionBudgetCap: number; // 统一月推广预算上限（元），0 表示未设置/无上限
+  openMonth?: string; // 计划开业月（YYYY-MM）
+  audience?: AudienceMix; // 客群构成
+  businessHours?: BusinessHour[]; // 营业时段
 }
 
 /** 单个候选地址的成本明细（年租金/押金/转让费/水电燃气/面积楼层等） */
@@ -57,31 +76,6 @@ export interface Competitor {
   activities: string; // 活动说明
   hours: string; // 营业时间
   note: string; // 备注
-}
-
-/** 销量与推广预测：单阶段预测结果（第 1~4 月） */
-export interface SalesPhasePrediction {
-  monthIndex: number; // 1/2/3/4
-  conservative: number; // 保守自然订单
-  baseline: number; // 基准自然订单
-  optimistic: number; // 乐观自然订单
-  promotionBudget: number; // 推荐推广预算（元）
-  promotionOrders: number; // 预计新增订单
-  notes: string[];
-}
-
-/** 销量与推广预测：完整预测结果（先展示不落盘，用户采用后才写回 store.sales） */
-export interface SalesPrediction {
-  id: string;
-  createdAt: number;
-  confidence: "low" | "medium" | "high";
-  basis: string[];
-  sources: string[];
-  assumptions: string[];
-  missing: string[];
-  phases: SalesPhasePrediction[];
-  score?: number; // 0~100 确定性可信度评分（服务端计算）
-  suggestions?: string[]; // 如何提升可信度
 }
 
 /** 周边 POI 分类统计（配送半径内五类数量） */
@@ -241,9 +235,13 @@ export interface StoreTax {
   confirmed: boolean; // 是否已确认（含 0 值场景）
 }
 
-/** 销量与推广：单阶段输入（第 1~3 月 + 稳定期） */
+/** 自然月序号（1~12） */
+export type MonthIndex = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+
+/** 销量与推广：单个自然月（用户确认采用后的基准方案） */
 export interface SalesPhase {
-  monthIndex: number; // 1/2/3，稳定期=4
+  monthIndex: number; // 1~12 自然月
+  calendarMonth?: string; // "YYYY-MM"，预测起始自然月
   naturalOrders: number; // 自然订单量
   promotionBudget: number; // 推广预算（元）
   promotionOrders: number; // 推广新增订单量
@@ -251,18 +249,57 @@ export interface SalesPhase {
   naturalOrdersReference?: string; // AI 参考区间展示用，非计算
 }
 
-/** 敏感性扫描配置：围绕稳定期总订单量做上下限 + 步长推演 */
+/** 年度预测的单月结果（含季节性系数与解释） */
+export interface AnnualForecastMonth {
+  monthIndex: MonthIndex;
+  calendarMonth: string; // "YYYY-MM"
+  conservative: number; // 保守自然订单
+  baseline: number; // 基准自然订单
+  optimistic: number; // 乐观自然订单
+  promotionBudget: number; // 推荐推广预算（元）
+  promotionOrders: number; // 预计新增订单
+  rampFactor: number; // 开业爬坡系数
+  audienceFactor: number; // 客群季节系数
+  categoryFactor: number; // 品类季节系数
+  seasonTags: string[]; // 淡旺季标注
+  reasons: string[]; // 解释
+}
+
+/** 年度预测配置（生成预测时的约束快照） */
+export interface AnnualForecastConfig {
+  openMonth: string; // "YYYY-MM"
+  audience: AudienceMix;
+  businessHours: BusinessHour[];
+}
+
+/** 年度销量与推广预测（12 个月，先展示不落盘，用户采用后才写 store.sales） */
+export interface AnnualSalesForecast {
+  id: string;
+  createdAt: number;
+  appliedAt?: number; // 用户整体采用时间
+  config: AnnualForecastConfig;
+  months: AnnualForecastMonth[];
+  confidence: "low" | "medium" | "high";
+  basis: string[];
+  sources: string[];
+  assumptions: string[];
+  missing: string[];
+  score?: number;
+  suggestions?: string[];
+}
+
+/** 敏感性扫描配置：围绕代表月总订单量做上下限 + 步长推演 */
 export interface SweepConfig {
   minOrders: number;
   maxOrders: number;
   step: number;
 }
 
-/** 经营沙盘：某经营阶段逐档推演结果（第 1~3 月 + 稳定期） */
+/** 经营沙盘：某经营月份逐档推演结果 */
 export interface StoreScenario {
   id: string;
-  label: string; // 阶段名（第1月/第2月/第3月/稳定期）
-  monthIndex: number; // 1/2/3，稳定期=4
+  label: string; // 阶段名（自然月）
+  monthIndex: number; // 1~12
   naturalOrders: number; // 自然订单量
   promotionOrders: number; // 推广新增订单量
   totalOrders: number; // 总订单量
@@ -334,9 +371,9 @@ export type EvidenceTarget =
   | `staff:${string}:monthlySalary`
   | `product:${string}:ingredientCost`
   | `product:${string}:lossRate`
-  | `sales:${1 | 2 | 3 | 4}:naturalOrders`
-  | `sales:${1 | 2 | 3 | 4}:promotionBudget`
-  | `sales:${1 | 2 | 3 | 4}:promotionCostPerOrder`;
+  | `sales:${MonthIndex}:naturalOrders`
+  | `sales:${MonthIndex}:promotionBudget`
+  | `sales:${MonthIndex}:promotionCostPerOrder`;
 
 /** 参考区间（本地预设或联网校正后的展示值） */
 export interface ReferenceRange {
@@ -381,7 +418,7 @@ export interface MerchantStore {
   sales: SalesPhase[];
   sweep: SweepConfig;
   scenarios: StoreScenario[];
-  salesPrediction?: SalesPrediction;
+  annualForecast?: AnnualSalesForecast;
   gameProgress?: MerchantGameProgress;
   fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;
   dataVersion?: number;

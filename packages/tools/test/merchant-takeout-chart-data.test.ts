@@ -39,16 +39,15 @@ function makeStore(): MerchantStore {
   store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 5000, utilities: 1000 };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };
   store.tax = { rate: 0.05, base: "preTaxProfit", confirmed: true };
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 500 * m, promotionBudget: 0, promotionOrders: 0 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, calendarMonth: `2026-${String(i + 1).padStart(2, "0")}`, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
   store.sweep = { minOrders: 500, maxOrders: 3000, step: 500 };
   return store;
 }
 
-test("buildPhaseTrend 返回四阶段订单与净利润", () => {
+test("buildPhaseTrend 返回 12 个月订单与净利润", () => {
   const pts = buildPhaseTrend(makeStore());
-  assert.equal(pts.length, 4);
-  assert.equal(pts[0].label, "第1月");
-  assert.equal(pts[3].label, "稳定期");
+  assert.equal(pts.length, 12);
+  assert.equal(pts[0].label, "1月");
   assert.ok(pts.every((p) => p.orders > 0));
   assert.ok(pts.every((p) => typeof p.netProfit === "number"));
 });
@@ -59,7 +58,7 @@ test("buildBreakEvenSeries 含首次翻正标记", () => {
   const crossed = series.filter((p) => p.crossed);
   assert.equal(crossed.length, 1, "应只有一个首次由负转正点");
   const current = series.filter((p) => p.current);
-  assert.ok(current.length >= 1, "应标记当前稳定期位置");
+  assert.ok(current.length >= 1, "应标记当前代表月位置");
 });
 
 test("buildStableCostSegments 段合计等于月度成本，占比之和≈100%", () => {
@@ -74,7 +73,7 @@ test("buildStableCostSegments 段合计等于月度成本，占比之和≈100%"
 
 test("buildCashFlowSeries 最低点与 payback 标记一致", () => {
   const pts = buildCashFlowSeries(makeStore());
-  assert.equal(pts.length, 5);
+  assert.equal(pts.length, 13);
   assert.equal(pts[0].label, "开业前");
   const lowest = pts.filter((p) => p.lowest);
   assert.equal(lowest.length, 1);

@@ -12,6 +12,7 @@ import type {
   CityTier,
   EvidenceSource,
   StoreLocation,
+  MonthIndex,
 } from "./types";
 
 const CITY_COEF: Record<CityTier, number> = {
@@ -323,10 +324,11 @@ export function getActiveEvidenceTargets(store: MerchantStore): EvidenceTarget[]
     targets.push(`product:${p.id}:ingredientCost`, `product:${p.id}:lossRate`);
   }
   for (const s of store.sales) {
-    const m = s.monthIndex as 1 | 2 | 3 | 4;
-    if (m >= 1 && m <= 4) {
-      targets.push(`sales:${m}:naturalOrders`, `sales:${m}:promotionBudget`);
-      if ((s.promotionOrders || 0) > 0) targets.push(`sales:${m}:promotionCostPerOrder`);
+    const m = s.monthIndex;
+    if (m >= 1 && m <= 12) {
+      const mi = m as MonthIndex;
+      targets.push(`sales:${mi}:naturalOrders`, `sales:${mi}:promotionBudget`);
+      if ((s.promotionOrders || 0) > 0) targets.push(`sales:${mi}:promotionCostPerOrder`);
     }
   }
   return targets;
@@ -388,20 +390,20 @@ export function getEvidenceSummary(store: MerchantStore): EvidenceSummary {
   return summary;
 }
 
-/** AI 采用基准方案后，为四阶段销量/推广/获客成本写入 ai 证据 */
+/** AI 采用年度方案后，为各月销量/推广/获客成本写入 ai 证据 */
 export function applySalesAiEvidence(store: MerchantStore): MerchantStore {
   let next = store;
   for (const s of store.sales) {
-    const m = s.monthIndex as 1 | 2 | 3 | 4;
-    if (m < 1 || m > 4) continue;
-    next = withEvidence(next, `sales:${m}:naturalOrders`, {
+    const m = s.monthIndex;
+    if (m < 1 || m > 12) continue;
+    next = withEvidence(next, `sales:${m as MonthIndex}:naturalOrders`, {
       source: "ai", status: "confirmed", appliedValue: s.naturalOrders, confirmedAt: Date.now(),
     });
-    next = withEvidence(next, `sales:${m}:promotionBudget`, {
+    next = withEvidence(next, `sales:${m as MonthIndex}:promotionBudget`, {
       source: "ai", status: "confirmed", appliedValue: s.promotionBudget, confirmedAt: Date.now(),
     });
     if ((s.promotionOrders || 0) > 0) {
-      next = withEvidence(next, `sales:${m}:promotionCostPerOrder`, {
+      next = withEvidence(next, `sales:${m as MonthIndex}:promotionCostPerOrder`, {
         source: "ai", status: "confirmed",
         appliedValue: r2((s.promotionBudget || 0) / s.promotionOrders), confirmedAt: Date.now(),
       });

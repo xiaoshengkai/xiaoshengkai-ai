@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import type { AiReport, AiReportRisk, AiReportRecommendation, MerchantStore } from "./types";
-import { calculateSimulation, buildPhases } from "./calculate";
+import { calculateSimulation, buildPhases, calculateAnnualSummary } from "./calculate";
 import { getEvidenceSummary } from "./reference";
 import type { GetWorkflowModel } from "./model";
 import { formatFixed2 } from "./numbers";
@@ -42,20 +42,28 @@ export function buildReportContext(store: MerchantStore): string {
   const avg = sim.months[0]?.result.avgContribution ?? 0;
   lines.push(`【平均单笔贡献利润】¥${fmtMoney(avg)}/单`);
 
-  lines.push(`【各阶段推演】（第1/2/3月 + 稳定期）`);
+  const annual = calculateAnnualSummary(store);
+  if (annual) {
+    lines.push(
+      `【年度汇总】年度营业额=¥${fmtMoney(annual.annualRevenue)}，年度税后净利润=¥${fmtSignedMoney(annual.annualNetProfit)}，` +
+        `最佳月=${annual.bestMonth.label}（¥${fmtSignedMoney(annual.bestMonth.netProfit)}），最差月=${annual.worstMonth.label}（¥${fmtSignedMoney(annual.worstMonth.netProfit)}）`,
+    );
+  }
+
+  lines.push(`【各月推演】（连续 12 个自然月）`);
   sim.months.forEach((m, i) => {
     const r = m.result;
     lines.push(
-      `${m.label}：订单量=${fmt(r.totalOrders)}，营业额=¥${fmtMoney(r.grossRevenue)}，结算收入=¥${fmtMoney(r.settlementRevenue)}，` +
-        `税后净利润=¥${fmtSignedMoney(r.netProfit)}，净利润率=${fmt(r.netProfitMargin * 100)}%，保本单量=${r.breakevenOrders === null ? "无法保本" : fmt(r.breakevenOrders)}，` +
-        `活动订单增量=${r.activityIncrementalOrders === null ? "无活动" : fmt(r.activityIncrementalOrders)}，现金余额=¥${fmtMoney(sim.cumulativeCash[i])}`,
+      `${m.label}：订单量=${fmt(r.totalOrders)}，营业额=¥${fmtMoney(r.grossRevenue)}，` +
+        `税后净利润=¥${fmtSignedMoney(r.netProfit)}，净利润率=${fmt(r.netProfitMargin * 100)}%，保本单量=${r.breakevenOrders === null ? "无法保本" : fmt(r.breakevenOrders)}，现金余额=¥${fmtMoney(sim.cumulativeCash[i])}`,
     );
   });
 
-  lines.push(`【成本明细（稳定期）】食材=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.foodCost ?? 0)}，包装=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.packagingCost ?? 0)}，损耗=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.lossCost ?? 0)}，平台扣点=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.commissionCost ?? 0)}，商家优惠=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(sim.months[sim.months.length - 1]?.result.orderLossCost ?? 0)}`);
+  const rep = annual?.medianMonth.result;
+  lines.push(`【代表月成本明细（中位月）】食材=¥${fmtMoney(rep?.foodCost ?? 0)}，包装=¥${fmtMoney(rep?.packagingCost ?? 0)}，损耗=¥${fmtMoney(rep?.lossCost ?? 0)}，平台扣点=¥${fmtMoney(rep?.commissionCost ?? 0)}，商家优惠=¥${fmtMoney(rep?.merchantDiscountCost ?? 0)}，订单损失=¥${fmtMoney(rep?.orderLossCost ?? 0)}`);
 
   lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
-  lines.push(`【回本周期】${sim.paybackMonths === null ? "四个阶段内未回本" : `第 ${sim.paybackMonths} 个月回本`}`);
+  lines.push(`【回本周期】${sim.paybackMonths === null ? "首年内未回本" : `第 ${sim.paybackMonths} 个月回本`}`);
 
   const ev = getEvidenceSummary(store);
   lines.push(

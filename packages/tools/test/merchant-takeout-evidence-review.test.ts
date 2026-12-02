@@ -21,7 +21,7 @@ function baseStore(): MerchantStore {
   store.products = [{ id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.05, packagingCost: 1, packagingFee: 1 }];
   store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0.1, confirmed: true };
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, calendarMonth: `2026-${String(i + 1).padStart(2, "0")}`, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
   return store;
 }
 
@@ -42,9 +42,9 @@ test("describeEvidenceTarget 映射关卡/实体/字段/格式", () => {
   assert.equal(loss.fieldLabel, "损耗率");
   assert.equal(loss.format, "percent");
 
-  const orders = describeEvidenceTarget(store, "sales:4:naturalOrders");
+  const orders = describeEvidenceTarget(store, "sales:9:naturalOrders");
   assert.equal(orders.levelId, 6);
-  assert.equal(orders.entityLabel, "稳定期");
+  assert.equal(orders.entityLabel, "第9月");
   assert.equal(orders.format, "count");
 });
 
@@ -56,21 +56,15 @@ test("未确认工资 → 待确认状态与原因", () => {
   assert.match(staff.reason, /需要确认/);
 });
 
-test("getEvidenceReviewItems 覆盖线上 9 项：1 待确认工资 + 8 AI 销量", () => {
+test("getEvidenceReviewItems 覆盖 1 待确认工资 + 24 个月销量项", () => {
   const store = baseStore();
-  store.sales = [1, 2, 3, 4].map((m) => ({
-    monthIndex: m,
-    naturalOrders: 500 * m,
-    promotionBudget: 0,
-    promotionOrders: 0,
-  }));
   const items = getEvidenceReviewItems(store);
   const staffItems = items.filter((i) => i.target.startsWith("staff:"));
   const salesItems = items.filter((i) => i.target.startsWith("sales:"));
   assert.equal(staffItems.length, 1);
   assert.equal(staffItems[0].status, "unmarked");
-  assert.equal(salesItems.length, 8);
-  assert.ok(salesItems.every((i) => i.status === "unmarked" || i.status === "ai"));
+  assert.equal(salesItems.length, 24, "12 个月 × 自然订单 + 推广预算");
+  assert.ok(salesItems.every((i) => i.status === "unmarked"));
 });
 
 test("AI 证据标记后复核项 status=ai", () => {

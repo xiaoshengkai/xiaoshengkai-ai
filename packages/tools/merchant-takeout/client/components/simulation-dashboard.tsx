@@ -5,7 +5,6 @@ import { AlertTriangle } from "lucide-react";
 import type { MerchantStore } from "../../lib/types";
 import {
   calculateSimulation,
-  calculateMonth,
   buildPhases,
   getReportReadiness,
 } from "../../lib/calculate";
@@ -35,29 +34,7 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
     [store, computable],
   );
 
-  const stable = store.sales.find((p) => p.monthIndex === 4);
   const phases = buildPhases(store);
-
-  const sweepRows = useMemo(() => {
-    if (!computable || !stable) return [];
-    const { minOrders, maxOrders, step } = store.sweep;
-    if (!(step > 0) || maxOrders < minOrders) return [];
-    const rows: { totalOrders: number; netProfit: number; breakevenOrders: number | null; crossed: boolean }[] = [];
-    let prevSign: number | null = null;
-    for (let total = minOrders; total <= maxOrders + 1e-9; total += step) {
-      const result = calculateMonth(store, {
-        naturalOrders: Math.max(0, total - (stable.promotionOrders || 0)),
-        promotionOrders: stable.promotionOrders || 0,
-        promotionBudget: stable.promotionBudget || 0,
-        activities: stable.activities ?? store.activities,
-      });
-      const sign = result.netProfit >= 0 ? 1 : -1;
-      const crossed = prevSign !== null && sign !== prevSign;
-      prevSign = sign;
-      rows.push({ totalOrders: total, netProfit: result.netProfit, breakevenOrders: result.breakevenOrders, crossed });
-    }
-    return rows;
-  }, [store, computable, stable]);
 
   if (!computable) {
     return (
@@ -143,39 +120,6 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
             </table>
           </details>
         </>
-      )}
-
-      {sweepRows.length > 0 && (
-        <details className="brutal bg-card p-3">
-          <summary className="cursor-pointer text-sm font-bold text-foreground">
-            查看完整敏感性数据（{fmt(store.sweep.minOrders)} ~ {fmt(store.sweep.maxOrders)} 单）
-          </summary>
-          <div className="overflow-x-auto mt-2">
-            <table className="w-full text-xs font-mono border-collapse">
-              <thead>
-                <tr className="text-muted-foreground text-left">
-                  <th className="py-1 pr-3 font-normal text-right">总订单量</th>
-                  <th className="py-1 pr-3 font-normal text-right">净利润</th>
-                  <th className="py-1 pr-3 font-normal text-right">保本单量</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sweepRows.map((row) => (
-                  <tr
-                    key={row.totalOrders}
-                    className={`border-t border-border ${row.crossed ? "bg-lime-soft" : ""}`}
-                  >
-                    <td className="py-1 pr-3 text-right">{fmt(row.totalOrders)}</td>
-                    <td className="py-1 pr-3 text-right font-bold">{fmtSignedMoney(row.netProfit)}</td>
-                    <td className="py-1 pr-3 text-right">
-                      {row.breakevenOrders === null ? "—" : fmt(row.breakevenOrders)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
       )}
     </div>
   );

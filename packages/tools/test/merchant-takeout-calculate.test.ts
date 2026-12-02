@@ -40,7 +40,7 @@ function makeStore(): MerchantStore {
   store.activities = { list: [], stackOrder: [] };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: false };
   store.tax = { rate: 0, base: "preTaxProfit", confirmed: false };
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, calendarMonth: `2026-${String(i + 1).padStart(2, "0")}`, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }));
   return store;
 }
 
@@ -422,7 +422,7 @@ test("配置完整时 readiness 为空", () => {
   store.loss = { orderLossRate: 0.05, lossAmountPerOrder: 10, confirmed: true };
   store.tax = { rate: 0.2, base: "preTaxProfit", confirmed: true };
   store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 5000 }], tiers: [] };
-  store.sales = [1, 2, 3, 4].map((i) => ({ monthIndex: i, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
   assert.deepEqual(getReportReadiness(store), []);
 });
 

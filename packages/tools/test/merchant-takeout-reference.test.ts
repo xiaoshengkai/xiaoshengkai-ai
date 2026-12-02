@@ -191,23 +191,23 @@ test("applyReference 支持低/常见/高三个档位", () => {
   assert.equal(high.locations[0].costs.annualRent, 55200); // round(100*1.15)*12*40
 });
 
-test("applySalesAiEvidence 写四阶段销量/推广/获客成本为 ai", () => {
+test("applySalesAiEvidence 写各月销量/推广/获客成本为 ai", () => {
   const store = baseStore();
-  store.sales = [1, 2, 3, 4].map((m) => ({
-    monthIndex: m,
+  store.sales = Array.from({ length: 12 }, (_, i) => ({
+    monthIndex: i + 1,
     naturalOrders: 100,
     promotionBudget: 200,
     promotionOrders: 40,
   }));
   const next = applySalesAiEvidence(store);
   assert.equal(next.fieldEvidence!["sales:1:naturalOrders"]!.source, "ai");
-  assert.equal(next.fieldEvidence!["sales:4:promotionBudget"]!.source, "ai");
-  assert.equal(next.fieldEvidence!["sales:4:promotionCostPerOrder"]!.appliedValue, 5); // 200/40
+  assert.equal(next.fieldEvidence!["sales:12:promotionBudget"]!.source, "ai");
+  assert.equal(next.fieldEvidence!["sales:12:promotionCostPerOrder"]!.appliedValue, 5); // 200/40
 });
 
 test("confirmEvidenceTargets 保留业务值、来源改 user", () => {
   const store = baseStore();
-  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
   const ai = applySalesAiEvidence(store);
   assert.equal(ai.fieldEvidence!["sales:1:naturalOrders"]!.source, "ai");
 

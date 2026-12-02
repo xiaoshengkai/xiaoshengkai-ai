@@ -38,6 +38,9 @@ export function createEmptyStore(name: string): MerchantStore {
       experience: "",
       riskNotes: "",
       promotionBudgetCap: 0,
+      openMonth: "",
+      audience: { students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false },
+      businessHours: [],
     },
     locations: [],
     costs: {
@@ -81,7 +84,7 @@ export function createEmptyStore(name: string): MerchantStore {
     sales: [],
     sweep: { minOrders: 500, maxOrders: 3000, step: 100 },
     scenarios: [],
-    salesPrediction: undefined,
+    annualForecast: undefined,
     gameProgress: { completedLevels: [] },
     dataVersion: 1,
   };

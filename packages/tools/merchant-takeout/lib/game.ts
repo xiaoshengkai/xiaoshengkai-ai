@@ -10,6 +10,7 @@ import {
   calculateSimulation,
   buildPhases,
   calculateLocationMonthlyCosts,
+  calculateAnnualSummary,
 } from "./calculate";
 
 export interface LevelCheck {
@@ -111,12 +112,14 @@ export const LEVELS: LevelMeta[] = [
   {
     id: 6,
     name: "流量决战",
-    goal: "推演订单、推广与最终利润",
+    goal: "AI 预测 12 个月销量与淡旺季",
     icon: "trending-up",
     accent: "bg-lime-soft",
     checks: [
-      { label: "四个阶段自然订单量已确认", test: (s) => s.sales.length >= 4 && s.sales.every((p) => p.naturalOrders > 0) },
-      { label: "推广预算与新增订单已填写", test: (s) => s.sales.length >= 4 && s.sales.every((p) => p.promotionBudget >= 0 && p.promotionOrders >= 0) },
+      { label: "计划开业月已选", test: (s) => !!(s.profile.openMonth && s.profile.openMonth.trim() !== "") },
+      { label: "客群构成已确认", test: (s) => !!s.profile.audience && s.profile.audience.confirmed },
+      { label: "营业时段已选择", test: (s) => (s.profile.businessHours?.length ?? 0) > 0 },
+      { label: "年度预测 12 个月完整", test: (s) => s.sales.length === 12 && s.sales.every((p) => p.naturalOrders > 0) },
       { label: "订单损失参数已确认", test: (s) => s.loss.confirmed === true },
       { label: "税费参数已确认", test: (s) => s.tax.confirmed === true },
     ],
@@ -236,19 +239,19 @@ export function getLevelMetrics(store: MerchantStore, levelId: MerchantLevelId):
         { label: "平台扣点率", value: (store.platformRules.commissionRate ?? 0) * 100, format: "percent" },
       ];
     case 6: {
-      if (store.baskets.length === 0 || store.products.length === 0 || store.sales.length < 4) {
+      if (store.baskets.length === 0 || store.products.length === 0 || store.sales.length < 12) {
         return [
-          { label: "稳定期月净利润", value: null, format: "money" },
-          { label: "保本月单量", value: null, format: "count" },
+          { label: "年度净利润", value: null, format: "money" },
+          { label: "最佳月净利润", value: null, format: "money" },
           { label: "回本周期", value: null, format: "count" },
           { label: "现金流最低点", value: null, format: "money" },
         ];
       }
       const sim = calculateSimulation(store, buildPhases(store));
-      const last = sim.months[sim.months.length - 1]?.result;
+      const annual = calculateAnnualSummary(store);
       return [
-        { label: "稳定期月净利润", value: last?.netProfit ?? null, format: "money" },
-        { label: "保本月单量", value: last?.breakevenOrders ?? null, format: "count" },
+        { label: "年度净利润", value: annual?.annualNetProfit ?? null, format: "money" },
+        { label: "最佳月净利润", value: annual?.bestMonth.netProfit ?? null, format: "money" },
         { label: "回本周期（月）", value: sim.paybackMonths, format: "count" },
         { label: "现金流最低点", value: sim.minCash, format: "money" },
       ];

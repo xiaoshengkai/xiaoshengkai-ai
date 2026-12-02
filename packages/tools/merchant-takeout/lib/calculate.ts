@@ -140,13 +140,14 @@ export function calculateBasket(
     if (!act) continue;
     let d = 0;
     if (act.type === "discount") {
-      d = subtotal * (1 - act.rate);
-      subtotal *= act.rate;
+      const rate = Math.min(1, Math.max(0, act.rate)); // 折扣率钳制到 0~1
+      d = subtotal * (1 - rate);
+      subtotal *= rate;
     } else if (act.type === "fullReduction") {
-      if (subtotal >= act.threshold) d = act.reduction;
+      if (subtotal >= act.threshold) d = Math.min(act.reduction, subtotal); // 减免不超过剩余金额
       subtotal -= d;
     } else {
-      d = act.amount;
+      d = Math.min(act.amount, subtotal); // 红包不超过剩余金额
       subtotal -= d;
     }
     totalDiscount += d;
@@ -237,11 +238,13 @@ export function monthlyRent(store: MerchantStore): number {
 
 /** 开业前现金需求与安全余量 */
 export function buildOpeningCapital(store: MerchantStore): OpeningCapital {
-  const non = nonRecoverableCosts(store.costs.oneTime);
   const loc = selectedLocation(store);
   const annualRent = loc?.annualRent || 0;
   const rentPaymentMonths = loc?.rentPaymentMonths ?? 12;
   const deposit = loc?.deposit || 0;
+  // 不可退押金是不可回收开办成本；可退押金仅占用现金
+  const nonRefundableDeposit = loc?.depositRefundable === false ? deposit : 0;
+  const non = nonRecoverableCosts(store.costs.oneTime) + nonRefundableDeposit;
   const initialRentPayment = (annualRent / 12) * rentPaymentMonths;
 
   const openingCashRequirement = non + initialRentPayment + deposit;

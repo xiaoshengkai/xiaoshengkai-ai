@@ -112,6 +112,7 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                       id={`act-discount-${a.id}`}
                       type="number"
                       min={0}
+                      max={100}
                       value={Number.isFinite(a.rate) ? a.rate * 100 : 0}
                       onChange={(e) => patch(a.id, { rate: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
                       className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"

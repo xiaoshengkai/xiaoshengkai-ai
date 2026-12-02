@@ -136,7 +136,8 @@ export default function ReportView({
   };
 
   const aiReport = stored?.report;
-  const feasibility = aiReport?.feasibility ?? dashboard.feasibility;
+  // 可行性等级由确定性看板决定，AI 只提供文案与行动
+  const feasibility = dashboard.feasibility;
   const dimMap = new Map((aiReport?.dimensions ?? []).map((d) => [d.id, d]));
   const evidence = getEvidenceSummary(store);
   const generatedAt = stored ? new Date(stored.generatedAt).toLocaleString("zh-CN", { hour12: false }) : null;

@@ -146,10 +146,13 @@ export function parseAnnualJson(
       if (!raw || typeof raw !== "object") continue;
       const m = monthSchema.safeParse(raw);
       if (!m.success) continue;
+      const budget = clampPromotionBudget(m.data.promotionBudget ?? 0, cap);
+      // ponytail: 预算为 0 时新增订单必须为 0，避免 AI 凭空造出零成本订单
+      const orders = budget > 0 ? Math.max(0, Math.round(m.data.promotionOrders ?? 0)) : 0;
       byMonth.set(m.data.monthIndex, {
         correction: clampCorrection(m.data.correction ?? 1),
-        budget: clampPromotionBudget(m.data.promotionBudget ?? 0, cap),
-        orders: Math.max(0, Math.round(m.data.promotionOrders ?? 0)),
+        budget,
+        orders,
       });
     }
 
@@ -267,14 +270,14 @@ export async function predictAnnualForecast(
   }
 }
 
-/** 采用年度预测：写 12 个月基准到 store.sales */
+/** 采用年度预测：写 12 个月基准到 store.sales（预算 0 时强制新增订单为 0） */
 export function applyAnnualForecast(store: MerchantStore, forecast: AnnualSalesForecast): MerchantStore {
   const sales = forecast.months.map((m) => ({
     monthIndex: m.monthIndex,
     calendarMonth: m.calendarMonth,
     naturalOrders: m.baseline,
     promotionBudget: m.promotionBudget,
-    promotionOrders: m.promotionOrders,
+    promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0,
   }));
   return { ...store, sales, annualForecast: { ...forecast, appliedAt: Date.now() } };
 }

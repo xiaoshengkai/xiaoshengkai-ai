@@ -51,8 +51,9 @@ function capitalDimension(store: MerchantStore): DashboardDimension {
   const cap = buildOpeningCapital(store);
   const sim = calculateSimulation(store, buildPhases(store));
   const recovery = sim.cashRecoveryMonths === null ? "12个月内未回收" : `第 ${sim.cashRecoveryMonths} 月`;
+  // 资金风险看未来最低现金，而非只看开业当天
   const status: ReportStatus =
-    cap.cashAfterOpening < 0 ? "risk" : cap.safetyHeadroom < 0 ? "attention" : "ready";
+    sim.minCash < 0 ? "risk" : sim.minSafetyHeadroom < 0 ? "attention" : "ready";
   return {
     id: "capital",
     title: "资金安全",
@@ -63,7 +64,8 @@ function capitalDimension(store: MerchantStore): DashboardDimension {
       { label: "押金", value: money(cap.deposit) },
       { label: "开业前现金需求", value: money(cap.openingCashRequirement) },
       { label: "开业后现金余额", value: money(cap.cashAfterOpening), tone: cap.cashAfterOpening >= 0 ? "positive" : "negative" },
-      { label: "周转金安全余量", value: money(cap.safetyHeadroom), tone: cap.safetyHeadroom >= 0 ? "positive" : "negative" },
+      { label: "12 个月现金最低点", value: money(sim.minCash), tone: sim.minCash >= 0 ? "positive" : "negative" },
+      { label: "最低周转金余量", value: money(sim.minSafetyHeadroom), tone: sim.minSafetyHeadroom >= 0 ? "positive" : "negative" },
       { label: "开业现金回收期", value: recovery },
     ],
   };

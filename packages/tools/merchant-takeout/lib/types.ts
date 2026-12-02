@@ -141,6 +141,7 @@ export interface StoreCosts {
 
 /** 阶梯用工：基础人员 + 按月订单量触发增员档位 */
 export interface StaffMember {
+  id?: string; // 稳定 ID（证据层定位用；旧数据由 normalizeStore 补齐）
   role: string; // 岗位
   count: number; // 人数
   monthlySalary: number; // 月工资（每人）
@@ -313,6 +314,55 @@ export interface MerchantGameProgress {
   completedLevels: MerchantLevelId[];
 }
 
+/** 城市档位（用于本地参考值系数，不做区县级伪精度） */
+export type CityTier = "tier-1" | "new-tier-1" | "tier-2-3" | "tier-4-5";
+
+/** 字段来源：用户实填 / 本地预设 / 联网参考 / AI 预测 */
+export type EvidenceSource = "user" | "preset" | "web" | "ai";
+
+/** 证据状态：suggested=仅展示参考、confirmed=已确认写入 */
+export type EvidenceStatus = "suggested" | "confirmed";
+
+/** 证据目标键：稳定定位某个具体字段（商品/人员/地址/阶段用 id 区分） */
+export type EvidenceTarget =
+  | "costs:monthlyFixed:utilities"
+  | "costs:oneTime:renovation"
+  | "costs:oneTime:equipment"
+  | "platform:commissionRate"
+  | "platform:merchantDeliveryFee"
+  | `location:${string}:annualRent`
+  | `staff:${string}:monthlySalary`
+  | `product:${string}:ingredientCost`
+  | `product:${string}:lossRate`
+  | `sales:${1 | 2 | 3 | 4}:naturalOrders`
+  | `sales:${1 | 2 | 3 | 4}:promotionBudget`
+  | `sales:${1 | 2 | 3 | 4}:promotionCostPerOrder`;
+
+/** 参考区间（本地预设或联网校正后的展示值） */
+export interface ReferenceRange {
+  low: number;
+  mid: number;
+  high: number;
+  unit: string; // "%" / "元/单" / "元/月" / "元/㎡" 等
+  basis: string; // 依据说明
+  cityTier: CityTier;
+  category: string;
+  presetVersion: "2026-12-v1";
+  sourceUrls: string[];
+  fetchedAt?: number;
+  locationId?: string;
+  area?: number;
+}
+
+/** 字段证据：某字段的来源、确认状态与（可选的）参考区间 */
+export interface FieldEvidence {
+  source: EvidenceSource;
+  status: EvidenceStatus;
+  appliedValue?: number;
+  confirmedAt?: number;
+  reference?: ReferenceRange;
+}
+
 export interface MerchantStore {
   id: string;
   createdAt: number;
@@ -333,4 +383,6 @@ export interface MerchantStore {
   scenarios: StoreScenario[];
   salesPrediction?: SalesPrediction;
   gameProgress?: MerchantGameProgress;
+  fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;
+  dataVersion?: number;
 }

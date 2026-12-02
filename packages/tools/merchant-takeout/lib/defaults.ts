@@ -1,5 +1,19 @@
 import { randomUUID } from "node:crypto";
-import type { MerchantStore } from "./types";
+import type { MerchantStore, StaffMember, StaffingTier } from "./types";
+
+const withStaffId = (m: StaffMember): StaffMember => (m.id ? m : { ...m, id: randomUUID() });
+
+/**
+ * 规范化店铺：为缺稳定 ID 的基础人员与阶梯人员补 UUID（旧数据兼容）。
+ * 幂等：已有 ID 保持不变；不创建 fieldEvidence、不改任何业务数值。
+ */
+export function normalizeStore(store: MerchantStore): MerchantStore {
+  const base = (store.staffing?.base ?? []).map(withStaffId);
+  const tiers = (store.staffing?.tiers ?? []).map(
+    (t: StaffingTier): StaffingTier => ({ ...t, members: (t.members ?? []).map(withStaffId) }),
+  );
+  return { ...store, staffing: { base, tiers } };
+}
 
 /**
  * 创建空店铺默认对象：id 用 crypto.randomUUID()，status 默认 simulation，各子模型置空。
@@ -69,5 +83,6 @@ export function createEmptyStore(name: string): MerchantStore {
     scenarios: [],
     salesPrediction: undefined,
     gameProgress: { completedLevels: [] },
+    dataVersion: 1,
   };
 }

@@ -12,7 +12,7 @@ const uid = () =>
 const staffCostTotal = (members: StaffMember[]) =>
   members.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
 
-const emptyMember = (): StaffMember => ({ role: "", count: 1, monthlySalary: 0 });
+const emptyMember = (): StaffMember => ({ id: uid(), role: "", count: 1, monthlySalary: 0 });
 
 function MemberRow({
   member,

@@ -70,3 +70,23 @@ test("路径穿越被拒绝", () => {
   assert.throws(() => writeStore({ ...s, id: traversal }));
   assert.equal(deleteStore(traversal), false);
 });
+
+test("normalizeStore 为缺 ID 人员补稳定 ID 且幂等", () => {
+  const s = createStore("人员店");
+  writeStore({
+    ...s,
+    staffing: {
+      base: [{ role: "老板", count: 1, monthlySalary: 8000 }],
+      tiers: [{ minMonthlyOrders: 1000, members: [{ role: "打包", count: 1, monthlySalary: 5000 }] }],
+    },
+  });
+  const first = readStore(s.id)!;
+  const bossId = first.staffing.base[0].id;
+  const tierId = first.staffing.tiers[0].members[0].id;
+  assert.ok(bossId, "基础人员应有 id");
+  assert.ok(tierId, "阶梯人员应有 id");
+
+  const second = readStore(s.id)!;
+  assert.equal(second.staffing.base[0].id, bossId, "重读后 id 稳定");
+  assert.equal(second.staffing.tiers[0].members[0].id, tierId);
+});

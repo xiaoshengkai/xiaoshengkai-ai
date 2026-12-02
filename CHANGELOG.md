@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.93 (2026-12-02) — 外卖开店模拟器：经营图表与可操作数据复核
+
+### 变更
+- **经营图表**（原生 SVG/CSS，零依赖，`lib/chart-data.ts` 纯函数 + `components/charts/`）：四阶段订单与利润组合图、稳定期盈亏曲线（首次翻正点 + 当前方案位置）、稳定期成本构成横向堆叠条、现金余额变化折线（最低点/回本节点）、AI 销量预测区间图（保守~乐观区间 + 基准点 + 推广新增）、单笔订单利润瀑布图（购物篮可切换）。图表先行、原明细表折叠为 `<details>` 保留精确查数。
+- **参考子弹图**：`getComparableReferenceValue` 把业务值换算回参考区间单位，`reference-field` 参考卡内画区间条 + 当前值定位，超出区间按距离着色（绿/黄/橙）。
+- **可操作复核清单** `lib/evidence-review.ts` + `evidence-review-list.tsx`：把「建议复核 N 项」展开为按关卡分组的具体字段、当前值、来源与原因；`去修改` 跳对应关卡，`确认`（单条/全部 AI 预测）经 `confirmEvidenceTargets` 保留业务值、来源升级 user。
+- **可信度卡升级** `evidence-summary.tsx`：新增来源构成条（实填/联网/参考/AI/待确认）+ 可展开复核清单；报告页复用同一清单，不再只显示数量。
+- **第 3 关收紧**：基础人员须岗位非空、人数>0、工资已确认（允许 ¥0 但须显式确认），防止「已通关但老板工资未确认 ¥0」。
+
+### 验证
+- 新增 `merchant-takeout-chart-data.test.ts`（6 项）+ `merchant-takeout-evidence-review.test.ts`（5 项），扩展 reference/game 测试；typecheck + test（104 tools）+ build 全绿。
+
 ## v0.11.92 (2026-12-02) — 外卖开店模拟器：关键字段参考助手与数据可信度
 
 ### 变更

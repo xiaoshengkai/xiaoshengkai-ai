@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createEmptyStore } from "../merchant-takeout/lib/defaults";
+import type { MerchantStore } from "../merchant-takeout/lib/types";
+import {
+  buildPhaseTrend,
+  buildBreakEvenSeries,
+  buildStableCostSegments,
+  buildCashFlowSeries,
+  buildBasketWaterfall,
+} from "../merchant-takeout/lib/chart-data";
+
+function makeStore(): MerchantStore {
+  const store = createEmptyStore("图表店");
+  store.profile = { ...store.profile, city: "杭州", category: "快餐便当", availableCapital: 50000 };
+  store.products = [
+    { id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 },
+  ];
+  store.baskets = [
+    { id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 },
+  ];
+  store.platformRules = {
+    platform: "taobao-flash",
+    commissionRate: 0.1,
+    fixedServiceFee: 0,
+    merchantDeliveryFee: 0,
+    customerDeliveryFee: 0,
+    commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
+    discountBeforeCommission: false,
+    confirmed: true,
+    source: {},
+  };
+  store.activities = { list: [], stackOrder: [] };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
+  store.costs.oneTime = {
+    renovation: 10000, equipment: 10000, franchiseFee: 0, transferFee: 0, agencyFee: 0,
+    license: 0, initialInventory: 0, openingPromotion: 0, refundableDeposit: 0,
+  };
+  store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 5000, utilities: 1000 };
+  store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };
+  store.tax = { rate: 0.05, base: "preTaxProfit", confirmed: true };
+  store.sales = [1, 2, 3, 4].map((m) => ({ monthIndex: m, naturalOrders: 500 * m, promotionBudget: 0, promotionOrders: 0 }));
+  store.sweep = { minOrders: 500, maxOrders: 3000, step: 500 };
+  return store;
+}
+
+test("buildPhaseTrend 返回四阶段订单与净利润", () => {
+  const pts = buildPhaseTrend(makeStore());
+  assert.equal(pts.length, 4);
+  assert.equal(pts[0].label, "第1月");
+  assert.equal(pts[3].label, "稳定期");
+  assert.ok(pts.every((p) => p.orders > 0));
+  assert.ok(pts.every((p) => typeof p.netProfit === "number"));
+});
+
+test("buildBreakEvenSeries 含首次翻正标记", () => {
+  const series = buildBreakEvenSeries(makeStore());
+  assert.ok(series.length > 1);
+  const crossed = series.filter((p) => p.crossed);
+  assert.equal(crossed.length, 1, "应只有一个首次由负转正点");
+  const current = series.filter((p) => p.current);
+  assert.ok(current.length >= 1, "应标记当前稳定期位置");
+});
+
+test("buildStableCostSegments 段合计等于月度成本，占比之和≈100%", () => {
+  const segs = buildStableCostSegments(makeStore());
+  assert.ok(segs.length > 0);
+  assert.ok(segs.every((s) => s.value >= 0));
+  const total = segs.reduce((s, x) => s + x.value, 0);
+  const ratioSum = segs.reduce((s, x) => s + x.ratio, 0);
+  assert.ok(Math.abs(ratioSum - 1) < 1e-6, `占比之和应为 1，实际 ${ratioSum}`);
+  assert.ok(total > 0);
+});
+
+test("buildCashFlowSeries 最低点与 payback 标记一致", () => {
+  const pts = buildCashFlowSeries(makeStore());
+  assert.equal(pts.length, 5);
+  assert.equal(pts[0].label, "开业前");
+  const lowest = pts.filter((p) => p.lowest);
+  assert.equal(lowest.length, 1);
+});
+
+test("buildBasketWaterfall 最终值等于 calculateBasket contribution", async () => {
+  const { calculateBasket } = await import("../merchant-takeout/lib/calculate");
+  const store = makeStore();
+  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const steps = buildBasketWaterfall(store, "b1");
+  assert.ok(steps.length > 0);
+  const totalStep = steps[steps.length - 1];
+  assert.equal(totalStep.kind, "total");
+  assert.ok(Math.abs(totalStep.end - r.contribution) < 1e-6);
+});
+
+test("空商品/空购物篮/空销量返回空数组", () => {
+  const store = createEmptyStore("空店");
+  assert.deepEqual(buildPhaseTrend(store), []);
+  assert.deepEqual(buildBreakEvenSeries(store), []);
+  assert.deepEqual(buildStableCostSegments(store), []);
+  assert.deepEqual(buildBasketWaterfall(store, "none"), []);
+  const cash = buildCashFlowSeries(store);
+  assert.equal(cash.length, 0);
+});

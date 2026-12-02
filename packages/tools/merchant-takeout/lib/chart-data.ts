@@ -1,0 +1,173 @@
+/**
+ * 外卖开店模拟器 — 图表数据纯函数
+ * 从确定性计算结果派生，不新增持久化字段、不读环境、不调 AI。
+ * 返回空数组表示「数据不足，不画图」。
+ */
+import type { MerchantStore } from "./types";
+import { calculateSimulation, buildPhases, calculateMonth, calculateBasket } from "./calculate";
+
+function computable(store: MerchantStore): boolean {
+  return store.baskets.length > 0 && store.products.length > 0;
+}
+
+export interface PhaseTrendPoint {
+  label: string;
+  orders: number;
+  netProfit: number;
+}
+
+/** 四阶段（第1/2/3月 + 稳定期）总订单量与税后净利润 */
+export function buildPhaseTrend(store: MerchantStore): PhaseTrendPoint[] {
+  if (!computable(store)) return [];
+  const sim = calculateSimulation(store, buildPhases(store));
+  return sim.months.map((m) => ({
+    label: m.label,
+    orders: m.result.totalOrders,
+    netProfit: m.result.netProfit,
+  }));
+}
+
+export interface BreakEvenPoint {
+  orders: number;
+  netProfit: number;
+  current: boolean;
+  crossed: boolean;
+}
+
+/** 稳定期敏感性扫描：月订单量 → 月净利润，标记首次由负转正点与当前方案位置 */
+export function buildBreakEvenSeries(store: MerchantStore): BreakEvenPoint[] {
+  if (!computable(store)) return [];
+  const stable = store.sales.find((p) => p.monthIndex === 4);
+  if (!stable) return [];
+  const { minOrders, maxOrders, step } = store.sweep;
+  if (!(step > 0) || maxOrders < minOrders) return [];
+
+  const currentTotal = stable.naturalOrders + stable.promotionOrders;
+  const rows: BreakEvenPoint[] = [];
+  let prevSign: number | null = null;
+  for (let total = minOrders; total <= maxOrders + 1e-9; total += step) {
+    const result = calculateMonth(store, {
+      naturalOrders: Math.max(0, total - (stable.promotionOrders || 0)),
+      promotionOrders: stable.promotionOrders || 0,
+      promotionBudget: stable.promotionBudget || 0,
+      activities: stable.activities ?? store.activities,
+    });
+    const sign = result.netProfit >= 0 ? 1 : -1;
+    const crossed = prevSign !== null && sign !== prevSign;
+    prevSign = sign;
+    rows.push({ orders: total, netProfit: result.netProfit, current: total === currentTotal, crossed });
+  }
+  return rows;
+}
+
+export interface CostSegment {
+  key: string;
+  label: string;
+  value: number;
+  ratio: number;
+}
+
+/** 稳定期成本构成（仅保留 >0 的段；ratio 为占成本合计比例） */
+export function buildStableCostSegments(store: MerchantStore): CostSegment[] {
+  if (!computable(store)) return [];
+  const stable = store.sales.find((p) => p.monthIndex === 4);
+  if (!stable) return [];
+
+  const result = calculateMonth(store, {
+    naturalOrders: stable.naturalOrders,
+    promotionOrders: stable.promotionOrders,
+    promotionBudget: stable.promotionBudget,
+    activities: stable.activities ?? store.activities,
+  });
+  const fixed = store.costs.monthlyFixed;
+  const otherFixed = fixed.rent + fixed.utilities + fixed.property + fixed.network + fixed.garbage + fixed.other;
+
+  const segs: CostSegment[] = [
+    { key: "food", label: "食材", value: result.foodCost, ratio: 0 },
+    { key: "packaging", label: "包装", value: result.packagingCost, ratio: 0 },
+    { key: "loss", label: "损耗", value: result.lossCost, ratio: 0 },
+    { key: "commission", label: "平台扣点", value: result.commissionCost, ratio: 0 },
+    { key: "discount", label: "商家优惠", value: result.merchantDiscountCost, ratio: 0 },
+    { key: "promotion", label: "推广", value: stable.promotionBudget || 0, ratio: 0 },
+    { key: "labor", label: "阶梯人工", value: result.laborCost, ratio: 0 },
+    { key: "orderLoss", label: "订单损失", value: result.orderLossCost, ratio: 0 },
+    { key: "otherFixed", label: "其他固定成本", value: otherFixed, ratio: 0 },
+    { key: "tax", label: "税费", value: result.tax, ratio: 0 },
+  ];
+
+  const nonzero = segs.filter((s) => s.value > 0);
+  const total = nonzero.reduce((s, x) => s + x.value, 0);
+  if (total <= 0) return [];
+  return nonzero.map((s) => ({ ...s, ratio: s.value / total }));
+}
+
+export interface CashFlowPoint {
+  label: string;
+  balance: number;
+  lowest: boolean;
+  payback: boolean;
+}
+
+/** 累计现金余额序列：开业前 → 第1/2/3月 → 稳定期，标记最低点与回本节点 */
+export function buildCashFlowSeries(store: MerchantStore): CashFlowPoint[] {
+  if (!computable(store) || store.sales.length < 4) return [];
+  const sim = calculateSimulation(store, buildPhases(store));
+  const pts: CashFlowPoint[] = [
+    { label: "开业前", balance: sim.startingCash, lowest: sim.startingCash === sim.minCash, payback: false },
+  ];
+  sim.months.forEach((m, i) => {
+    pts.push({
+      label: m.label,
+      balance: sim.cumulativeCash[i],
+      lowest: sim.cumulativeCash[i] === sim.minCash,
+      payback: sim.paybackMonths === i + 1,
+    });
+  });
+  return pts;
+}
+
+export interface WaterfallStep {
+  key: string;
+  label: string;
+  value: number;
+  start: number;
+  end: number;
+  kind: "income" | "cost" | "total";
+}
+
+/** 单笔订单利润瀑布：收入项累加、成本项递减，末项为贡献利润 */
+export function buildBasketWaterfall(store: MerchantStore, basketId: string): WaterfallStep[] {
+  const basket = store.baskets.find((b) => b.id === basketId);
+  if (!basket) return [];
+  const r = calculateBasket(basket, store.products, store.platformRules, store.activities);
+  const merchantDelivery = store.platformRules.merchantDeliveryFee ?? 0;
+
+  const income = [
+    { key: "grossProduct", label: "商品收入", value: r.grossProduct },
+    { key: "packagingIncome", label: "包装费", value: r.packagingIncome },
+    { key: "deliveryIncome", label: "顾客配送费", value: r.deliveryIncome },
+  ];
+  const cost = [
+    { key: "merchantDiscount", label: "商家优惠", value: r.merchantDiscountCost },
+    { key: "platformFee", label: "平台扣点与服务费", value: r.platformFee },
+    { key: "merchantDelivery", label: "商家配送费", value: merchantDelivery },
+    { key: "foodCost", label: "食材", value: r.foodCost },
+    { key: "lossCost", label: "食材损耗", value: r.lossCost },
+    { key: "packagingCost", label: "包装", value: r.packagingCost },
+  ];
+
+  const steps: WaterfallStep[] = [];
+  let running = 0;
+  for (const it of income) {
+    const start = running;
+    running += it.value;
+    steps.push({ key: it.key, label: it.label, value: it.value, start, end: running, kind: "income" });
+  }
+  for (const it of cost) {
+    const start = running;
+    running -= it.value;
+    steps.push({ key: it.key, label: it.label, value: -it.value, start, end: running, kind: "cost" });
+  }
+  steps.push({ key: "total", label: "单笔贡献利润", value: running, start: 0, end: running, kind: "total" });
+  return steps;
+}

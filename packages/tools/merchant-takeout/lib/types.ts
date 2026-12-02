@@ -120,10 +120,9 @@ export interface OneTimeCosts {
   openingPromotion: number; // 开业推广
 }
 
-/** 月固定成本（用于月经营利润和保本单量） */
+/** 月固定成本（用于月经营利润和保本单量）；人工成本由 staffing 统一维护，此处不含 */
 export interface MonthlyFixedCosts {
   rent: number; // 房租
-  labor: number; // 人工
   utilities: number; // 水电气
   property: number; // 物业
   network: number; // 网络
@@ -460,7 +459,6 @@ export interface MerchantStore {
   tax: StoreTax;
   sales: SalesPhase[];
   sweep: SweepConfig;
-  scenarios: StoreScenario[];
   annualForecast?: AnnualSalesForecast;
   gameProgress?: MerchantGameProgress;
   fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;

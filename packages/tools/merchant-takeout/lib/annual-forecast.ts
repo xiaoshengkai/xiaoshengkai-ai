@@ -281,3 +281,4 @@ export function applyAnnualForecast(store: MerchantStore, forecast: AnnualSalesF
   }));
   return { ...store, sales, annualForecast: { ...forecast, appliedAt: Date.now() } };
 }
+

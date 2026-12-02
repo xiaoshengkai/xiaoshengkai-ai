@@ -250,7 +250,6 @@ export function nonRecoverableCosts(store: MerchantStore): number {
     (loc?.transferFee || c.transferFee) +
     (loc?.agencyFee || c.agencyFee) +
     c.license +
-    c.initialInventory +
     c.openingPromotion
   );
 }

@@ -56,7 +56,6 @@ export function createEmptyStore(name: string): MerchantStore {
       },
       monthlyFixed: {
         rent: 0,
-        labor: 0,
         utilities: 0,
         property: 0,
         network: 0,
@@ -82,7 +81,6 @@ export function createEmptyStore(name: string): MerchantStore {
     tax: { rate: 0, base: "preTaxProfit", confirmed: false },
     sales: [],
     sweep: { minOrders: 500, maxOrders: 3000, step: 100 },
-    scenarios: [],
     annualForecast: undefined,
     gameProgress: { completedLevels: [] },
     dataVersion: 1,

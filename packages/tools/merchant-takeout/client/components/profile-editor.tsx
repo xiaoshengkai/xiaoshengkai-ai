@@ -78,6 +78,8 @@ export default function ProfileEditor({ profile, onChange }: ProfileEditorProps)
         <MoneyField label="目标月净利润" value={profile.targetNetProfit} onChange={(v) => patch({ targetNetProfit: v })} />
       </div>
 
+      <MoneyField label="月推广预算上限（0=不设限制）" value={profile.promotionBudgetCap || 0} onChange={(v) => patch({ promotionBudgetCap: v })} />
+
       <div>
         <label htmlFor={`${id}-tags`} className="text-xs text-muted-foreground block mb-1">辅助标签（逗号分隔）</label>
         <input

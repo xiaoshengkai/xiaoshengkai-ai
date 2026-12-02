@@ -71,7 +71,7 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
                 <tr className="text-muted-foreground text-left">
                   <th className="py-1 pr-3 font-normal">阶段</th>
                   <th className="py-1 pr-3 font-normal text-right">订单量</th>
-                  <th className="py-1 pr-3 font-normal text-right">营业额</th>
+                  <th className="py-1 pr-3 font-normal text-right">商品原价</th>
                   <th className="py-1 pr-3 font-normal text-right">结算收入</th>
                   <th className="py-1 pr-3 font-normal text-right">食材</th>
                   <th className="py-1 pr-3 font-normal text-right">包装</th>
@@ -85,7 +85,7 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
                   <th className="py-1 pr-3 font-normal text-right">税后利润</th>
                   <th className="py-1 pr-3 font-normal text-right">净利润率</th>
                   <th className="py-1 pr-3 font-normal text-right">保本单量</th>
-                  <th className="py-1 pr-3 font-normal text-right">活动订单增量</th>
+                  <th className="py-1 pr-3 font-normal text-right">活动保本增量</th>
                   <th className="py-1 pr-3 font-normal text-right">现金余额</th>
                 </tr>
               </thead>

@@ -6,8 +6,12 @@ import type { AiReport, MerchantStore, ReportStatus, ReportDimension, StoredAiRe
 import { getEvidenceSummary } from "../../lib/reference";
 import { buildDecisionDashboard, type DashboardMetric, type DashboardDimension } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
+import { formatMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 import EvidenceReviewList from "./evidence-review-list";
+
+const money = formatMoney;
+const signedMoney = (n: number) => `${n >= 0 ? "+" : ""}${formatMoney(n)}`;
 
 const FEASIBILITY_META: Record<AiReport["feasibility"], { label: string; accent: string }> = {
   较可行: { label: "较可行", accent: "bg-lime-soft" },
@@ -164,6 +168,27 @@ export default function ReportView({
           </div>
         )}
       </div>
+
+      {/* 情景对比 */}
+      {dashboard.scenarioComparison && (
+        <details className="brutal bg-card p-3">
+          <summary className="cursor-pointer text-sm font-bold text-foreground">三档情景对比</summary>
+          <div className="grid grid-cols-3 gap-2 mt-2">
+            {(["conservative", "baseline", "optimistic"] as const).map((s) => {
+              const r = dashboard.scenarioComparison![s];
+              return (
+                <div key={s} className="brutal bg-muted/40 p-2 text-center">
+                  <div className="text-[11px] font-bold text-foreground">{s === "conservative" ? "保守" : s === "baseline" ? "基准" : "乐观"}</div>
+                  <div className="text-xs font-mono mt-1">{signedMoney(r.annualNetProfit)}</div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    现金最低 {money(r.minCash)} · 回收 {r.cashRecoveryMonths === null ? "—" : `第 ${r.cashRecoveryMonths} 月`}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      )}
 
       {/* 顶部核心指标 */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

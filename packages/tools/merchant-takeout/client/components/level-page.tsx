@@ -132,7 +132,7 @@ export default function LevelPage({
   const baselineRef = useRef<MerchantStore>(store);
 
   return (
-    <div className="flex flex-col gap-4 p-4 pb-24">
+    <div className="flex flex-col gap-4 p-4">
       {/* 关卡封面 */}
       <div className="brutal bg-card p-4">
         <div className="flex items-start justify-between gap-3">
@@ -146,12 +146,36 @@ export default function LevelPage({
               <p className="text-xs text-muted-foreground mt-0.5">{meta.goal}</p>
             </div>
           </div>
-          <button
-            onClick={onBack}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> 关卡地图
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {saveStatus === "saving" && (
+              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-blue-soft">保存中…</span>
+            )}
+            {saveStatus === "saved" && (
+              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-lime-soft">已保存</span>
+            )}
+            {saveStatus === "error" && (
+              <button
+                onClick={onRetrySave}
+                title={saveError || undefined}
+                className="brutal-btn px-2 py-0.5 text-[11px] bg-orange-soft text-foreground"
+              >
+                保存失败·重试
+              </button>
+            )}
+            <button
+              onClick={() => onComplete(baselineRef.current)}
+              disabled={!readiness.ready}
+              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-black bg-primary text-primary-foreground disabled:opacity-50"
+            >
+              <Trophy className="w-4 h-4" /> 结算并通关
+            </button>
+            <button
+              onClick={onBack}
+              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> 关卡地图
+            </button>
+          </div>
         </div>
       </div>
 
@@ -184,36 +208,6 @@ export default function LevelPage({
       <ReferenceProvider store={store} updateStore={onChange}>
         <LevelBody store={store} level={level} onChange={onChange} />
       </ReferenceProvider>
-
-      {/* 底部行动栏 */}
-      <div className="fixed bottom-0 left-0 right-0 border-t-2 border-border bg-background/95 backdrop-blur px-4 py-3 z-40">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            {saveStatus === "saving" && (
-              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-blue-soft">保存中…</span>
-            )}
-            {saveStatus === "saved" && (
-              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-lime-soft">已保存</span>
-            )}
-            {saveStatus === "error" && (
-              <button
-                onClick={onRetrySave}
-                title={saveError || undefined}
-                className="brutal-btn px-2 py-0.5 text-[11px] bg-orange-soft text-foreground"
-              >
-                保存失败·点击重试
-              </button>
-            )}
-          </div>
-          <button
-            onClick={() => onComplete(baselineRef.current)}
-            disabled={!readiness.ready}
-            className="brutal-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm font-black bg-primary text-primary-foreground disabled:opacity-50"
-          >
-            <Trophy className="w-4 h-4" /> 结算并通关
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

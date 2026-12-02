@@ -12,6 +12,7 @@ import {
 } from "./calculate";
 import { getEvidenceSummary } from "./reference";
 import { formatMoney } from "./numbers";
+import { isForecastStale, buildScenarioStore, type ForecastScenario } from "./forecast-utils";
 
 export interface DashboardMetric {
   label: string;
@@ -30,6 +31,19 @@ export interface DecisionDashboard {
   feasibility: "较可行" | "谨慎考虑" | "风险较高" | "信息不足";
   topMetrics: DashboardMetric[];
   dimensions: DashboardDimension[];
+  scenarioComparison?: ScenarioComparison;
+}
+
+export interface ScenarioRow {
+  annualNetProfit: number;
+  minCash: number;
+  cashRecoveryMonths: number | null;
+}
+
+export interface ScenarioComparison {
+  conservative: ScenarioRow;
+  baseline: ScenarioRow;
+  optimistic: ScenarioRow;
 }
 
 const money = (n: number) => formatMoney(n);
@@ -96,8 +110,8 @@ function profitabilityDimension(store: MerchantStore): DashboardDimension {
 function demandDimension(store: MerchantStore): DashboardDimension {
   const natural = store.sales.reduce((s, p) => s + p.naturalOrders, 0);
   const promo = store.sales.reduce((s, p) => s + p.promotionOrders, 0);
-  const maxMonth = store.sales.reduce((a, b) => (b.naturalOrders > a.naturalOrders ? b : a), store.sales[0]);
-  const minMonth = store.sales.reduce((a, b) => (b.naturalOrders < a.naturalOrders ? b : a), store.sales[0]);
+  const maxMonth = store.sales.reduce((a, b) => (b.naturalOrders + b.promotionOrders > a.naturalOrders + a.promotionOrders ? b : a), store.sales[0]);
+  const minMonth = store.sales.reduce((a, b) => (b.naturalOrders + b.promotionOrders < a.naturalOrders + a.promotionOrders ? b : a), store.sales[0]);
   const a = store.profile.audience;
   const buckets = a
     ? [
@@ -109,8 +123,9 @@ function demandDimension(store: MerchantStore): DashboardDimension {
       ]
     : [];
   const mainAudience = buckets.reduce((m, b) => (b.v > m.v ? b : m), buckets[0] ?? { k: "未确认", v: 0 });
+  const stale = isForecastStale(store);
   const conf = store.annualForecast?.confidence ?? "low";
-  const status: ReportStatus = conf === "high" ? "ready" : conf === "medium" ? "attention" : "risk";
+  const status: ReportStatus = stale ? "attention" : conf === "high" ? "ready" : conf === "medium" ? "attention" : "risk";
   return {
     id: "demand",
     title: "流量与淡旺季",
@@ -118,10 +133,10 @@ function demandDimension(store: MerchantStore): DashboardDimension {
     metrics: [
       { label: "年度自然订单", value: count(natural) },
       { label: "年度推广新增订单", value: count(promo) },
-      { label: "最高订单月", value: maxMonth ? `${maxMonth.calendarMonth?.split("-")[1] ?? maxMonth.monthIndex}月 ${count(maxMonth.naturalOrders)} 单` : "—" },
-      { label: "最低订单月", value: minMonth ? `${minMonth.calendarMonth?.split("-")[1] ?? minMonth.monthIndex}月 ${count(minMonth.naturalOrders)} 单` : "—" },
+      { label: "最高订单月", value: maxMonth ? `${maxMonth.calendarMonth?.split("-")[1] ?? maxMonth.monthIndex}月 ${count(maxMonth.naturalOrders + maxMonth.promotionOrders)} 单` : "—" },
+      { label: "最低订单月", value: minMonth ? `${minMonth.calendarMonth?.split("-")[1] ?? minMonth.monthIndex}月 ${count(minMonth.naturalOrders + minMonth.promotionOrders)} 单` : "—" },
       { label: "主要客群", value: `${mainAudience.k} ${mainAudience.v}%` },
-      { label: "预测可信度", value: conf === "high" ? "高" : conf === "medium" ? "中" : "低" },
+      { label: "预测可信度", value: stale ? `${conf === "high" ? "高" : conf === "medium" ? "中" : "低"}（已过期）` : conf === "high" ? "高" : conf === "medium" ? "中" : "低" },
     ],
   };
 }
@@ -214,9 +229,30 @@ export function buildDecisionDashboard(store: MerchantStore): DecisionDashboard 
     { label: "达标月份", value: `${hit}/12 月` },
   ];
 
+  // 三档情景对比（仅在有年度预测时计算）
+  let scenarioComparison: ScenarioComparison | undefined;
+  if (store.annualForecast?.months?.length === 12) {
+    const mk = (s: ForecastScenario): ScenarioRow => {
+      const sStore = buildScenarioStore(store, s);
+      const sAnnual = calculateAnnualSummary(sStore);
+      const sSim = calculateSimulation(sStore, buildPhases(sStore));
+      return {
+        annualNetProfit: sAnnual?.annualNetProfit ?? 0,
+        minCash: sSim.minCash,
+        cashRecoveryMonths: sSim.cashRecoveryMonths,
+      };
+    };
+    scenarioComparison = {
+      conservative: mk("conservative"),
+      baseline: mk("baseline"),
+      optimistic: mk("optimistic"),
+    };
+  }
+
   return {
     feasibility: deterministicFeasibility(dimensions),
     topMetrics,
     dimensions,
+    scenarioComparison,
   };
 }

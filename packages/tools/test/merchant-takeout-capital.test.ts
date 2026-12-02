@@ -42,15 +42,15 @@ function baseStore(): MerchantStore {
   return store;
 }
 
-test("buildOpeningCapital 一年付：开业前现金需求 37,000，余额 23,000，安全余量 13,000", () => {
+test("buildOpeningCapital 一年付：开业前现金需求 35,000（不含首批原料），余额 25,000，安全余量 15,000", () => {
   const cap = buildOpeningCapital(baseStore());
-  assert.equal(cap.nonRecoverableCosts, 13000);
+  assert.equal(cap.nonRecoverableCosts, 11000);
   assert.equal(cap.initialRentPayment, 22000);
   assert.equal(cap.deposit, 2000);
-  assert.equal(cap.openingCashRequirement, 37000);
-  assert.equal(cap.cashAfterOpening, 23000);
+  assert.equal(cap.openingCashRequirement, 35000);
+  assert.equal(cap.cashAfterOpening, 25000);
   assert.equal(cap.workingCapitalReserve, 10000);
-  assert.equal(cap.safetyHeadroom, 13000);
+  assert.equal(cap.safetyHeadroom, 15000);
 });
 
 test("buildOpeningCapital 按季付：首期只付 3 个月租金", () => {
@@ -58,7 +58,7 @@ test("buildOpeningCapital 按季付：首期只付 3 个月租金", () => {
   store.locations = [loc({ costs: { ...loc().costs, rentPaymentMonths: 3 } })];
   const cap = buildOpeningCapital(store);
   assert.equal(cap.initialRentPayment, 22000 / 4);
-  assert.equal(cap.openingCashRequirement, 13000 + 22000 / 4 + 2000);
+  assert.equal(cap.openingCashRequirement, 11000 + 22000 / 4 + 2000);
 });
 
 test("rentCashPayments 一年付首年内无续付，按季付在 4/7/10 月续付", () => {
@@ -80,18 +80,18 @@ test("calculateSimulation 一年付：现金净流入=净利+月租，双回本�
   // 200 单 × 贡献 10 = 2000；月租 1833.33；净利 = 166.67；现金净流入 = 166.67 + 1833.33 = 2000
   const sim = calculateSimulation(store, buildPhases(store));
 
-  assert.equal(sim.openingCapital.openingCashRequirement, 37000);
-  assert.equal(sim.openingCapital.cashAfterOpening, 23000);
-  assert.equal(sim.minCash, 23000);
-  assert.equal(sim.minSafetyHeadroom, 13000);
+  assert.equal(sim.openingCapital.openingCashRequirement, 35000);
+  assert.equal(sim.openingCapital.cashAfterOpening, 25000);
+  assert.equal(sim.minCash, 25000);
+  assert.equal(sim.minSafetyHeadroom, 15000);
 
   const first = sim.months[0];
   assert.ok(Math.abs(first.result.netProfit - 166.66666666666669) < 0.01);
   assert.ok(Math.abs(first.cashNetInflow - 2000) < 0.01);
 
-  // 累计净利覆盖 13000 需 13000/166.67 ≈ 78 个月 → 12 个月内未回本
+  // 累计净利覆盖 11000 需 11000/166.67 ≈ 66 个月 → 12 个月内未回本
   assert.equal(sim.setupPaybackMonths, null);
-  // 累计现金恢复到 60000：23000 + 2000×k ≥ 60000 → k≥18.5 → 12 个月内未回本
+  // 累计现金恢复到 60000：25000 + 2000×k ≥ 60000 → k≥17.5 → 12 个月内未回本
   assert.equal(sim.cashRecoveryMonths, null);
 });
 

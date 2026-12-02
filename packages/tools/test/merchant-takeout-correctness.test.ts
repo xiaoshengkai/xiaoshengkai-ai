@@ -22,7 +22,7 @@ test("可退押金不计入不可回收成本", () => {
   const s = store();
   s.locations[0].costs.depositRefundable = true;
   const cap = buildOpeningCapital(s);
-  assert.equal(cap.nonRecoverableCosts, 13000);
+  assert.equal(cap.nonRecoverableCosts, 11000);
   assert.equal(cap.deposit, 2000);
 });
 
@@ -30,8 +30,8 @@ test("不可退押金计入不可回收成本", () => {
   const s = store();
   s.locations[0].costs.depositRefundable = false;
   const cap = buildOpeningCapital(s);
-  assert.equal(cap.nonRecoverableCosts, 15000);
-  assert.equal(cap.openingCashRequirement, 15000 + 22000 + 2000);
+  assert.equal(cap.nonRecoverableCosts, 13000);
+  assert.equal(cap.openingCashRequirement, 13000 + 22000 + 2000);
 });
 
 test("红包金额不超过剩余金额", () => {

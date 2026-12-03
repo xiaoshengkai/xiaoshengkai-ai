@@ -207,6 +207,18 @@ export type DeliveryPricing =
       roundMode: "ceil"; // 不足一步向上取整
     };
 
+/** 配送价格收费：订单金额（活动前原价）超过免费门槛后按档位阶梯加价 */
+export interface PriceChargeTier {
+  upTo: number | null; // 本档金额上限（元），null 表示无上限
+  perAmount: number; // 每满多少元
+  fee: number; // 每满 perAmount 加价 fee 元
+}
+
+export interface PriceCharge {
+  freeBelow: number; // 订单金额低于此值免费（元）
+  tiers: PriceChargeTier[];
+}
+
 /** 订单配送距离分布（合计 100，用户确认） */
 export interface DeliveryDistanceMix {
   within1Km: number; // 0-1km 占比
@@ -223,19 +235,26 @@ export interface PlatformRules {
   fixedServiceFee?: number; // 平台固定服务费（元/单）
   merchantDeliveryFee?: number; // 商家承担配送费（元/单，旧字段，固定价兼容）
   customerDeliveryFee?: number; // 向顾客收取的配送费（元/单）
-  deliveryPricing?: DeliveryPricing; // 配送计价方式（缺省按 merchantDeliveryFee 固定价）
+  deliveryPricing?: DeliveryPricing; // 配送计价方式（起步价+距离加价；缺省按 merchantDeliveryFee 固定价）
   deliveryDistanceMix?: DeliveryDistanceMix; // 订单距离分布
+  priceCharge?: PriceCharge; // 配送价格收费（按活动前原价阶梯加价）
+  nightOrderShare?: number; // 深夜（21-24点）订单占比 0~1，时段收费 = 0.5 × 占比
+  minCommission?: number; // 佣金保底（元/单），commission = max(基数×费率, 保底)
   commissionBase: CommissionBase; // 扣点基数勾选
   discountBeforeCommission: boolean; // 优惠是否在扣点前扣除
   confirmed: boolean; // 是否已在商家后台确认
   source: RuleSource; // 规则来源元数据
 }
 
-/** 活动：折扣 / 满减 / 红包（MVP 三类），merchantShare 为商家承担比例（0~1） */
+/** 超级吃货卡档位：base=仅平台基础券 / boost=商家加码 / expand=膨胀（商家保底） */
+export type SuperFoodieCardMode = "base" | "boost" | "expand";
+
+/** 活动：折扣 / 满减 / 红包 / 超级吃货卡，merchantShare 为商家承担比例（0~1，吃货卡除外） */
 export type StoreActivity =
   | { id: string; type: "discount"; rate: number; merchantShare: number } // rate：折扣率 0~1
   | { id: string; type: "fullReduction"; threshold: number; reduction: number; merchantShare: number } // 满 threshold 减 reduction
-  | { id: string; type: "redPacket"; amount: number; merchantShare: number }; // 红包金额（元）
+  | { id: string; type: "redPacket"; amount: number; merchantShare: number } // 红包金额（元）
+  | { id: string; type: "superFoodieCard"; mode: SuperFoodieCardMode; boostAmount: number; faceValue: number }; // 券面/商家承担按 mode 推导
 
 /** 活动方案：活动列表 + 按 stackOrder 中的活动 id 顺序叠加 */
 export interface StoreActivities {

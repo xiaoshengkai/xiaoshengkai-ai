@@ -141,7 +141,7 @@ export function buildBasketWaterfall(store: MerchantStore, basketId: string): Wa
   const basket = store.baskets.find((b) => b.id === basketId);
   if (!basket) return [];
   const r = calculateBasket(basket, store.products, store.platformRules, store.activities);
-  const merchantDelivery = store.platformRules.merchantDeliveryFee ?? 0;
+  const merchantDelivery = r.merchantDeliveryCost;
 
   const income = [
     { key: "grossProduct", label: "商品收入", value: r.grossProduct },

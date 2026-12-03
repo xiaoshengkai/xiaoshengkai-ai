@@ -1,17 +1,26 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, Loader2, Globe } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
-import type { CommissionBase, PlatformRules, MerchantStore } from "../../lib/types";
-import { COMMISSION_BASE_LABELS, describeRuleSource } from "../../lib/platform";
+import type { CommissionBase, PlatformRules, MerchantStore, PriceCharge } from "../../lib/types";
+import { COMMISSION_BASE_LABELS, describeRuleSource, PLATFORM_LABELS, deliveryBaseFeeForCity } from "../../lib/platform";
 import { roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 import ReferenceField from "./reference-field";
 import { useReference } from "./reference-context";
 
 const fmtPct = (v?: number) => (Number.isFinite(v) ? (v as number) * 100 : 0);
+
+/** 价格收费默认档（版本 A 多城通用）：25 以下免费；25-50 每 3 元 +0.57；50 以上每 3 元 +0.54 */
+const VERSION_A_PRICE_CHARGE: PriceCharge = {
+  freeBelow: 25,
+  tiers: [
+    { upTo: 50, perAmount: 3, fee: 0.57 },
+    { upTo: null, perAmount: 3, fee: 0.54 },
+  ],
+};
 
 function NumInput({
   id,
@@ -63,6 +72,17 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
     onChange({ ...rules, commissionBase: { ...rules.commissionBase, ...p } });
   const pricing = rules.deliveryPricing ?? { mode: "fixed" as const, feePerOrder: rules.merchantDeliveryFee ?? 0 };
 
+  // 按营业时段推导：勾选夜宵时段且未设置深夜占比时，默认 25%（时段收费 = 0.5 × 占比）
+  const hasLateNight = store.profile.businessHours?.includes("lateNight") ?? false;
+  const nightInitRef = useRef(false);
+  useEffect(() => {
+    if (hasLateNight && rules.nightOrderShare === undefined && !nightInitRef.current) {
+      nightInitRef.current = true;
+      patch({ nightOrderShare: 0.25 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasLateNight, rules.nightOrderShare]);
+
   const fetchReferences = async () => {
     setFetching(true);
     try {
@@ -108,6 +128,11 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
 
   return (
     <div className="space-y-4">
+      <div className="brutal bg-muted/40 px-3 py-2 text-xs flex items-center gap-2">
+        <span className="text-muted-foreground">平台</span>
+        <span className="font-bold text-foreground">{PLATFORM_LABELS[rules.platform] ?? rules.platform}</span>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <ReferenceField target="platform:commissionRate" label="平台扣点（%）" percent step={0.1} />
         <div>
@@ -117,6 +142,11 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         <div>
           <label htmlFor={`${uid}-customerFee`} className="text-xs text-muted-foreground block mb-1">向顾客收取配送费（元/单）</label>
           <NumInput id={`${uid}-customerFee`} value={rules.customerDeliveryFee ?? 0} onChange={(v) => patch({ customerDeliveryFee: v })} suffix="元" money />
+        </div>
+        <div>
+          <label htmlFor={`${uid}-minCommission`} className="text-xs text-muted-foreground block mb-1">佣金保底（元/单）</label>
+          <NumInput id={`${uid}-minCommission`} value={rules.minCommission ?? 0} onChange={(v) => patch({ minCommission: v })} suffix="元" money />
+          <div className="text-[10px] text-muted-foreground/70">2026 新合同普遍 1.49 元/单</div>
         </div>
       </div>
 
@@ -138,7 +168,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
                 deliveryPricing: {
                   mode: "distance",
                   baseDistanceKm: 2.5,
-                  baseFee: 2,
+                  baseFee: deliveryBaseFeeForCity(city ?? "") ?? 2,
                   extraStepKm: 0.1,
                   extraFeePerStep: 0.16,
                   maxDistanceKm: 3,
@@ -180,6 +210,63 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
               <NumInput value={pricing.maxDistanceKm} onChange={(v) => patch({ deliveryPricing: { ...pricing, maxDistanceKm: v } })} step={0.1} />
             </div>
           </div>
+        )}
+      </div>
+
+      {/* 价格收费 */}
+      <div className="space-y-2">
+        <div className="text-xs font-bold text-foreground flex items-center justify-between gap-2">
+          <span>价格收费（按活动前原价阶梯加价）</span>
+          <button
+            type="button"
+            onClick={() => patch({ priceCharge: rules.priceCharge ? undefined : VERSION_A_PRICE_CHARGE })}
+            className={`brutal-btn px-2 py-1 text-[11px] font-bold ${rules.priceCharge ? "bg-lime text-white" : "bg-card text-muted-foreground"}`}
+          >
+            {rules.priceCharge ? "已启用" : "启用"}
+          </button>
+        </div>
+        {rules.priceCharge && (
+          <div className="brutal bg-card p-2 space-y-2">
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-muted-foreground shrink-0">免费门槛（元）</label>
+              <NumInput value={rules.priceCharge.freeBelow} onChange={(v) => patch({ priceCharge: { ...rules.priceCharge!, freeBelow: v } })} money />
+            </div>
+            {rules.priceCharge.tiers.map((tier, i) => {
+              const prevUp = i === 0 ? rules.priceCharge!.freeBelow : rules.priceCharge!.tiers[i - 1].upTo;
+              const range = tier.upTo === null ? `${prevUp} 元以上` : `${prevUp}–${tier.upTo} 元`;
+              const setTier = (p: Partial<typeof tier>) => {
+                const tiers = rules.priceCharge!.tiers.map((t, j) => (j === i ? { ...t, ...p } : t));
+                patch({ priceCharge: { ...rules.priceCharge!, tiers } });
+              };
+              return (
+                <div key={i} className="flex items-center gap-2">
+                  <span className="text-[11px] text-muted-foreground w-24 shrink-0">{range}</span>
+                  <span className="text-[10px] text-muted-foreground shrink-0">每满</span>
+                  <NumInput value={tier.perAmount} onChange={(v) => setTier({ perAmount: v })} step={0.01} />
+                  <span className="text-[10px] text-muted-foreground shrink-0">元 +</span>
+                  <NumInput value={tier.fee} onChange={(v) => setTier({ fee: v })} money />
+                  <span className="text-[10px] text-muted-foreground shrink-0">元</span>
+                </div>
+              );
+            })}
+            <div className="text-[10px] text-muted-foreground/70">版本 A（多城通用）：25 以下免费；满减让利仍按原价计收价格收费</div>
+          </div>
+        )}
+      </div>
+
+      {/* 时段收费 */}
+      <div className="space-y-1.5">
+        <div className="text-xs font-bold text-foreground">时段收费（夜间加价）</div>
+        {store.profile.businessHours?.includes("lateNight") ? (
+          <>
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-muted-foreground shrink-0">深夜（21-24点）订单占比（%）</label>
+              <NumInput value={Math.round((rules.nightOrderShare ?? 0.25) * 100)} onChange={(v) => patch({ nightOrderShare: v / 100 })} step={1} />
+            </div>
+            <div className="text-[10px] text-muted-foreground/70">时段收费 = 0.5 元 × 深夜占比；00:00-06:00 档暂不建模</div>
+          </>
+        ) : (
+          <div className="text-[10px] text-muted-foreground/70">未勾选夜宵营业时段，无夜间加价（时段在「流量决战」关确认）</div>
         )}
       </div>
 

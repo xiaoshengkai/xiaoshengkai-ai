@@ -13,11 +13,13 @@ const TYPE_LABELS: Record<StoreActivity["type"], string> = {
   discount: "折扣",
   fullReduction: "满减",
   redPacket: "红包",
+  superFoodieCard: "超级吃货卡",
 };
 
 function newActivity(type: StoreActivity["type"], id = uid()): StoreActivity {
   if (type === "discount") return { id, type, rate: 0.9, merchantShare: 1 };
   if (type === "fullReduction") return { id, type, threshold: 0, reduction: 0, merchantShare: 1 };
+  if (type === "superFoodieCard") return { id, type, mode: "base", boostAmount: 1, faceValue: 12 };
   return { id, type, amount: 0, merchantShare: 1 };
 }
 
@@ -25,8 +27,17 @@ function newActivity(type: StoreActivity["type"], id = uid()): StoreActivity {
 function glance(a: StoreActivity): string {
   if (a.type === "discount") return `折后 ${(a.rate * 100).toFixed(0)}%`;
   if (a.type === "fullReduction") return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(a.reduction)}`;
-  return `${formatMoney(a.amount)} 红包`;
+  if (a.type === "redPacket") return `${formatMoney(a.amount)} 红包`;
+  if (a.mode === "boost") return `平台 5 元券 + 商家加码 ${formatMoney(a.boostAmount)}`;
+  if (a.mode === "expand") return `膨胀券 ${formatMoney(a.faceValue)}（商家保底 5 元）`;
+  return "平台 5 元券（商家 0 成本）";
 }
+
+const FOODIE_MODES: { value: "base" | "boost" | "expand"; label: string }[] = [
+  { value: "base", label: "仅平台券（0 成本）" },
+  { value: "boost", label: "商家加码" },
+  { value: "expand", label: "膨胀/爆红包" },
+];
 
 interface ActivityEditorProps {
   activities: StoreActivities;
@@ -164,18 +175,73 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                     />
                   </div>
                 )}
-                <div>
-                  <label htmlFor={`act-share-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家承担（%）</label>
-                  <input
-                    id={`act-share-${a.id}`}
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={Number.isFinite(a.merchantShare) ? a.merchantShare * 100 : 100}
-                    onChange={(e) => patch(a.id, { merchantShare: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
-                    className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                  />
-                </div>
+                {a.type === "superFoodieCard" && (
+                  <div className="col-span-2 sm:col-span-4 space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {FOODIE_MODES.map((m) => (
+                        <button
+                          key={m.value}
+                          type="button"
+                          onClick={() => patch(a.id, { mode: m.value })}
+                          className={`brutal-btn px-2 py-1 text-[11px] font-bold ${
+                            a.mode === m.value ? "bg-blue text-white" : "bg-card text-muted-foreground"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    {a.mode === "boost" && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-muted-foreground">商家加码（元）</span>
+                        {[1, 3, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => patch(a.id, { boostAmount: n })}
+                            className={`brutal-btn px-2 py-1 text-[11px] font-bold ${
+                              a.boostAmount === n ? "bg-yellow-soft" : "bg-card text-muted-foreground"
+                            }`}
+                          >
+                            {n} 元
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {a.mode === "expand" && (
+                      <div>
+                        <label htmlFor={`act-face-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">膨胀券面（元，商家保底 5 元）</label>
+                        <input
+                          id={`act-face-${a.id}`}
+                          type="number"
+                          min={5}
+                          value={Number.isFinite(a.faceValue) ? a.faceValue : 12}
+                          step={1}
+                          onChange={(e) => patch(a.id, { faceValue: e.target.value === "" ? 5 : Number(e.target.value) })}
+                          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                        />
+                      </div>
+                    )}
+                    <div className="brutal bg-orange-soft p-2 text-[11px] text-muted-foreground leading-relaxed">
+                      三层资金池：基础 5 元券由平台出（商家 0 成本，佣金仍按券前原价）；加码档商家 100% 自担；
+                      膨胀档商家保底 5 元、超出部分平台补贴。务必去后台营销中心核实「超级会员红包」开关，以结算单为准。
+                    </div>
+                  </div>
+                )}
+                {a.type !== "superFoodieCard" && (
+                  <div>
+                    <label htmlFor={`act-share-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家承担（%）</label>
+                    <input
+                      id={`act-share-${a.id}`}
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={Number.isFinite(a.merchantShare) ? a.merchantShare * 100 : 100}
+                      onChange={(e) => patch(a.id, { merchantShare: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
+                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                    />
+                  </div>
+                )}
               </div>
             </li>
           ))}

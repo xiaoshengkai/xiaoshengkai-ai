@@ -75,8 +75,8 @@ test("resolveReference 平台扣点返回百分比区间", () => {
   assert.ok(r);
   assert.equal(r.unit, "%");
   assert.equal(r.low, 5);
-  assert.equal(r.mid, 8);
-  assert.equal(r.high, 12);
+  assert.equal(r.mid, 6.6);
+  assert.equal(r.high, 8);
 });
 
 test("applyReference 采用租金中位值写入年租金（×12×面积）", () => {
@@ -105,7 +105,7 @@ test("applyReference 装修/设备/扣点/损耗/食材成本/工资 换算正�
   assert.equal(eq.costs.oneTime.equipment, 100000);
 
   const com = applyReference(store, "platform:commissionRate", resolveReference(store, "platform:commissionRate")!)!;
-  assert.equal(com.platformRules.commissionRate, 0.08);
+  assert.equal(com.platformRules.commissionRate, 0.066);
 
   const loss = applyReference(store, "product:p1:lossRate", resolveReference(store, "product:p1:lossRate")!)!;
   assert.equal(loss.products[0].lossRate, 0.05);

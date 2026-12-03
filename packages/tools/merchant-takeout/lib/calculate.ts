@@ -18,7 +18,7 @@ import type {
   LocationCosts,
   RentPaymentMonths,
 } from "./types";
-import { averageMerchantDeliveryFee } from "./delivery";
+import { merchantDeliveryServiceFee } from "./delivery";
 
 export interface BasketResult {
   grossProduct: number;
@@ -139,19 +139,31 @@ export function calculateBasket(
     const act = activityMap.get(id);
     if (!act) continue;
     let d = 0;
+    let merchantCost = 0;
     if (act.type === "discount") {
       const rate = Math.min(1, Math.max(0, act.rate)); // 折扣率钳制到 0~1
       d = subtotal * (1 - rate);
       subtotal *= rate;
+      merchantCost = d * act.merchantShare;
     } else if (act.type === "fullReduction") {
       if (subtotal >= act.threshold) d = Math.min(act.reduction, subtotal); // 减免不超过剩余金额
       subtotal -= d;
-    } else {
+      merchantCost = d * act.merchantShare;
+    } else if (act.type === "redPacket") {
       d = Math.min(act.amount, subtotal); // 红包不超过剩余金额
       subtotal -= d;
+      merchantCost = d * act.merchantShare;
+    } else {
+      // 超级吃货卡：券面分档（base=5 / boost=5+加码 / expand=自定义券面），
+      // 商家承担固定额（base 0 / boost 加码额 / expand 保底 5），超出部分平台补贴。
+      const faceValue =
+        act.mode === "boost" ? 5 + act.boostAmount : act.mode === "expand" ? act.faceValue : 5;
+      d = Math.min(faceValue, subtotal);
+      subtotal -= d;
+      merchantCost = act.mode === "boost" ? act.boostAmount : act.mode === "expand" ? 5 : 0;
     }
     totalDiscount += d;
-    merchantDiscountCost += d * act.merchantShare;
+    merchantDiscountCost += merchantCost;
   }
 
   const cb = rules.commissionBase;
@@ -162,9 +174,9 @@ export function calculateBasket(
       (rules.discountBeforeCommission ? totalDiscount : 0),
     0,
   );
-  const commission = commissionBase * (rules.commissionRate ?? 0);
+  const commission = Math.max(commissionBase * (rules.commissionRate ?? 0), rules.minCommission ?? 0);
   const platformFee = commission + (rules.fixedServiceFee ?? 0);
-  const merchantDeliveryCost = averageMerchantDeliveryFee(rules);
+  const merchantDeliveryCost = merchantDeliveryServiceFee(rules, grossProduct);
 
   const settlement =
     grossProduct +
@@ -380,6 +392,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   let avgPackagingCost = 0;
   let avgCommission = 0;
   let avgMerchantDiscountCost = 0;
+  let avgMerchantDeliveryCost = 0;
   results.forEach((r, i) => {
     const w = totalShare > 0 ? (store.baskets[i].orderShare || 0) / totalShare : 0;
     avgContribution += r.contribution * w;
@@ -390,6 +403,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
     avgPackagingCost += r.packagingCost * w;
     avgCommission += r.commission * w;
     avgMerchantDiscountCost += r.merchantDiscountCost * w;
+    avgMerchantDeliveryCost += r.merchantDeliveryCost * w;
   });
 
   const grossRevenue = totalOrders * avgGrossProduct;
@@ -399,7 +413,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   const packagingCost = totalOrders * avgPackagingCost;
   const commissionCost = totalOrders * avgCommission;
   const fixedServiceFeeCost = totalOrders * (store.platformRules.fixedServiceFee ?? 0);
-  const deliveryCost = totalOrders * averageMerchantDeliveryFee(store.platformRules);
+  const deliveryCost = totalOrders * avgMerchantDeliveryCost;
   const merchantDiscountCost = totalOrders * avgMerchantDiscountCost;
 
   const monthContribution = totalOrders * avgContribution - input.promotionBudget;

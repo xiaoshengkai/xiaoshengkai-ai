@@ -3,7 +3,7 @@
  * 支持固定每单与按距离阶梯两种签约计价方式；距离不足一步向上取整。
  * 订单距离分布（0-1 / 1-2 / 2-2.5 / 2.5+ km）用于加权平均配送费。
  */
-import type { DeliveryPricing, DeliveryDistanceMix, PlatformRules } from "./types";
+import type { DeliveryPricing, DeliveryDistanceMix, PlatformRules, PriceCharge } from "./types";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -73,4 +73,29 @@ export function averageMerchantDeliveryFee(rules: PlatformRules): number {
     return computeAverageDeliveryFee(rules.deliveryPricing, rules.deliveryDistanceMix);
   }
   return r2(rules.merchantDeliveryFee ?? 0);
+}
+
+/** 配送价格收费：金额低于免费门槛为 0；否则逐档每满 perAmount 加价 fee（活动前原价口径） */
+export function computePriceCharge(pc: PriceCharge | undefined, amount: number): number {
+  if (!pc || amount <= pc.freeBelow) return 0;
+  let fee = 0;
+  let floor = pc.freeBelow;
+  for (const tier of pc.tiers) {
+    if (amount <= floor) break;
+    const ceiling = tier.upTo === null ? Infinity : tier.upTo;
+    const charged = Math.min(amount, ceiling);
+    const steps = Math.floor((charged - floor) / tier.perAmount);
+    fee += steps * tier.fee;
+    if (amount <= ceiling) break;
+    floor = ceiling;
+  }
+  return r2(fee);
+}
+
+/** 商家配送服务费（单笔）= 起步价(距离) + 距离加价 + 价格收费 + 时段收费 */
+export function merchantDeliveryServiceFee(rules: PlatformRules, orderAmount: number): number {
+  const distance = averageMerchantDeliveryFee(rules);
+  const price = computePriceCharge(rules.priceCharge, orderAmount);
+  const night = r2(0.5 * (rules.nightOrderShare ?? 0));
+  return r2(distance + price + night);
 }

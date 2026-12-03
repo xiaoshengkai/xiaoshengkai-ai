@@ -479,3 +479,53 @@ test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真�
   assert.equal(r.utilities, 1440);
   assert.equal(r.venueMonthlyTotal, 12240);
 });
+
+test("超级吃货卡 base：券面 5 元平台承担、佣金按券前原价", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", name: "饭", price: 25.9, ingredientCost: 10, lossRate: 0, packagingCost: 1, packagingFee: 2 }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.activities = {
+    list: [{ id: "fc", type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 }],
+    stackOrder: ["fc"],
+  };
+  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  assert.equal(r.totalDiscount, 5);
+  assert.equal(r.merchantDiscountCost, 0);
+  assert.equal(r.commissionBase, 25.9);
+  assert.equal(r.commission, 2.59);
+});
+
+test("超级吃货卡 boost：商家自担加码额", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.activities = {
+    list: [{ id: "fc", type: "superFoodieCard", mode: "boost", boostAmount: 3, faceValue: 8 }],
+    stackOrder: ["fc"],
+  };
+  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  assert.equal(r.totalDiscount, 8);
+  assert.equal(r.merchantDiscountCost, 3);
+});
+
+test("超级吃货卡 expand：商家保底 5 元", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.activities = {
+    list: [{ id: "fc", type: "superFoodieCard", mode: "expand", boostAmount: 0, faceValue: 12 }],
+    stackOrder: ["fc"],
+  };
+  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  assert.equal(r.totalDiscount, 12);
+  assert.equal(r.merchantDiscountCost, 5);
+});
+
+test("佣金保底：commission 不低于 minCommission", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", name: "饭", price: 10, ingredientCost: 3, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.platformRules = { ...store.platformRules, commissionRate: 0.05, minCommission: 1.49 };
+  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  assert.equal(r.commission, 1.49);
+});

@@ -91,7 +91,7 @@ export function resolveReference(store: MerchantStore, target: EvidenceTarget): 
     return range(l, m, h, "元", `参考${store.profile.category || "同类"}后厨设备配置`, store);
   }
   if (target === "platform:commissionRate") {
-    return range(5, 8, 12, "%", "淘宝闪购扣点兜底，优先采用联网规则", store);
+    return range(5, 6.6, 8, "%", "淘宝闪购技术服务费（2026 新合同普遍 6.6%，保底 1.49 元/单），优先采用联网规则", store);
   }
   if (target === "platform:merchantDeliveryFee") {
     return range(0, 2, 5, "元/单", "商家承担配送费兜底，优先采用联网规则", store);

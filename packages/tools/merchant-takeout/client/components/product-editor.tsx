@@ -100,11 +100,11 @@ export default function ProductEditor({ products, onChange }: ProductEditorProps
                 <ReferenceField target={`product:${p.id}:ingredientCost`} label="食材总成本（元）" money />
                 <ReferenceField target={`product:${p.id}:lossRate`} label="损耗率（%）" percent step={0.1} />
                 <div>
-                  <label htmlFor={`product-packcost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">包装成本（元）</label>
+                  <label htmlFor={`product-packcost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家包装耗材成本（元/份）</label>
                   <NumInput id={`product-packcost-${p.id}`} value={p.packagingCost} onChange={(v) => patch(p.id, { packagingCost: v })} money />
                 </div>
                 <div>
-                  <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客包装费（元）</label>
+                  <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客支付包装费（元/份）</label>
                   <NumInput id={`product-packfee-${p.id}`} value={p.packagingFee} onChange={(v) => patch(p.id, { packagingFee: v })} money />
                 </div>
               </div>

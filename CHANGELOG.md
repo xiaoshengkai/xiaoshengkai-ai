@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.98 (2026-12-03) — 外卖开店模拟器：平台选择 + 超级吃货卡 + 配送服务费完整公式
+
+### 变更
+- **开店平台选择**：创建店铺第 1 步新增「选择平台」卡片（目前仅「淘宝闪购」，后续扩展不改店铺结构），写入 `platformRules.platform`；平台规则编辑器顶部显示当前平台名（`lib/platform.ts` 新增 `PLATFORM_LABELS` / `DELIVERY_BASE_FEE_BY_CITY`）。
+- **超级吃货卡活动**（新活动类型 `superFoodieCard`）：三层资金池模型——`base` 平台 5 元券商家 0 成本（佣金仍按券前原价）、`boost` 商家自担加码额（1/3/5 元）、`expand` 膨胀券商家保底 5 元超出部分平台补。创建店铺默认勾选 base 档；活动编辑器加档位选择器 + 三层资金池说明卡 + 「以结算单为准」警示。计算上 `calculateBasket` 活动循环特判吃货卡：券面分档推导、商家承担固定额（非比例）。
+- **配送服务费完整公式**（`lib/delivery.ts` 新增 `computePriceCharge` / `merchantDeliveryServiceFee`）：起步价(距离) + 距离加价 + 价格收费 + 时段收费；`PlatformRules` 新增 `priceCharge`（活动前原价阶梯加价，默认版本 A：25 以下免费 / 25-50 每 3 元 +0.57 / 50+ 每 3 元 +0.54）、`nightOrderShare`（深夜 21-24 点订单占比，时段收费 = 0.5 × 占比，按营业时段推导）、`minCommission`（佣金保底，`commission = max(基数×费率, 保底)`，参考 6.6% / 1.49 元）。`calculateMonth` 配送费改按购物篮加权平均（价格收费依赖原价，不再单独 `averageMerchantDeliveryFee`）；距离起步价按已知城市预填（舟山 2.1 / 台州 2.8 / 合肥 3.1 / 东莞 3.7 / 北京 3.8）。
+- **佣金参考值**：`platform:commissionRate` 参考区间中位 8% → 6.6%（2026 新合同普遍值），basis 注明保底 1.49 元/单。
+- 节假日收费暂不建模（规则「如有」且缺确定数值）。
+
+### 验证
+- 新增超级吃货卡三档 / 佣金保底（calculate）+ 价格收费 / 配送服务费（delivery）测试；typecheck + test（121 tools）全绿。
+
 ## v0.11.97 (2026-12-02) — 外卖开店模拟器：修复快照无反应 + AI 报告持久化
 
 ### 变更

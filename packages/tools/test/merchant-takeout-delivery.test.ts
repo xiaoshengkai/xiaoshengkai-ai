@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { DeliveryPricing, DeliveryDistanceMix, PlatformRules } from "../merchant-takeout/lib/types";
-import { computeDeliveryFee, computeAverageDeliveryFee, normalizeDistanceMix, averageMerchantDeliveryFee } from "../merchant-takeout/lib/delivery";
+import { computeDeliveryFee, computeAverageDeliveryFee, normalizeDistanceMix, averageMerchantDeliveryFee, computePriceCharge, merchantDeliveryServiceFee } from "../merchant-takeout/lib/delivery";
 
 const distancePricing: DeliveryPricing = {
   mode: "distance",
@@ -57,4 +57,23 @@ test("normalizeDistanceMix 归一化到 100", () => {
 test("averageMerchantDeliveryFee 旧字段兼容", () => {
   assert.equal(averageMerchantDeliveryFee(rules({ merchantDeliveryFee: 3 })), 3);
   assert.equal(averageMerchantDeliveryFee(rules({ merchantDeliveryFee: 3, deliveryPricing: distancePricing })), 2.8);
+});
+
+test("computePriceCharge 版本 A 阶梯", () => {
+  const pc = { freeBelow: 25, tiers: [{ upTo: 50, perAmount: 3, fee: 0.57 }, { upTo: null, perAmount: 3, fee: 0.54 }] };
+  assert.equal(computePriceCharge(pc, 20), 0);
+  assert.equal(computePriceCharge(pc, 25), 0);
+  assert.equal(computePriceCharge(pc, 28), 0.57);
+  assert.equal(computePriceCharge(pc, 50), 4.56);
+  assert.equal(computePriceCharge(pc, 56), 5.64);
+  assert.equal(computePriceCharge(undefined, 100), 0);
+});
+
+test("merchantDeliveryServiceFee = 起步价 + 价格收费 + 时段收费", () => {
+  const r = rules({
+    deliveryPricing: { mode: "fixed", feePerOrder: 3 },
+    priceCharge: { freeBelow: 20, tiers: [{ upTo: null, perAmount: 1, fee: 1 }] },
+    nightOrderShare: 0.5,
+  });
+  assert.equal(merchantDeliveryServiceFee(r, 25), 8.25);
 });

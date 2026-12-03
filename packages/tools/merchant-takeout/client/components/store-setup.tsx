@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { X, ArrowRight, ArrowLeft, Loader2 } from "lucide-react";
 import type { MerchantStore, StoreStage } from "../../lib/types";
 import { roundMoney } from "../../lib/numbers";
+import { PLATFORM_LABELS } from "../../lib/platform";
 import { CATEGORIES, STAGE_LABELS } from "./meta";
 
 interface StoreSetupProps {
@@ -80,6 +81,7 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
   const fieldId = useId();
   const [step, setStep] = useState<1 | 2>(1);
   const [stage, setStage] = useState<StoreStage>("first-time");
+  const [platform, setPlatform] = useState<"taobao-flash">("taobao-flash");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const [tagsText, setTagsText] = useState("");
@@ -102,6 +104,7 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
   const close = () => {
     setStep(1);
     setStage("first-time");
+    setPlatform("taobao-flash");
     setName("");
     setCategory("");
     setTagsText("");
@@ -155,7 +158,7 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
       const putRes = await fetch(`${BASE}/api/tools/merchant-takeout?id=${store.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profile }),
+        body: JSON.stringify({ profile, platformRules: { ...store.platformRules, platform } }),
       });
       const putData = await putRes.json();
       if (!putRes.ok || !putData.ok) throw new Error(putData.error || "保存失败");
@@ -204,6 +207,25 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div>
+                <div className="text-xs text-muted-foreground block mb-1.5">选择平台</div>
+                <div className="grid grid-cols-1 gap-2">
+                  {(["taobao-flash"] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPlatform(p)}
+                      className={`brutal-btn px-3 py-2 text-xs font-bold text-left ${
+                        platform === p ? "bg-blue text-white" : "bg-card text-muted-foreground"
+                      }`}
+                    >
+                      {PLATFORM_LABELS[p]}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[10px] text-muted-foreground/70 mt-1">目前仅支持淘宝闪购（饿了么体系），更多平台即将开放</div>
               </div>
 
               <div>

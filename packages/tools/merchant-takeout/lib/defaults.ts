@@ -21,6 +21,7 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
  */
 export function createEmptyStore(name: string): MerchantStore {
   const now = Date.now();
+  const foodieCardId = randomUUID();
   return {
     id: randomUUID(),
     createdAt: now,
@@ -74,8 +75,8 @@ export function createEmptyStore(name: string): MerchantStore {
       source: {},
     },
     activities: {
-      list: [],
-      stackOrder: [],
+      list: [{ id: foodieCardId, type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 }],
+      stackOrder: [foodieCardId],
     },
     loss: { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: false },
     tax: { rate: 0, base: "preTaxProfit", confirmed: false },

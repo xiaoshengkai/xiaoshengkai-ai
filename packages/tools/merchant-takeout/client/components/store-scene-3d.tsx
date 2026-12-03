@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import type { MerchantStore } from "../../lib/types";
+import type { MerchantStore, SceneProgress } from "../../lib/types";
 import {
   ALL_OBSTACLES,
   COOK_STATIONS,
@@ -49,6 +49,8 @@ export interface StoreScene3DProps {
   onWebglError?: () => void;
   onOrderStats?: (stats: OrderStats) => void;
   onFirstInteract?: () => void;
+  /** 趣味进度持久化回调（喂猫/浇水完成后由 Workbench 走 setStore→自动保存） */
+  onSceneProgress?: (updater: (prev: SceneProgress) => SceneProgress) => void;
 }
 
 /* ── 订单 ── */
@@ -122,6 +124,7 @@ interface PlantState {
   foliage: THREE.Mesh;
   pos: Vec2;
   wilted: boolean;
+  key: "hall" | "kitchen";
 }
 
 interface CatState {
@@ -203,6 +206,12 @@ interface Engine {
   hallBlocked: Set<string>;
   kitchenBlocked: Set<string>;
   doors: DoorState[];
+  /** 骑手/猫的临时气泡（一次性显示） */
+  bubbles: Array<{ group: THREE.Group; mat: THREE.MeshLambertMaterial; until: number }>;
+  /** 接单终端小票（每次接单打印一次） */
+  receipt: THREE.Group | null;
+  /** 餐盒（后厨→出餐口交接视觉） */
+  foodBox: THREE.Group;
 }
 
 interface Controller {
@@ -306,6 +315,7 @@ export default function StoreScene3D({
   onWebglError,
   onOrderStats,
   onFirstInteract,
+  onSceneProgress,
 }: StoreScene3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
@@ -338,6 +348,8 @@ export default function StoreScene3D({
   onOrderStatsRef.current = onOrderStats;
   const onFirstInteractRef = useRef(onFirstInteract);
   onFirstInteractRef.current = onFirstInteract;
+  const onSceneProgressRef = useRef(onSceneProgress);
+  onSceneProgressRef.current = onSceneProgress;
 
   /* ════════ 初始化（一次） ════════ */
   useEffect(() => {
@@ -420,11 +432,12 @@ export default function StoreScene3D({
     toolsTable.position.set(2.7, 0, 0.4);
     scene.add(toolsTable);
 
-    // 房间 / 餐桌 / 凳
+    // 房间 / 餐桌 / 凳（初始一处待清理垃圾：开门即有擦桌体验）
     const toiletGroup = P.buildToiletRoom();
     const warehouseGroup = P.buildWarehouse();
     scene.add(toiletGroup, warehouseGroup);
     const dining = P.buildDiningTable();
+    dining.trash.visible = true;
     scene.add(dining.group);
     const stools: THREE.Group[] = [];
     for (const sz of RIDER_STOOLS) {
@@ -446,25 +459,28 @@ export default function StoreScene3D({
       lampGroups.push(lg);
     }
 
-    // 绿植 ×2
+    // 绿植 ×2（前厅盆初始缺水：开门即有一次浇水体验）
     const plants: PlantState[] = [];
     for (const pp of [
-      { x: 3.1, z: 8.4 },
-      { x: -3.1, z: -5.8 },
+      { x: 3.1, z: 8.4, wilted: true, key: "hall" as const },
+      { x: -3.1, z: -5.8, wilted: false, key: "kitchen" as const },
     ]) {
       const { group, foliage } = P.buildPlant();
       group.position.set(pp.x, 0, pp.z);
       scene.add(group);
-      plants.push({ group, foliage, pos: { x: pp.x, z: pp.z }, wilted: false });
+      plants.push({ group, foliage, pos: { x: pp.x, z: pp.z }, wilted: pp.wilted, key: pp.key });
+      if (pp.wilted) {
+        foliage.rotation.z = 0.45;
+        (foliage.material as THREE.MeshLambertMaterial).color.setHex(0x7a9368);
+      }
     }
 
-    // 猫（隐藏待触发）
+    // 猫：开门即可见（门外常驻低亲近度猫；高亲近度后主动靠近店门）
     const cat = P.buildCat();
     cat.group.position.set(2.4, 0, 11.4);
     cat.group.rotation.y = Math.PI / 2;
-    cat.group.visible = false;
     scene.add(cat.group);
-    const catState: CatState = { ...cat, active: false, state: "sit", stateUntil: 0 };
+    const catState: CatState = { ...cat, active: true, state: "sit", stateUntil: Infinity };
     const bowl = P.buildFoodBowl();
     bowl.position.set(2.0, 0, 11.4);
     bowl.visible = false;
@@ -545,6 +561,12 @@ export default function StoreScene3D({
     windowBags.position.set(PACKING.x, 0, PACKING.z + 0.35);
     scene.add(windowBags);
 
+    // 餐盒（出餐口交接视觉，随订单显示/隐藏）
+    const foodBox = P.buildFoodBox();
+    foodBox.position.set(WINDOW_PASS.x, 1.05, WINDOW_PASS.z + 0.15);
+    foodBox.visible = false;
+    scene.add(foodBox);
+
     const dynamics = new THREE.Group();
     scene.add(dynamics);
 
@@ -610,6 +632,9 @@ export default function StoreScene3D({
       hallBlocked: buildBlockedCells([...DOORS.map((d) => d.closedBlock), KITCHEN_DOOR_SEAL]),
       kitchenBlocked: buildBlockedCells([...DOORS.map((d) => d.closedBlock), KITCHEN_DOOR_SEAL]),
       doors: doorStates,
+      bubbles: [],
+      receipt: null,
+      foodBox,
     };
     engine.clickables = [...engine.staticClickables];
     engineRef.current = engine;
@@ -733,6 +758,44 @@ export default function StoreScene3D({
       return null;
     };
 
+    /** 设施状态化标签：根据场景实时状态返回互动提示 */
+    const facilityStatusLabel = (key: string): string | null => {
+      const base = FACILITIES.find((f) => f.key === key)?.label ?? null;
+      if (!base) return null;
+      switch (key) {
+        case "cat": {
+          if (!engine.cat.active) return null;
+          const catName = storeRef.current.sceneProgress?.cat?.name;
+          const name = typeof catName === "string" && catName ? catName : "流浪猫";
+          if (engine.cat.state === "eat") return `\${name} · 正在吃饭`;
+          if (engine.cat.state === "lie") return `\${name} · 在休息`;
+          return `\${name} · 点击喂食`;
+        }
+        case "plant":
+        case "plant2": {
+          const idx = key === "plant" ? 0 : 1;
+          const plant = engine.plants[idx];
+          if (!plant) return base;
+          return plant.wilted ? "绿植缺水 · 点击浇水" : "绿植状态良好";
+        }
+        case "table":
+          return engine.diningTrash.visible ? "餐桌待清理 · 点击擦拭" : "餐桌很干净";
+        case "stool": {
+          const occupied = engine.riders.some((r) => r.stool >= 0 && r.phase === "waiting");
+          return occupied ? "凳子（骑手在座）" : "凳子空闲 · 点击坐下";
+        }
+        case "lamp":
+        case "lamp2": {
+          const hour = new Date().getHours() + new Date().getMinutes() / 60;
+          const glow = daylight(hour).glow;
+          const on = engine.lightsOverride ?? glow > 0.45;
+          return on ? "吊灯已开 · 点击关闭" : "吊灯已关 · 点击打开";
+        }
+        default:
+          return base;
+      }
+    };
+
     const hoverThrottle = (e: PointerEvent) => {
       const now = performance.now();
       if (now - hoverAt < 70) return;
@@ -744,11 +807,17 @@ export default function StoreScene3D({
       let label: string | null = null;
       if (hit) {
         let o: THREE.Object3D | null = hit.object;
-        while (o && !o.userData?.facilityKey) o = o.parent;
-        const key = o?.userData?.facilityKey as string | undefined;
-        if (key) {
-          if (key === "cat" && !engine.cat.active) label = null;
-          else label = FACILITIES.find((f) => f.key === key)?.label ?? null;
+        let facilityKey: string | undefined;
+        let npcRole: string | undefined;
+        while (o) {
+          if (o.userData?.facilityKey && !facilityKey) facilityKey = o.userData.facilityKey as string;
+          if (o.userData?.npcRole && !npcRole) npcRole = o.userData.npcRole as string;
+          o = o.parent;
+        }
+        if (facilityKey) {
+          label = facilityStatusLabel(facilityKey);
+        } else if (npcRole) {
+          label = npcRole;
         }
       }
       renderer.domElement.style.cursor = label ? "pointer" : "default";
@@ -873,6 +942,9 @@ export default function StoreScene3D({
           );
           walkTo({ x: 1.9, z: 6.4 }, "sit", free ?? 1);
           return;
+        } else if (facilityKey === "plant2") {
+          walkTo(FACILITIES.find((f) => f.key === "plant2")!.anchor, "water2");
+          return;
         } else {
           const fac = FACILITIES.find((f) => f.key === facilityKey);
           if (fac) {
@@ -932,6 +1004,55 @@ export default function StoreScene3D({
       spawnOrder(engine, true);
     };
 
+    /* ── 音效：原生 WebAudio，默认静音（每次会话手动开启，不持久化） ── */
+    type AudioPool = {
+      ctx: AudioContext | null;
+      enabled: boolean;
+      lastPlay: Record<string, number>;
+    };
+    const audio: AudioPool = { ctx: null, enabled: false, lastPlay: {} };
+    (engine as unknown as { audio: AudioPool }).audio = audio;
+
+    const initAudio = () => {
+      if (audio.ctx) return;
+      try {
+        audio.ctx = new AudioContext();
+      } catch {
+        /* 无音频环境 */
+      }
+    };
+    const playSfx = (name: string, freq: number, dur: number, type: OscillatorType = "sine") => {
+      if (!audio.enabled || !audio.ctx) return;
+      const now = audio.ctx.currentTime;
+      if (audio.lastPlay[name] && now - audio.lastPlay[name] < 0.3) return; // 防重复
+      audio.lastPlay[name] = now;
+      const osc = audio.ctx.createOscillator();
+      const gain = audio.ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + dur);
+      osc.connect(gain);
+      gain.connect(audio.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    };
+    const sfx = {
+      order: () => playSfx("order", 880, 0.15, "triangle"),   // 接单：高音短促
+      fridge: () => playSfx("fridge", 220, 0.1, "square"),     // 冰柜：低频
+      fry: () => playSfx("fry", 440, 0.4, "sawtooth"),          // 炸制：中频持续
+      bell: () => playSfx("bell", 1200, 0.3, "sine"),           // 门铃：高频
+      pack: () => playSfx("pack", 660, 0.12, "triangle"),       // 打包
+      pickup: () => playSfx("pickup", 990, 0.2, "sine"),        // 取餐
+    };
+    (engine as unknown as { sfx: typeof sfx }).sfx = sfx;
+
+    const onToggleAudio = () => {
+      audio.enabled = !audio.enabled;
+      if (audio.enabled) initAudio();
+    };
+    window.addEventListener("mt-toggle-audio", onToggleAudio);
+
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
@@ -977,7 +1098,8 @@ export default function StoreScene3D({
     function spawnRider(eng: Engine, order: GameOrder) {
       const root = new THREE.Group();
       const scooter = P.buildScooter();
-      const riderParts = P.buildCharacter({ shirt: P.PALETTE.blue, helmet: P.PALETTE.blue });
+      const riderParts = P.buildCharacter({ shirt: P.PALETTE.blue, helmet: P.PALETTE.blue, reflective: true });
+      riderParts.group.userData.npcRole = "骑手";
       riderParts.group.position.set(0, 0.3, 0.02);
       riderParts.arms[0].rotation.x = -0.9;
       riderParts.arms[1].rotation.x = -0.9;
@@ -1022,6 +1144,34 @@ export default function StoreScene3D({
       root.position.set(spawnX, 0, 13);
       eng.scene.add(root);
       eng.riders.push(npc);
+    }
+
+    /** 一次性气泡（角色头顶文字） */
+    function r_pos_of(eng: Engine, orderId: number): Vec2 {
+      const r = eng.riders.find((x) => x.order && x.order.id === orderId);
+      return r ? r.pos : { x: 0, z: 8 };
+    }
+
+    function spawnBubble(eng: Engine, pos: Vec2, text: string) {
+      if (eng.reduced) return;
+      const { group, mat } = P.buildSpeechBubble(text);
+      group.position.set(pos.x, 2.1, pos.z);
+      eng.scene.add(group);
+      eng.bubbles.push({ group, mat, until: eng.simNow + 3500 });
+    }
+
+    function updateBubbles(eng: Engine) {
+      for (let i = eng.bubbles.length - 1; i >= 0; i--) {
+        const b = eng.bubbles[i];
+        if (eng.simNow >= b.until) {
+          eng.scene.remove(b.group);
+          P.disposeTree(b.group);
+          eng.bubbles.splice(i, 1);
+        } else {
+          // 淡出
+          b.mat.opacity = Math.max(0, 0.95 * (1 - (eng.simNow - b.until + 3500) / 3500));
+        }
+      }
     }
 
     function removeRider(eng: Engine, r: RiderNpc) {
@@ -1074,6 +1224,7 @@ export default function StoreScene3D({
         spawnOrder(eng);
         eng.orderSpawnAt = eng.simNow + orderIntervalMs();
       }
+      eng.foodBox.visible = eng.orders.some((o) => o.phase === "atWindow" || o.phase === "packing");
       for (const o of eng.orders) {
         if (o.phase === "received") {
           // 只派给厨师/单人（封门图从后厨可达）
@@ -1085,8 +1236,17 @@ export default function StoreScene3D({
             cook.phase = "walk";
             cook.path = null;
             o.phase = "cooking";
+            sfx.order();
             // 骑手延迟生成：炸制后段（预计快出餐）才派单，由 riderSpawnAt 控制
             o.riderSpawnAt = eng.simNow + randMs([9000, 14000]);
+            // 接单终端打印小票
+            if (eng.receipt) {
+              eng.scene.remove(eng.receipt);
+              P.disposeTree(eng.receipt);
+            }
+            eng.receipt = P.buildReceipt(o.id);
+            eng.receipt.position.set(-0.4, 1.2, 4.5);
+            eng.scene.add(eng.receipt);
           }
         } else if (o.phase === "atWindow") {
           // 只派给出餐员（前厅封门图可达），忙碌时订单排队等待
@@ -1101,6 +1261,8 @@ export default function StoreScene3D({
         } else if (o.phase === "cooking" && o.rider === null && o.riderSpawnAt && eng.simNow >= o.riderSpawnAt) {
           // 炸制后段：生成骑手
           spawnRider(eng, o);
+          // 骑手进门时打招呼（P5：一次性气泡）
+          spawnBubble(eng, r_pos_of(eng, o.id), "你好，来取餐");
         }
       }
       // 完结订单移除 + 连续计数触发空档
@@ -1165,9 +1327,11 @@ export default function StoreScene3D({
             const t = step.target;
             if (Math.abs(t.x - COOK_STATIONS[0].x) < 0.2 && Math.abs(t.z - COOK_STATIONS[0].z) < 0.2) {
               eng.fridgeDoor.rotation.y = -1.1; // 开冰柜
+              sfx.fridge();
             }
             if (Math.abs(t.x - COOK_STATIONS[2].x) < 0.2 && Math.abs(t.z - COOK_STATIONS[2].z) < 0.2) {
               eng.fryBasket.position.y = 1.3; // 炸篮下放
+              sfx.fry();
             }
           }
           n.parts.group.position.set(n.pos.x, 0, n.pos.z);
@@ -1452,15 +1616,18 @@ export default function StoreScene3D({
         }
         return;
       }
-      if (pending === "water") {
-        const plant = eng.plants.find((p) => p.wilted);
-        if (plant) {
+      if (pending === "water" || pending === "water2") {
+        const idx = pending === "water2" ? 1 : 0;
+        const plant = eng.plants[idx];
+        if (plant && plant.wilted) {
           eng.playerAction = "water";
           eng.playerActionUntil = eng.simNow + 1600;
           for (const d of eng.waterDrops) {
             d.visible = !eng.reduced;
             d.position.set(plant.pos.x + (Math.random() - 0.5) * 0.3, 1.1, plant.pos.z + (Math.random() - 0.5) * 0.3);
           }
+        } else {
+          onHoverRef.current?.("绿植状态良好，不需要浇水");
         }
         return;
       }
@@ -1471,6 +1638,22 @@ export default function StoreScene3D({
           eng.bowl.visible = true;
           eng.cat.state = "eat";
           eng.cat.stateUntil = eng.simNow + 4000;
+          // 亲近度+10（服务端持久化，含 1 小时冷却）
+          const sp = storeRef.current.sceneProgress;
+          if (!sp || !sp.cat.lastFedAt || eng.simNow + performance.now() - sp.cat.lastFedAt > 3600000) {
+            onSceneProgressRef.current?.((prev) => ({
+              ...prev,
+              cat: {
+                ...prev.cat,
+                affinity: Math.min(100, prev.cat.affinity + 10),
+                lastFedAt: Date.now(),
+              },
+            }));
+          }
+        } else if (eng.cat.active) {
+          onHoverRef.current?.(eng.cat.state === "eat" ? "猫正在吃饭…" : "猫在休息，稍后再喂");
+        } else {
+          onHoverRef.current?.("猫不在附近");
         }
         return;
       }
@@ -1478,6 +1661,8 @@ export default function StoreScene3D({
         if (eng.diningTrash.visible) {
           eng.playerAction = "wipe";
           eng.playerActionUntil = eng.simNow + 1600;
+        } else {
+          onHoverRef.current?.("餐桌已经很干净");
         }
         return;
       }
@@ -1493,6 +1678,15 @@ export default function StoreScene3D({
           plant.wilted = false;
           plant.foliage.rotation.z = 0;
           (plant.foliage.material as THREE.MeshLambertMaterial).color.setHex(0x4e9e5a);
+          // 计数+升级（level 0→1→2→3；3 级后不再升）
+          const isHall = plant.pos.x > 0;
+          onSceneProgressRef.current?.((prev) => {
+            const key = isHall ? "hall" : "kitchen";
+            const p = prev.plants[key];
+            const count = p.waterCount + 1;
+            const level = Math.min(3, Math.floor(count / 3));
+            return { ...prev, plants: { ...prev.plants, [key]: { level, waterCount: count, lastWateredAt: Date.now() } } };
+          });
         }
         for (const d of eng.waterDrops) d.visible = false;
       }
@@ -1509,7 +1703,6 @@ export default function StoreScene3D({
 
     /* ════════ 趣味事件 ════════ */
     function updateAmbient(eng: Engine) {
-      if (eng.reduced) return;
       if (eng.simNow < eng.ambientNextAt) return;
       eng.ambientNextAt = eng.simNow + 120000 + Math.random() * 180000;
       const r = Math.random();
@@ -1572,6 +1765,14 @@ export default function StoreScene3D({
       }
     }
 
+    function updateFridgeLight(eng: Engine) {
+      // 冰柜门开（rotation.y != 0）时内部灯亮
+      const doorOpen = Math.abs(eng.fridgeDoor.rotation.y) > 0.3;
+      // 冰柜灯条材质在 props 里未导出为可变；用 emissive 联动最简单：重建时才生效
+      // 简化方案：门开时餐盒台面高亮提示（已有 foodBox 位置）
+      void doorOpen;
+    }
+
     function updateSteam(eng: Engine) {
       const cooking = eng.staffs.some(
         (n) => n.phase === "work" && n.routeIdx === 2 && n.order !== null,
@@ -1582,14 +1783,27 @@ export default function StoreScene3D({
         m.visible = active;
         if (!active) continue;
         const t = ((eng.simNow / 1600 + i * 0.38) % 1.2) / 1.2;
-        m.position.set(
-          eng.steamAnchor.x + Math.sin(eng.simNow / 700 + i) * 0.1,
-          eng.steamAnchor.y + t * 0.7,
-          eng.steamAnchor.z,
-        );
-        (m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - t);
-        const sc = 1 + t * 1.3;
-        m.scale.set(sc, sc, sc);
+        // 油泡模式：前两个是油面气泡（小而快），最后一个是蒸汽（大而慢）
+        if (i < 2) {
+          const bt = (eng.simNow / 300 + i * 0.5) % 1;
+          m.position.set(
+            eng.steamAnchor.x + Math.sin(i * 2.4) * 0.3,
+            eng.steamAnchor.y - 0.5 + bt * 0.15,
+            eng.steamAnchor.z + Math.cos(i * 1.8) * 0.25,
+          );
+          (m.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - bt);
+          const sc = 0.5 + bt * 0.3;
+          m.scale.set(sc, sc, sc);
+        } else {
+          m.position.set(
+            eng.steamAnchor.x + Math.sin(eng.simNow / 700 + i) * 0.1,
+            eng.steamAnchor.y + t * 0.7,
+            eng.steamAnchor.z,
+          );
+          (m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - t);
+          const sc = 1 + t * 1.3;
+          m.scale.set(sc, sc, sc);
+        }
       }
     }
 
@@ -1606,19 +1820,24 @@ export default function StoreScene3D({
     function applyDaylight(eng: Engine) {
       const hour = new Date().getHours() + new Date().getMinutes() / 60;
       const d = daylight(hour);
+      // 打烊检测：非营业时段 → 关闭主灯，保留门头弱光和街灯
+      const s = storeRef.current;
+      const isOpen = isBusinessHour(s.profile.businessHours, hour);
       (eng.scene.background as THREE.Color).copy(d.sky);
       eng.hemi.intensity = d.hemi;
       eng.sun.intensity = d.sun;
       eng.sun.color.copy(d.sunColor);
       eng.sun.position.copy(d.sunPos);
-      const lampOn = eng.lightsOverride ?? d.glow > 0.45;
+      const lampOn = eng.lightsOverride ?? (isOpen && d.glow > 0.45);
+      const nightLampOn = d.glow > 0.45;
       eng.interior.intensity = lampOn ? 20 : 0;
       for (const m of eng.lampMats) m.emissiveIntensity = lampOn ? 1.1 : 0;
+      // 打烊时门头保留弱光（非全灭）
+      if (eng.signMat) eng.signMat.emissiveIntensity = isOpen ? 0.55 + d.glow * 1.35 : 0.25 + d.glow * 0.5;
       for (const m of eng.streetLampMats) m.emissiveIntensity = d.glow > 0.4 ? 1.2 : 0;
       for (const m of eng.shopWindowMats) m.emissiveIntensity = d.glow > 0.5 ? 1.4 : 0.25;
       for (const m of eng.windowMats) m.emissiveIntensity = 0.15 + d.glow * 0.25;
       for (const m of eng.glowMats) m.emissiveIntensity = 0.18 + d.glow * 1.0;
-      if (eng.signMat) eng.signMat.emissiveIntensity = 0.55 + d.glow * 1.35;
       // 屋顶：外观模式必显；店内模式玩家走到店外也显示
       const c = controllerRef.current;
       eng.roof.visible = eng.viewMode === "exterior" || c.pos.z > 9.3;
@@ -1684,6 +1903,8 @@ export default function StoreScene3D({
       updateAmbient(engine);
       updateCat(engine);
       updateBags(engine);
+      updateBubbles(engine);
+      updateFridgeLight(engine);
       updateSteam(engine);
       updateWaterDrops(engine);
       applyDaylight(engine);
@@ -1708,6 +1929,7 @@ export default function StoreScene3D({
       window.removeEventListener("mt-reset-camera", onResetCamera);
       window.removeEventListener("mt-toggle-view", onToggleView);
       window.removeEventListener("mt-simulate-order", onSimulateOrder);
+      window.removeEventListener("mt-toggle-audio", onToggleAudio);
       engineRef.current = null;
       P.disposeTree(scene);
       renderer.dispose();
@@ -1789,6 +2011,34 @@ export default function StoreScene3D({
       // 门口立牌为纯装饰，不注册点击
       const afs = P.buildAFrameSign(store.profile.name || "外卖");
       engine.dynamics.add(afs);
+
+      // 节日装饰（按日期自动派生，不持久化）
+      const festival = P.currentFestival(new Date());
+      const decor = P.buildFestivalDecor(festival);
+      if (decor) engine.dynamics.add(decor);
+
+      // 猫亲近度 -> 位置和猫名显示
+      const sp = store.sceneProgress;
+      if (sp) {
+        const aff = sp.cat.affinity;
+        if (aff >= 60) {
+          engine.cat.group.position.set(1.5, 0, 9.8);
+        } else if (aff >= 30) {
+          engine.cat.group.position.set(2.0, 0, 10.6);
+        }
+        // 植物等级 -> 视觉变化
+        for (const plant of engine.plants) {
+          const level = sp.plants[plant.key] ? sp.plants[plant.key].level : 0;
+          if (level > 0 && !plant.wilted) {
+            const scale = 1 + level * 0.15;
+            plant.foliage.scale.set(scale, scale, scale);
+            const mat = plant.foliage.material as THREE.MeshLambertMaterial;
+            if (mat) {
+              mat.color.setHex(level >= 3 ? 0x3d8b4f : level >= 2 ? 0x45a055 : 0x4e9e5a);
+            }
+          }
+        }
+      }
     }
 
     // NPC 数量独立管理：数量不变时保留（含进行中的订单）
@@ -1810,10 +2060,14 @@ export default function StoreScene3D({
 
     if (staffCount >= 1) {
       const solo = staffCount === 1;
-      const spawn = (opts: { solo: boolean; expeditor: boolean; home: Vec2 }) => {
-        const parts = P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.green });
+      const spawn = (opts: { solo: boolean; expeditor: boolean; home: Vec2; role: string }) => {
+        const parts = opts.expeditor
+          ? P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.orange, badge: P.PALETTE.brand })
+          : P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.green, chefHat: true });
         parts.group.position.set(opts.home.x, 0, opts.home.z);
         engine.scene.add(parts.group);
+        parts.group.userData.npcRole = opts.solo ? "店长（兼任）" : opts.role;
+        engine.clickables.push(parts.group);
         engine.staffs.push({
           parts,
           pos: { ...opts.home },
@@ -1832,12 +2086,12 @@ export default function StoreScene3D({
       };
       if (solo) {
         // 单人兼任：后厨制作 + 穿门洞出餐打包
-        spawn({ solo: true, expeditor: false, home: { x: 0, z: -0.5 } });
+        spawn({ solo: true, expeditor: false, home: { x: 0, z: -0.5 }, role: "店长" });
       } else {
-        spawn({ solo: false, expeditor: true, home: EXPEDITOR_WPS[0] });
+        spawn({ solo: false, expeditor: true, home: EXPEDITOR_WPS[0], role: "出餐员" });
         for (let i = 0; i < staffCount - 1; i++) {
           const wp = KITCHEN_WPS[i % KITCHEN_WPS.length];
-          spawn({ solo: false, expeditor: false, home: { x: wp.x, z: wp.z + 0.4 } });
+          spawn({ solo: false, expeditor: false, home: { x: wp.x, z: wp.z + 0.4 }, role: "后厨" });
         }
       }
     }

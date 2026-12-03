@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeft, X, Gamepad2, ClipboardList, RotateCcw, Store, Zap, Lightbulb } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
+import type { SceneProgress } from "../../lib/types";
 import { getLevelMeta } from "../../lib/game";
 import { LEVEL_ICONS } from "./level-icons";
 import type { SaveStatus } from "./use-auto-save";
@@ -22,6 +23,7 @@ interface GameWorkbenchProps {
   onBackToList: () => void;
   onSwitchForm: () => void;
   onWebglError: () => void;
+  onSceneProgress?: (updater: (prev: SceneProgress) => SceneProgress) => void;
 }
 
 function money(n: number | null | undefined): string {
@@ -196,18 +198,31 @@ export default function GameWorkbench({
   onBackToList,
   onSwitchForm,
   onWebglError,
+  onSceneProgress,
 }: GameWorkbenchProps) {
   const [panelKey, setPanelKey] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [orderStats, setOrderStats] = useState<OrderStats>({ making: 0, packing: 0, waitingPickup: 0, riders: 0 });
   const [showHint, setShowHint] = useState(true);
   const [exterior, setExterior] = useState(false);
+  const [audioOn, setAudioOn] = useState(false);
   const scene = deriveStoreScene(store);
   const drawerOpen = drawer !== null;
 
   const simulateOrder = () => {
     window.dispatchEvent(new Event("mt-simulate-order"));
     setPanelKey(null);
+  };
+
+  // 猫命名：首次投喂后（sceneProgress.cat 无名字时）触发
+  const catName = store.sceneProgress?.cat?.name;
+  const showCatNaming = !catName && (store.sceneProgress?.cat?.affinity ?? 0) >= 10;
+  const [catNameInput, setCatNameInput] = useState("");
+  const saveCatName = () => {
+    const name = catNameInput.trim().slice(0, 20).replace(/[\x00-\x1f]/g, "");
+    if (!name) return;
+    onSceneProgress?.((prev) => ({ ...prev, cat: { ...prev.cat, name } }));
+    setCatNameInput("");
   };
 
   const toggleView = () => {
@@ -243,6 +258,7 @@ export default function GameWorkbench({
         onWebglError={onWebglError}
         onOrderStats={setOrderStats}
         onFirstInteract={() => setShowHint(false)}
+        onSceneProgress={onSceneProgress}
       />
 
       {/* 顶部 HUD */}
@@ -270,6 +286,16 @@ export default function GameWorkbench({
             <RotateCcw className="w-3.5 h-3.5" /> 视角
           </button>
           <button
+            onClick={() => {
+              setAudioOn((v) => !v);
+              window.dispatchEvent(new Event("mt-toggle-audio"));
+            }}
+            className={`brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold ${audioOn ? "bg-primary text-primary-foreground" : "bg-card"}`}
+            title={audioOn ? "关闭音效" : "开启音效"}
+          >
+            {audioOn ? "🔊" : "🔇"} 音效
+          </button>
+          <button
             onClick={toggleView}
             className={`brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold ${exterior ? "bg-primary text-primary-foreground" : "bg-card"}`}
             title={exterior ? "返回店内经营现场" : "查看店铺完整外观"}
@@ -288,7 +314,33 @@ export default function GameWorkbench({
       {/* 首次操作提示 */}
       {showHint && !drawerOpen && !panelKey && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 brutal-chip px-3 py-1.5 text-xs bg-background/95 pointer-events-none">
-          点击移动 · 拖动旋转 · 滚轮缩放 · 走出门看看店铺外观
+          点击移动 · 拖动旋转 · 滚轮缩放 · 绿植/猫/凳子/餐桌/吊灯均可点击互动
+        </div>
+      )}
+
+      {/* 猫命名面板（首次投喂后，仅一次） */}
+      {showCatNaming && (
+        <div className="absolute bottom-4 right-4 z-30 brutal bg-card p-4 w-64 pointer-events-auto">
+          <div className="text-sm font-bold mb-2">🐱 给流浪猫取个名字？</div>
+          <input
+            type="text"
+            value={catNameInput}
+            onChange={(e) => setCatNameInput(e.target.value.slice(0, 20))}
+            placeholder="1-20 字"
+            className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+            aria-label="猫的名字"
+          />
+          <div className="flex gap-2 mt-2">
+            <button onClick={saveCatName} className="brutal-btn flex-1 px-2 py-1.5 text-xs font-bold bg-primary text-primary-foreground">
+              保存
+            </button>
+            <button
+              onClick={() => onSceneProgress?.((prev) => ({ ...prev, cat: { ...prev.cat, name: "" } }))}
+              className="brutal-btn flex-1 px-2 py-1.5 text-xs font-bold bg-card"
+            >
+              以后再说
+            </button>
+          </div>
         </div>
       )}
 

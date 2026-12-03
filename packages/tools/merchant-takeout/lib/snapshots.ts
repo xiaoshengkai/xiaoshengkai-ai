@@ -92,5 +92,7 @@ export function copySnapshotToDraft(snapshotId: string, name: string): MerchantS
     status: "simulation",
     profile: { ...snapshot.input.profile, name: name.trim() || snapshot.input.profile.name },
   };
+  // 趣味进度属于店铺身份，不属于经营方案：复制为草稿时剥离
+  delete (store as Partial<MerchantStore>).sceneProgress;
   return writeStore(store);
 }

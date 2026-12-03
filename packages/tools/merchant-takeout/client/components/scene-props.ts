@@ -801,6 +801,12 @@ export function buildCharacter(opts: {
   cap?: number;
   apron?: number;
   helmet?: number;
+  /** 厨师帽（后厨） */
+  chefHat?: boolean;
+  /** 胸牌（出餐员/店长） */
+  badge?: number;
+  /** 反光条（骑手手臂） */
+  reflective?: boolean;
 }): CharacterParts {
   const g = new THREE.Group();
   const legL = new THREE.Group();
@@ -831,9 +837,26 @@ export function buildCharacter(opts: {
     helmet.position.set(0, 1.66, 0.02);
     helmet.castShadow = true;
     g.add(helmet);
+    if (opts.reflective) {
+      // 骑手手臂反光条
+      armL.add(box(0.17, 0.08, 0.21, lam(0xf5f5f4), 0, -0.35, 0));
+      armR.add(box(0.17, 0.08, 0.21, lam(0xf5f5f4), 0, -0.35, 0));
+    }
+  } else if (opts.chefHat) {
+    // 厨师帽：圆柱帽体 + 顶部蓬起
+    const hatBody = cyl(0.22, 0.18, lam(PALETTE.white), 0, 1.72, 0);
+    g.add(hatBody);
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), lam(PALETTE.white));
+    puff.position.set(0, 1.84, 0);
+    puff.castShadow = true;
+    g.add(puff);
   } else if (opts.cap !== undefined) {
     g.add(box(0.54, 0.18, 0.54, lam(opts.cap), 0, 1.7, 0));
     g.add(box(0.54, 0.06, 0.24, lam(opts.cap), 0, 1.66, -0.36));
+  }
+  if (opts.badge !== undefined) {
+    // 胸牌（胸前小方块）
+    g.add(box(0.12, 0.12, 0.04, lam(opts.badge), 0.14, 1.0, -0.21));
   }
 
   for (const ex of [-0.11, 0.11]) {
@@ -869,6 +892,129 @@ export function buildScooter(): { group: THREE.Group; wheels: THREE.Mesh[] } {
     wheels.push(wheel);
   }
   return { group: g, wheels };
+}
+
+/** 小票（接单终端出票条） */
+export function buildReceipt(orderId: number): THREE.Group {
+  const g = new THREE.Group();
+  const paper = box(0.16, 0.35, 0.02, lam(PALETTE.white), 0, 0, 0);
+  paper.castShadow = false;
+  g.add(paper);
+  // 撕纸边缘
+  for (let i = 0; i < 3; i++) {
+    g.add(box(0.04, 0.03, 0.02, lam(0xe8e4dc), -0.05 + i * 0.05, -0.18, 0));
+  }
+  return g;
+}
+
+/** 餐盒（后厨完成 → 出餐口交接的容器） */
+export function buildFoodBox(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(box(0.3, 0.14, 0.22, lam(0xf5e9c8), 0, 0.07, 0));
+  g.add(box(0.32, 0.03, 0.24, lam(PALETTE.orange), 0, 0.15, 0));
+  return g;
+}
+
+/** 手机（骑手等待时查看订单） */
+export function buildPhone(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(box(0.1, 0.18, 0.02, lam(0x1c1917), 0, 0, 0));
+  const screen = box(0.08, 0.14, 0.01, lam(0x4a9eff, { emissive: 0x2d6fd4, emissiveIntensity: 0.5 }), 0, 0, 0.012);
+  screen.castShadow = false;
+  g.add(screen);
+  return g;
+}
+
+/** 气泡文字（骑手问候/猫状态） */
+export function buildSpeechBubble(text: string): { group: THREE.Group; mat: THREE.MeshLambertMaterial } {
+  const g = new THREE.Group();
+  const cv = document.createElement("canvas");
+  cv.width = 256;
+  cv.height = 64;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.strokeStyle = "#1c1917";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(4, 8, 248, 48, 8);
+  ctx.fill();
+  ctx.stroke();
+  // 小尾巴
+  ctx.beginPath();
+  ctx.moveTo(110, 56);
+  ctx.lineTo(120, 64);
+  ctx.lineTo(130, 56);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#1c1917";
+  ctx.font = '700 24px "PingFang SC", sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text.slice(0, 12), 128, 32);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = lam(0xffffff, { map: tex, transparent: true, opacity: 0.95 });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.2), mat);
+  g.add(face);
+  return { group: g, mat };
+}
+
+/** 节日装饰：按日期派生（春节灯笼/中秋月饼/国庆小旗/元宵灯牌） */
+export type FestivalTheme = "none" | "spring" | "lantern" | "moon" | "national";
+
+export function currentFestival(date: Date): FestivalTheme {
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  if (m === 1 && d >= 20) return "spring"; // 春节（腊月底~正月）
+  if (m === 2 && d <= 15) return "lantern"; // 元宵
+  if (m === 10 && (d >= 1 && d <= 7)) return "national"; // 国庆
+  if (m === 9 && d >= 15) return "moon"; // 中秋
+  return "none";
+}
+
+export function buildFestivalDecor(theme: FestivalTheme): THREE.Group | null {
+  if (theme === "none") return null;
+  const g = new THREE.Group();
+  switch (theme) {
+    case "spring": {
+      // 红灯笼 ×2 挂门两侧
+      for (const dx of [-1.2, 1.2]) {
+        const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), lam(0xe03131));
+        lantern.position.set(dx, 2.8, 9.3);
+        lantern.castShadow = true;
+        g.add(lantern);
+        g.add(box(0.04, 0.3, 0.04, lam(0xd9a441), dx, 3.0, 9.3));
+        g.add(box(0.04, 0.12, 0.04, lam(0xd9a441), dx, 2.45, 9.3));
+      }
+      break;
+    }
+    case "lantern": {
+      // 元宵彩灯串（门头横挂）
+      for (let i = 0; i < 5; i++) {
+        const light = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), lam(0xffd34d, { emissive: 0xffc870, emissiveIntensity: 0.6 }));
+        light.position.set(-1.5 + i * 0.75, 2.5, 9.4);
+        light.castShadow = false;
+        g.add(light);
+      }
+      break;
+    }
+    case "moon": {
+      // 中秋月饼盒放收银台
+      g.add(box(0.3, 0.15, 0.22, lam(0xc98d3b), 1.2, 1.13, 4.6));
+      g.add(box(0.32, 0.03, 0.24, lam(0xa34a2a), 1.2, 1.22, 4.6));
+      break;
+    }
+    case "national": {
+      // 国庆小旗 ×2 插门口
+      for (const dx of [-1.5, 1.5]) {
+        g.add(box(0.03, 0.8, 0.03, lam(0x9aa8b8), dx, 1.5, 9.0));
+        g.add(box(0.25, 0.15, 0.02, lam(0xe03131), dx + 0.13, 1.8, 9.0));
+      }
+      break;
+    }
+  }
+  return g;
 }
 
 /** 蒸汽粒子（炸炉上方，循环上浮） */

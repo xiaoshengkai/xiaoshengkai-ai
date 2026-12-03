@@ -412,6 +412,20 @@ export interface MerchantGameProgress {
   completedLevels: MerchantLevelId[];
 }
 
+/** 趣味互动进度（服务端持久化；仅保存跨会话有意义的结果） */
+export interface SceneProgress {
+  version: 1;
+  cat: {
+    name?: string | null; // trim 后 1~20 字；null=用户选择跳过命名
+    affinity: number; // 0~100
+    lastFedAt?: number; // 毫秒时间戳（冷却防刷）
+  };
+  plants: {
+    hall: { level: number; waterCount: number; lastWateredAt?: number };
+    kitchen: { level: number; waterCount: number; lastWateredAt?: number };
+  };
+}
+
 /** 城市档位（用于本地参考值系数，不做区县级伪精度） */
 export type CityTier = "tier-1" | "new-tier-1" | "tier-2-3" | "tier-4-5";
 
@@ -480,6 +494,7 @@ export interface MerchantStore {
   sweep: SweepConfig;
   annualForecast?: AnnualSalesForecast;
   gameProgress?: MerchantGameProgress;
+  sceneProgress?: SceneProgress;
   fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;
   dataVersion?: number;
 }

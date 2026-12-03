@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { getLevelReadiness } from "../../lib/game";
+import { defaultSceneProgress } from "../../lib/scene-progress";
 import { useAutoSave } from "./use-auto-save";
 import LevelMap from "./level-map";
 import LevelPage from "./level-page";
@@ -130,6 +131,9 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
         onWebglError={() => {
           setWebglFailed(true);
           router.push(`/tools/merchant-takeout/${store.id}`);
+        }}
+        onSceneProgress={(updater) => {
+          setStore((prev) => ({ ...prev, sceneProgress: updater(prev.sceneProgress ?? defaultSceneProgress()) }));
         }}
       />
     );

@@ -92,7 +92,7 @@ export default function ProductEditor({ products, onChange }: ProductEditorProps
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
                 <div>
                   <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
                   <NumInput id={`product-price-${p.id}`} value={p.price} onChange={(v) => patch(p.id, { price: v })} money />

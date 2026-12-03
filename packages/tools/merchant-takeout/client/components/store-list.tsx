@@ -122,13 +122,13 @@ export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCrea
                   onClick={() => onOpenGame(store.id)}
                   className="brutal-btn bg-primary text-primary-foreground px-2.5 py-0.5 text-xs font-black inline-flex items-center gap-1"
                 >
-                  <Gamepad2 className="w-3 h-3" /> 3D 经营
+                  <Gamepad2 className="w-3 h-3" /> 进入店铺
                 </button>
                 <button
                   onClick={() => onOpen(store.id)}
                   className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
                 >
-                  表单模式 <ArrowRight className="w-3 h-3" />
+                  数据 <ArrowRight className="w-3 h-3" />
                 </button>
                 <button
                   onClick={() => onDelete(store.id)}

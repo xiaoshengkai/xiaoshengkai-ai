@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Check, Gamepad2, Lock, Trophy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Gamepad2, Lock, Trophy } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { LEVELS, getLevelReadiness, getEffectiveCompletedLevels, canOpenBusinessResult } from "../../lib/game";
 import { STATUS_META } from "./meta";
@@ -52,20 +52,18 @@ export default function LevelMap({ store, onOpenLevel, onOpenResult, onOpenGame,
       {/* 数据可信度 */}
       <EvidenceSummary store={store} onUpdate={onUpdate} />
 
-      {/* 3D 游戏经营模式入口 */}
-      <button
-        onClick={onOpenGame}
-        className="brutal bg-foreground text-background p-4 flex items-center justify-between gap-3 text-left cursor-pointer"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <Gamepad2 className="w-5 h-5 shrink-0" />
-          <div className="min-w-0">
-            <div className="text-sm font-black">3D 经营店铺</div>
-            <div className="text-[11px] mt-0.5 opacity-80">点哪走哪 · 店员骑手 · 昼夜营业</div>
-          </div>
-        </div>
-        <ArrowRight className="w-4 h-4 shrink-0" />
-      </button>
+      {/* 模式切换：经营现场 / 数据工作台 */}
+      <div className="brutal bg-card p-2 flex items-center gap-1.5">
+        <button
+          onClick={onOpenGame}
+          className="brutal-btn flex-1 px-3 py-2 text-sm font-black bg-primary text-primary-foreground inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Gamepad2 className="w-4 h-4" /> 经营现场
+        </button>
+        <span className="brutal-chip px-3 py-2 text-sm font-bold bg-muted text-muted-foreground inline-flex items-center gap-1.5">
+          <ClipboardList className="w-4 h-4" /> 数据工作台
+        </span>
+      </div>
 
       {/* 总进度 */}
       <div className="brutal bg-card p-4">

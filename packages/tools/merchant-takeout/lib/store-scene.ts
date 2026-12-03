@@ -1,8 +1,9 @@
 /**
- * 外卖开店模拟器 — 3D 店铺场景纯派生层 v2
- * 设施布局 + 网格 A* 寻路 + 六关状态派生 + 营业时段判定。
- * 纯函数、无副作用、不读环境。3D 只读投影：不新增持久化字段；
- * 人物坐标/镜头/动画/NPC 均为页面内存态，刷新即重置。
+ * 外卖开店模拟器 — 3D 店铺场景纯派生层 v3
+ * 按真实店铺平面图布局：前厅 / 后厨以隔墙分隔（出餐口传菜窗 + 门洞），
+ * 含厕所间、仓库间、堂食区、骑手等候凳；店外延伸人行道（可走出看外观）。
+ * 骑手动线严格锁定前厅与店外；店员经门洞往返；网格 A* 统一覆盖内外。
+ * 纯函数、无副作用、不读环境；3D 只读投影，不新增持久化字段。
  */
 import type { MerchantStore, MerchantLevelId, BusinessHour } from "./types";
 import { LEVELS, getLevelReadiness, getEffectiveCompletedLevels } from "./game";
@@ -21,68 +22,176 @@ export interface RectObstacle {
 
 export type FacilityJump = MerchantLevelId | "result" | "tasks" | "none";
 
+/** 场景内直接交互（不弹面板）：浇水/喂猫/落座/擦桌/开关灯 */
+export type FacilityAction = "water" | "feed" | "sit" | "wipe" | "toggle-light";
+
 export interface FacilityDef {
   key: string;
   label: string;
   /** 玩家点击设施后的行走站位（世界坐标） */
   anchor: Vec2;
-  /** 到达后动作：关卡表单 / 经营结算 / 任务列表 / 纯说明或场景内交互 */
+  /** 到达后动作：关卡表单 / 经营结算 / 任务列表 / 纯说明 */
   jump: FacilityJump;
+  /** 场景内直接动作（优先于面板） */
+  action?: FacilityAction;
   /** 家具占地（寻路阻挡 + 键盘移动碰撞） */
   blocks?: RectObstacle[];
 }
 
-/** 店平面：x -12..12（24 格），z -8..8（16 格），z+ 为门口方向 */
-export const GRID = { cols: 24, rows: 16, minX: -12, minZ: -8 } as const;
-export const STORE_BOUNDS = { minX: -12, maxX: 12, minZ: -8, maxZ: 8 } as const;
+/** 世界尺寸：1 单位 = 0.5m。店内 x -3.5..3.5（3.5m 宽），z -9..9（9m 深）；店外人行道 z 9..12.5 */
+export const GRID = { cols: 18, rows: 44, minX: -4.5, minZ: -9, cell: 0.5 } as const;
+export const STORE_BOUNDS = { minX: -4.4, maxX: 4.4, minZ: -8.9, maxZ: 12.4 } as const;
 
-/** 玩家出生点：店门内侧 */
-export const SPAWN: Vec2 = { x: 0, z: 6.5 };
+/** 玩家出生点：入户门内侧 */
+export const SPAWN: Vec2 = { x: 0, z: 8.2 };
 
-/** 设施布局（坐标为店平面；挂墙件不占地） */
+/* ── 墙体段（纯矩形，同时作为视觉与寻路障碍；门洞 = 段间空隙） ── */
+export const WALLS: RectObstacle[] = [
+  // 外墙：后墙 / 左墙 / 右墙（z -9..9）
+  { x: 0, z: -9.12, w: 7.4, d: 0.24 },
+  { x: -3.62, z: 0, w: 0.24, d: 18.24 },
+  { x: 3.62, z: 0, w: 0.24, d: 18.24 },
+  // 前墙（z=9）：入户门洞 x -0.9..0.9，两侧橱窗
+  { x: -2.2, z: 9.12, w: 2.6, d: 0.24 },
+  { x: 2.2, z: 9.12, w: 2.6, d: 0.24 },
+  // 后厨隔墙（z=1.4）：出餐口窗台 x -2.6..-1.0（不可穿行），门洞 x 0.2..1.6
+  { x: -3.05, z: 1.4, w: 0.9, d: 0.24 },
+  { x: -1.8, z: 1.4, w: 1.6, d: 0.24 }, // 出餐口窗台（传菜）
+  { x: -0.4, z: 1.4, w: 1.2, d: 0.24 },
+  { x: 2.55, z: 1.4, w: 1.9, d: 0.24 },
+  // 厕所间（后段左）：右墙 + 前墙（门洞 x -1.7..-0.3）
+  { x: -0.3, z: -7.7, w: 0.24, d: 2.6 },
+  { x: -2.6, z: -6.4, w: 1.8, d: 0.24 },
+  // 仓库间（前厅右）：三面墙（门洞在左墙 z 2.9..4.3）
+  { x: 2.7, z: 1.6, w: 1.6, d: 0.24 },
+  { x: 2.7, z: 5.2, w: 1.6, d: 0.24 },
+  { x: 1.9, z: 2.25, w: 0.24, d: 1.3 },
+  { x: 1.9, z: 4.75, w: 0.24, d: 0.9 },
+];
+
+/* ── 家具占地 ── */
+export const FURNITURE_BLOCKS: RectObstacle[] = [
+  // 后厨（右墙一排：灶台 → 水槽 → 工具台；左墙：冰柜、腌制台）
+  { x: 2.7, z: -4.2, w: 1.6, d: 3.6 }, // 灶台/炸炉 180×80
+  { x: 2.7, z: -1.9, w: 1.6, d: 1.0 }, // 水槽 50×80
+  { x: 2.7, z: 0.4, w: 1.6, d: 1.6 }, // 工具台 80×80
+  { x: -2.8, z: -2.2, w: 1.4, d: 2.4 }, // 冰柜 120×70
+  { x: -2.7, z: 0.35, w: 1.6, d: 1.9 }, // 腌制台 180×80
+  { x: -3.3, z: 2.9, w: 0.4, d: 1.0 }, // 任务板立架
+  { x: -3.1, z: -5.8, w: 0.6, d: 0.6 }, // 后厨绿植
+  // 前厅
+  { x: -1.7, z: 4.4, w: 3.6, d: 1.2 }, // 收银打包台 180×60
+  { x: -1.6, z: 7.1, w: 2.4, d: 2.0 }, // 堂食餐桌 120×100
+  { x: 2.9, z: 5.6, w: 0.7, d: 0.7 }, // 骑手凳 1
+  { x: 2.9, z: 6.4, w: 0.7, d: 0.7 }, // 骑手凳 2
+  { x: 2.9, z: 7.2, w: 0.7, d: 0.7 }, // 骑手凳 3
+  { x: 3.1, z: 8.4, w: 0.6, d: 0.6 }, // 前厅绿植
+  { x: 3.0, z: 4.4, w: 0.9, d: 1.4 }, // 仓库货架
+  // 店外
+  { x: -2.8, z: 10.5, w: 0.7, d: 0.5 }, // 门口立牌
+  { x: 4.2, z: 10.6, w: 1.0, d: 1.8 }, // 停放的骑手车（示意）
+];
+
+export const ALL_OBSTACLES: RectObstacle[] = [...WALLS, ...FURNITURE_BLOCKS];
+
+/** 出餐口位置（隔墙传菜窗中心） */
+export const WINDOW_PASS: Vec2 = { x: -1.8, z: 1.4 };
+/** 后厨→前厅唯一门洞中心 */
+export const KITCHEN_DOOR: Vec2 = { x: 0.9, z: 1.4 };
+/** 入户门中心 */
+export const ENTRANCE: Vec2 = { x: 0, z: 9 };
+
+/** 前厅/后厨分界（z 轴）：骑手永不小于此值 */
+export const HALL_DIVIDE_Z = 1.4;
+
+/** 设施清单（含场景直交互动作） */
 export const FACILITIES: FacilityDef[] = [
-  { key: "taskboard", label: "任务板", anchor: { x: -9, z: 6.1 }, jump: "tasks", blocks: [{ x: -9, z: 7.5, w: 1.2, d: 0.6 }] },
-  { key: "sign", label: "门头招牌", anchor: { x: 0, z: 6.8 }, jump: 1 },
-  { key: "map", label: "选址地图", anchor: { x: 9, z: 5.9 }, jump: 2, blocks: [{ x: 9, z: 7.3, w: 1.2, d: 0.7 }] },
-  { key: "fridge", label: "冰箱", anchor: { x: -10, z: -5.8 }, jump: 4, blocks: [{ x: -10, z: -7, w: 1.8, d: 1.4 }] },
-  { key: "fryer", label: "炸炉", anchor: { x: -7.5, z: -5.8 }, jump: 4, blocks: [{ x: -7.5, z: -7, w: 2.2, d: 1.4 }] },
-  { key: "stove", label: "灶台", anchor: { x: -5, z: -5.8 }, jump: 3, blocks: [{ x: -5, z: -7, w: 2, d: 1.4 }] },
-  { key: "schedule", label: "排班板", anchor: { x: -2.8, z: -5.8 }, jump: 3 },
-  { key: "sink", label: "洗菜池", anchor: { x: -2.8, z: -5.8 }, jump: "none", blocks: [{ x: -2.8, z: -7, w: 1.6, d: 1.4 }] },
-  { key: "menu", label: "菜单台", anchor: { x: -0.5, z: 2.4 }, jump: 4, blocks: [{ x: -0.5, z: 1, w: 8, d: 1 }] },
-  { key: "terminal", label: "接单终端", anchor: { x: 7.5, z: 2.7 }, jump: 5, blocks: [{ x: 7.5, z: 1.5, w: 0.9, d: 0.9 }] },
-  { key: "shelf", label: "取餐架", anchor: { x: 6, z: 3.7 }, jump: 6, blocks: [{ x: 6, z: 5, w: 3, d: 1 }] },
-  { key: "screen", label: "经营看板", anchor: { x: 1, z: -6.2 }, jump: "result" },
-  { key: "lamp", label: "吊灯", anchor: { x: -4, z: -1.1 }, jump: "none" },
+  { key: "taskboard", label: "任务板", anchor: { x: -2.4, z: 2.9 }, jump: "tasks" },
+  { key: "sign", label: "门头招牌", anchor: { x: 0, z: 7.4 }, jump: 1 },
+  { key: "map", label: "选址地图", anchor: { x: 1.8, z: 7.9 }, jump: 2 },
+  { key: "screen", label: "经营看板", anchor: { x: 0, z: 8.0 }, jump: "result" },
+  { key: "cashier", label: "收银打包台", anchor: { x: -1.7, z: 5.5 }, jump: 4 },
+  { key: "terminal", label: "接单终端", anchor: { x: -0.6, z: 5.5 }, jump: 5 },
+  { key: "window", label: "出餐口", anchor: { x: -1.8, z: 2.3 }, jump: "none" },
+  { key: "fridge", label: "冰柜", anchor: { x: -1.4, z: -2.2 }, jump: 4 },
+  { key: "prep", label: "腌制台", anchor: { x: -1.3, z: 0.35 }, jump: 4 },
+  { key: "stove", label: "灶台", anchor: { x: 1.2, z: -4.2 }, jump: 4 },
+  { key: "sink", label: "水槽", anchor: { x: 1.2, z: -1.9 }, jump: "none" },
+  { key: "tools", label: "工具台", anchor: { x: 1.2, z: 0.4 }, jump: 3 },
+  { key: "schedule", label: "排班板", anchor: { x: 1.4, z: -5.2 }, jump: 3 },
+  { key: "warehouse", label: "仓库", anchor: { x: 1.4, z: 3.6 }, jump: 3 },
+  { key: "toilet", label: "厕所", anchor: { x: -1.0, z: -5.8 }, jump: "none" },
+  { key: "lamp", label: "吊灯", anchor: { x: 0.5, z: -1.6 }, jump: "none", action: "toggle-light" },
+  { key: "lamp2", label: "吊灯", anchor: { x: 0.5, z: 6.3 }, jump: "none", action: "toggle-light" },
+  { key: "plant", label: "绿植", anchor: { x: 2.4, z: 8.4 }, jump: "none", action: "water" },
+  { key: "plant2", label: "绿植", anchor: { x: -2.4, z: -5.8 }, jump: "none", action: "water" },
+  { key: "table", label: "餐桌", anchor: { x: -1.6, z: 5.5 }, jump: "none", action: "wipe" },
+  { key: "stool", label: "凳子", anchor: { x: 1.9, z: 6.4 }, jump: "none", action: "sit" },
+  { key: "cat", label: "流浪猫", anchor: { x: 2.4, z: 11.4 }, jump: "none", action: "feed" },
+  { key: "parking", label: "骑手停车", anchor: { x: 3.2, z: 10.4 }, jump: "none" },
 ];
 
-/** 纯装饰占地（绿植），不参与点击 */
-export const DECOR_BLOCKS: RectObstacle[] = [
-  { x: -11.3, z: 7.3, w: 0.8, d: 0.8 },
-  { x: 11.3, z: -7.3, w: 0.8, d: 0.8 },
+/* ── NPC 动线 ── */
+/** 后厨店员巡逻点（全部 z < 1.4，不越隔墙） */
+export const KITCHEN_WPS: Vec2[] = [
+  { x: 0, z: -5.5 },
+  { x: 0.5, z: -3.0 },
+  { x: 0, z: -0.5 },
+  { x: -1.4, z: -2.2 },
+  { x: 1.2, z: -4.2 },
+  { x: -1.3, z: 0.35 },
 ];
 
-/** 全部碰撞矩形（设施 + 装饰），键盘直移用 */
-export const ALL_OBSTACLES: RectObstacle[] = [
-  ...FACILITIES.flatMap((f) => f.blocks ?? []),
-  ...DECOR_BLOCKS,
+/** 出餐员巡逻点（前厅 + 出餐口，不进后厨作业区） */
+export const EXPEDITOR_WPS: Vec2[] = [
+  { x: -0.6, z: 5.6 },
+  { x: -1.8, z: 2.6 },
+  { x: 0.5, z: 6.3 },
+];
+
+/** 骑手等候凳（前厅右侧） */
+export const RIDER_STOOLS: Vec2[] = [
+  { x: 2.9, z: 5.6 },
+  { x: 2.9, z: 6.4 },
+  { x: 2.9, z: 7.2 },
+];
+
+/** 骑手站立等候位（出餐口旁） */
+export const RIDER_STAND: Vec2 = { x: -1.4, z: 2.8 };
+
+/** 骑手动线（严格前厅 + 店外；含进门/出门路径点） */
+export const RIDER_ROUTE = {
+  streetIn: { x: 0, z: 10.8 },
+  hallIn: { x: 0, z: 8.2 },
+  window: { x: -1.8, z: 2.4 },
+  streetOut: { x: 0, z: 10.8 },
+} as const;
+
+/** 骑手车停放位（店外路边） */
+export const PARK_SPOTS: Vec2[] = [
+  { x: 4.2, z: 10.6 },
+  { x: -4.0, z: 10.6 },
+  { x: 4.2, z: 9.8 },
 ];
 
 const cellKey = (cx: number, cz: number) => `${cx},${cz}`;
 
 export function worldToCell(p: Vec2): { cx: number; cz: number } {
   return {
-    cx: Math.min(GRID.cols - 1, Math.max(0, Math.floor(p.x - GRID.minX))),
-    cz: Math.min(GRID.rows - 1, Math.max(0, Math.floor(p.z - GRID.minZ))),
+    cx: Math.min(GRID.cols - 1, Math.max(0, Math.floor((p.x - GRID.minX) / GRID.cell))),
+    cz: Math.min(GRID.rows - 1, Math.max(0, Math.floor((p.z - GRID.minZ) / GRID.cell))),
   };
 }
 
 export function cellToWorld(cx: number, cz: number): Vec2 {
-  return { x: cx + GRID.minX + 0.5, z: cz + GRID.minZ + 0.5 };
+  return {
+    x: GRID.minX + (cx + 0.5) * GRID.cell,
+    z: GRID.minZ + (cz + 0.5) * GRID.cell,
+  };
 }
 
-/** 阻挡格集合：格中心落入（家具占地膨胀 inflate）即阻挡 */
-export function buildBlockedCells(extra: RectObstacle[] = [], inflate = 0.45): Set<string> {
+/** 阻挡格集合：格中心落入（障碍膨胀 inflate）即阻挡 */
+export function buildBlockedCells(extra: RectObstacle[] = [], inflate = 0.3): Set<string> {
   const rects = [...ALL_OBSTACLES, ...extra];
   const blocked = new Set<string>();
   for (let cx = 0; cx < GRID.cols; cx++) {
@@ -188,7 +297,7 @@ export function nextPosition(
   speed: number,
   delta: number,
   obstacles: RectObstacle[],
-  radius = 0.32,
+  radius = 0.28,
 ): Vec2 {
   const len = Math.hypot(input.x, input.z);
   const scale = len > 1 ? 1 / len : 1;
@@ -200,7 +309,6 @@ export function nextPosition(
     z: Math.max(STORE_BOUNDS.minZ, Math.min(STORE_BOUNDS.maxZ, nz)),
   };
   if (!obstacles.some((o) => hitsRect(clamped, o, radius))) return clamped;
-  // 分轴滑动：撞上障碍时保留无碰撞的那一轴
   const tryX = { x: clamped.x, z: p.z };
   if (!obstacles.some((o) => hitsRect(tryX, o, radius))) return tryX;
   const tryZ = { x: p.x, z: clamped.z };
@@ -223,8 +331,8 @@ export function isBusinessHour(hours: BusinessHour[] | undefined, hour: number):
   if (!hours || hours.length === 0) return true;
   const h = ((hour % 24) + 24) % 24;
   return hours.some((b) => {
-    const [s, e] = HOUR_RANGE[b];
     if (b === "lateNight") return h >= 21 || h < 1;
+    const [s, e] = HOUR_RANGE[b];
     return h >= s && h < e;
   });
 }
@@ -256,7 +364,6 @@ export interface LevelStatus {
 }
 
 export interface StoreScene {
-  /** 六关任务状态（任务板 / HUD / 场景道具阶段共用） */
   levels: LevelStatus[];
   effectiveLevels: MerchantLevelId[];
   growthStage: number;

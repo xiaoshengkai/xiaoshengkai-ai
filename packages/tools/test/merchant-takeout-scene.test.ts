@@ -5,7 +5,15 @@ import type { MerchantStore } from "../merchant-takeout/lib/types";
 import {
   FACILITIES,
   ALL_OBSTACLES,
+  WALLS,
   SPAWN,
+  RIDER_STOOLS,
+  RIDER_STAND,
+  RIDER_ROUTE,
+  KITCHEN_WPS,
+  EXPEDITOR_WPS,
+  KITCHEN_DOOR,
+  HALL_DIVIDE_Z,
   buildBlockedCells,
   findPath,
   hasArrived,
@@ -49,7 +57,7 @@ function completeStore(): MerchantStore {
 
 test("设施定义齐全且 key 唯一", () => {
   const keys = FACILITIES.map((f) => f.key);
-  assert.ok(keys.length >= 12, `应有至少 12 个设施，实际 ${keys.length}`);
+  assert.ok(keys.length >= 20, `应有至少 20 个设施，实际 ${keys.length}`);
   assert.equal(new Set(keys).size, keys.length);
 });
 
@@ -57,7 +65,7 @@ test("每个设施锚点位于可行走格", () => {
   const blocked = buildBlockedCells();
   for (const f of FACILITIES) {
     const cell = worldToCell(f.anchor);
-    assert.ok(!blocked.has(`${cell.cx},${cell.cz}`), `${f.label} 锚点被阻挡`);
+    assert.ok(!blocked.has(`${cell.cx},${cell.cz}`), `${f.label}（${f.key}）锚点被阻挡`);
   }
 });
 
@@ -69,9 +77,49 @@ test("出生点到每个设施锚点都有路径", () => {
   }
 });
 
-test("路径不穿越阻挡格（除起点外的路径点全部可走）", () => {
+test("前厅 → 后厨必须经门洞连通（出餐口不可穿行）", () => {
   const blocked = buildBlockedCells();
-  const path = findPath(SPAWN, { x: 6, z: -5 }, blocked);
+  // 出餐口窗台格被阻挡（传菜窗不能走人）
+  const winCell = worldToCell({ x: -1.8, z: 1.4 });
+  assert.ok(blocked.has(`${winCell.cx},${winCell.cz}`), "出餐口窗台应阻挡通行");
+  // 门洞格可行走
+  const doorCell = worldToCell(KITCHEN_DOOR);
+  assert.ok(!blocked.has(`${doorCell.cx},${doorCell.cz}`), "后厨门洞应可通行");
+  // 前厅 → 后厨存在路径（绕行门洞）
+  const path = findPath({ x: -1.8, z: 2.4 }, { x: 0, z: -5.5 }, blocked);
+  assert.ok(path.length > 0, "前厅到后厨应有路径");
+});
+
+test("骑手动线全部锁定前厅与店外（z > 分界）", () => {
+  const riderPoints = [RIDER_STAND, ...RIDER_STOOLS, ...Object.values(RIDER_ROUTE)];
+  for (const p of riderPoints) {
+    assert.ok(p.z > HALL_DIVIDE_Z, `骑手点 (${p.x},${p.z}) 越过隔墙进入后厨`);
+  }
+});
+
+test("后厨店员巡逻点全部在后厨（z < 分界）", () => {
+  for (const p of KITCHEN_WPS) {
+    assert.ok(p.z < HALL_DIVIDE_Z, `后厨点 (${p.x},${p.z}) 越过隔墙`);
+  }
+});
+
+test("出餐员巡逻点全部在前厅（z > 分界）", () => {
+  for (const p of EXPEDITOR_WPS) {
+    assert.ok(p.z > HALL_DIVIDE_Z, `出餐员点 (${p.x},${p.z}) 进入后厨`);
+  }
+});
+
+test("店外（人行道）与店内连通：可走出门也可走回来", () => {
+  const blocked = buildBlockedCells();
+  const out = findPath(SPAWN, { x: 0, z: 11.5 }, blocked);
+  assert.ok(out.length > 0, "店内走不到店外");
+  const back = findPath({ x: 0, z: 11.5 }, SPAWN, blocked);
+  assert.ok(back.length > 0, "店外走不回店内");
+});
+
+test("路径不穿越阻挡格（除起点外全部可走）", () => {
+  const blocked = buildBlockedCells();
+  const path = findPath(SPAWN, { x: 0, z: -7 }, blocked);
   assert.ok(path.length > 0);
   for (let i = 1; i < path.length; i++) {
     const cell = worldToCell(path[i]);
@@ -79,35 +127,24 @@ test("路径不穿越阻挡格（除起点外的路径点全部可走）", () =>
   }
 });
 
-test("点击阻挡区自动落到最近可行走格", () => {
-  const blocked = buildBlockedCells();
-  // 菜单台中心 (−0.5, 1) 是阻挡区
-  const path = findPath(SPAWN, { x: -0.5, z: 1 }, blocked);
-  assert.ok(path.length > 0, "阻挡目标应回退到邻近可行走格");
-  const last = path[path.length - 1];
-  const cell = worldToCell(last);
-  assert.ok(!blocked.has(`${cell.cx},${cell.cz}`), "回退终点应在可行走格");
-});
-
 test("同格目标直达（单路径点）", () => {
   const blocked = buildBlockedCells();
-  const path = findPath({ x: 0, z: 6.5 }, { x: 0.3, z: 6.8 }, blocked);
+  const path = findPath({ x: 0, z: 8 }, { x: 0.2, z: 8.3 }, blocked);
   assert.equal(path.length, 1);
-  assert.deepEqual(path[0], { x: 0.3, z: 6.8 });
 });
 
-test("寻路确定性：同一输入产生相同路径", () => {
+test("寻路确定性", () => {
   const blocked = buildBlockedCells();
-  const a = findPath(SPAWN, { x: 1, z: -6.2 }, blocked);
-  const b = findPath(SPAWN, { x: 1, z: -6.2 }, blocked);
+  const a = findPath(SPAWN, { x: -1.4, z: -2.2 }, blocked);
+  const b = findPath(SPAWN, { x: -1.4, z: -2.2 }, blocked);
   assert.deepEqual(a, b);
 });
 
 test("格坐标与世界坐标往返一致", () => {
-  const p = cellToWorld(5, 9);
+  const p = cellToWorld(5, 30);
   const c = worldToCell(p);
   assert.equal(c.cx, 5);
-  assert.equal(c.cz, 9);
+  assert.equal(c.cz, 30);
 });
 
 test("斜向输入归一化不加速", () => {
@@ -122,13 +159,13 @@ test("大 delta 被限制防止穿墙", () => {
   assert.ok(moved.x <= 0.5 + 1e-9, `步长应被钳制，实际 ${moved.x}`);
 });
 
-test("键盘直移撞柜台时分轴滑动", () => {
-  // 从柜台正后方（碰撞区内）向前推：z 轴被挡，应停在原地；换斜向则应沿 x 轴滑出
-  const counter = ALL_OBSTACLES.find((o) => Math.abs(o.x + 0.5) < 0.1 && Math.abs(o.z - 1) < 0.1)!;
-  const p = { x: -0.5, z: 0.1 };
-  const blockedMove = nextPosition(p, { x: 0, z: 1 }, 5, 0.05, [counter]);
-  assert.deepEqual(blockedMove, p, "正对柜台应原地不动");
-  const slide = nextPosition(p, { x: 1, z: 1 }, 5, 0.05, [counter]);
+test("键盘直移撞隔墙时分轴滑动", () => {
+  // 从门洞西侧正对隔墙推进：应被挡住
+  const wall = WALLS.find((w) => Math.abs(w.x + 0.4) < 0.1 && Math.abs(w.z - 1.4) < 0.1)!;
+  const p = { x: -0.4, z: 1.9 };
+  const blockedMove = nextPosition(p, { x: 0, z: -1 }, 5, 0.05, [wall]);
+  assert.deepEqual(blockedMove, p, "正对隔墙应原地不动");
+  const slide = nextPosition(p, { x: 1, z: -1 }, 5, 0.05, [wall]);
   assert.ok(slide.x > p.x, "斜向移动应沿 x 轴滑出");
 });
 

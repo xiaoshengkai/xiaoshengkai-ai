@@ -1,13 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, X, Gamepad2, ClipboardList, Lightbulb } from "lucide-react";
+import { ArrowLeft, X, Gamepad2, ClipboardList, RotateCcw, Store, Zap, Lightbulb } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
-import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
+import { deriveStoreScene, type FacilityJump } from "../../lib/store-scene";
 import { getLevelMeta } from "../../lib/game";
 import { LEVEL_ICONS } from "./level-icons";
 import type { SaveStatus } from "./use-auto-save";
-import StoreScene3D from "./store-scene-3d";
+import StoreScene3D, { type OrderStats } from "./store-scene-3d";
 import { STATUS_META } from "./meta";
 
 interface GameWorkbenchProps {
@@ -29,8 +29,9 @@ function money(n: number | null | undefined): string {
   return `¥${Math.round(n).toLocaleString("zh-CN")}`;
 }
 
-/** 设备信息面板数据（纯展示派生） */
-function panelInfo(store: MerchantStore, key: string): { title: string; rows: string[]; jump: FacilityJump } {
+/** 设备信息面板数据（纯展示派生；组件内使用以访问订单统计） */
+function makePanelInfo(orderStats: OrderStats) {
+  return function panelInfo(store: MerchantStore, key: string): { title: string; rows: string[]; jump: FacilityJump } {
   const scene = deriveStoreScene(store);
   const loc = store.locations.find((l) => l.selected);
   const products = store.products;
@@ -135,11 +136,47 @@ function panelInfo(store: MerchantStore, key: string): { title: string; rows: st
         ],
         jump: 6,
       };
+    case "window":
+      return {
+        title: "出餐口",
+        rows: [
+          `制作中：${orderStats.making} 单`,
+          `待打包：${orderStats.packing} 单`,
+          `待骑手取餐：${orderStats.waitingPickup} 单`,
+          `在场骑手：${orderStats.riders} 人`,
+        ],
+        jump: "none",
+      };
+    case "warehouse":
+      return {
+        title: "仓库",
+        rows: [
+          `首批原料：${money(store.costs.oneTime.initialInventory)}`,
+          `月包装耗材：约 ${money(store.products.reduce((s2, p) => s2 + (p.packagingCost || 0), 0))}`,
+        ],
+        jump: 3,
+      };
+    case "toilet":
+      return {
+        title: "厕所",
+        rows: [`平均损耗率：${(avgLoss * 100).toFixed(1)}%`, "保持卫生，减少食材损耗"],
+        jump: "none",
+      };
+    case "parking":
+      return {
+        title: "骑手停车",
+        rows: [
+          `高峰骑手：${scene.caps.riders} 人`,
+          `订单损失率：${((store.loss.orderLossRate || 0) * 100).toFixed(1)}%`,
+        ],
+        jump: 6,
+      };
     case "lamp":
       return { title: "吊灯", rows: [], jump: "none" };
     default:
       return { title: "设施", rows: [], jump: "none" };
   }
+  };
 }
 
 export default function GameWorkbench({
@@ -156,8 +193,15 @@ export default function GameWorkbench({
 }: GameWorkbenchProps) {
   const [panelKey, setPanelKey] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [orderStats, setOrderStats] = useState<OrderStats>({ making: 0, packing: 0, waitingPickup: 0, riders: 0 });
+  const [showHint, setShowHint] = useState(true);
   const scene = deriveStoreScene(store);
   const drawerOpen = drawer !== null;
+
+  const simulateOrder = () => {
+    window.dispatchEvent(new Event("mt-simulate-order"));
+    setPanelKey(null);
+  };
 
   const handleFacility = (key: string) => {
     if (key === "screen") {
@@ -167,7 +211,7 @@ export default function GameWorkbench({
     setPanelKey(key);
   };
 
-  const info = panelKey ? panelInfo(store, panelKey) : null;
+  const info = panelKey ? makePanelInfo(orderStats)(store, panelKey) : null;
   const saveChip =
     saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
 
@@ -180,6 +224,8 @@ export default function GameWorkbench({
         onOpenFacility={handleFacility}
         onHover={setHover}
         onWebglError={onWebglError}
+        onOrderStats={setOrderStats}
+        onFirstInteract={() => setShowHint(false)}
       />
 
       {/* 顶部 HUD */}
@@ -199,14 +245,35 @@ export default function GameWorkbench({
           )}
         </div>
         <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
-          <button onClick={onSwitchForm} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card" title="切换到表单数据模式">
-            <ClipboardList className="w-3.5 h-3.5" /> 表单模式
+          <button
+            onClick={() => window.dispatchEvent(new Event("mt-reset-camera"))}
+            className="brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-card"
+            title="重置视角"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> 视角
+          </button>
+          <button
+            onClick={() => window.dispatchEvent(new Event("mt-teleport"))}
+            className="brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-card"
+            title="出门看店铺外观 / 回到店里"
+          >
+            <Store className="w-3.5 h-3.5" /> 外观/进店
+          </button>
+          <button onClick={onSwitchForm} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground" title="切换到数据工作台">
+            <ClipboardList className="w-3.5 h-3.5" /> 数据工作台
           </button>
           <button onClick={onBackToList} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card" title="返回店铺列表">
             <ArrowLeft className="w-3.5 h-3.5" /> 列表
           </button>
         </div>
       </div>
+
+      {/* 首次操作提示 */}
+      {showHint && !drawerOpen && !panelKey && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 brutal-chip px-3 py-1.5 text-xs bg-background/95 pointer-events-none">
+          点击移动 · 拖动旋转 · 滚轮缩放 · 走出门看看店铺外观
+        </div>
+      )}
 
       {/* 悬停设施名 */}
       {hover && !drawerOpen && !panelKey && (
@@ -294,6 +361,14 @@ export default function GameWorkbench({
                     <Lightbulb className="w-4 h-4" /> 点击吊灯已切换店内灯光
                   </div>
                 )}
+                {panelKey === "window" && (
+                  <button
+                    onClick={simulateOrder}
+                    className="brutal-btn w-full px-3 py-2 text-sm font-black bg-blue text-white inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Zap className="w-4 h-4" /> 模拟一单（演示订单流程）
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -304,7 +379,7 @@ export default function GameWorkbench({
       {drawer && (
         <div className="absolute inset-0 z-40 flex justify-end bg-black/30" onClick={onCloseDrawer}>
           <div
-            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(560px,92vw)] h-full overflow-auto pointer-events-auto"
+            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(780px,94vw)] h-full overflow-auto pointer-events-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="sticky top-0 z-10 bg-card border-b-2 border-border px-3 py-2 flex items-center justify-between">

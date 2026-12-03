@@ -96,10 +96,28 @@ export const ALL_OBSTACLES: RectObstacle[] = [...WALLS, ...FURNITURE_BLOCKS];
 
 /** 出餐口位置（隔墙传菜窗中心） */
 export const WINDOW_PASS: Vec2 = { x: -1.8, z: 1.4 };
+/** 出餐口后厨侧（厨师放餐位） */
+export const KITCHEN_PASS: Vec2 = { x: -1.8, z: 0.9 };
+/** 出餐口前厅侧（出餐员取餐位） */
+export const HALL_PASS: Vec2 = { x: -1.8, z: 2.3 };
+/** 收银打包位（出餐员装袋贴单） */
+export const PACKING: Vec2 = { x: -1.7, z: 5.5 };
+/** 骑手取餐位（收银台前） */
+export const RIDER_PICKUP: Vec2 = { x: -1.5, z: 5.7 };
 /** 后厨→前厅唯一门洞中心 */
 export const KITCHEN_DOOR: Vec2 = { x: 0.9, z: 1.4 };
+/** 门洞封堵矩形（骑手/出餐员寻路图中封死后厨） */
+export const KITCHEN_DOOR_SEAL: RectObstacle = { x: 0.9, z: 1.4, w: 1.5, d: 0.3 };
 /** 入户门中心 */
 export const ENTRANCE: Vec2 = { x: 0, z: 9 };
+
+/** 后厨工位路线（接单后依次：冰柜取料→腌制→灶台→出餐口放餐） */
+export const COOK_STATIONS: Vec2[] = [
+  { x: -1.4, z: -2.2 }, // 冰柜
+  { x: -1.3, z: 0.35 }, // 腌制台
+  { x: 1.2, z: -4.2 }, // 灶台
+  KITCHEN_PASS, // 出餐口后厨侧
+];
 
 /** 前厅/后厨分界（z 轴）：骑手永不小于此值 */
 export const HALL_DIVIDE_Z = 1.4;
@@ -111,6 +129,7 @@ export const FACILITIES: FacilityDef[] = [
   { key: "map", label: "选址地图", anchor: { x: 1.8, z: 7.9 }, jump: 2 },
   { key: "screen", label: "经营看板", anchor: { x: 0, z: 8.0 }, jump: "result" },
   { key: "cashier", label: "收银打包台", anchor: { x: -1.7, z: 5.5 }, jump: 4 },
+  { key: "menu", label: "今日菜单", anchor: { x: -1.7, z: 5.5 }, jump: 4 },
   { key: "terminal", label: "接单终端", anchor: { x: -0.6, z: 5.5 }, jump: 5 },
   { key: "window", label: "出餐口", anchor: { x: -1.8, z: 2.3 }, jump: "none" },
   { key: "fridge", label: "冰柜", anchor: { x: -1.4, z: -2.2 }, jump: 4 },
@@ -318,6 +337,24 @@ export function nextPosition(
 
 export function hasArrived(p: Vec2, target: Vec2, eps = 0.25): boolean {
   return Math.hypot(p.x - target.x, p.z - target.z) <= eps;
+}
+
+/** 点击目标钳制到可行走边界（防止把角色引出寻路网格） */
+export function clampWalkTarget(p: Vec2): Vec2 {
+  return {
+    x: Math.max(STORE_BOUNDS.minX, Math.min(STORE_BOUNDS.maxX, p.x)),
+    z: Math.max(STORE_BOUNDS.minZ, Math.min(STORE_BOUNDS.maxZ, p.z)),
+  };
+}
+
+/** 骑手/出餐员寻路图：封死后厨门洞（保证永不进后厨） */
+export function buildHallBlockedCells(): Set<string> {
+  return buildBlockedCells([KITCHEN_DOOR_SEAL]);
+}
+
+/** 后厨店员寻路图：同样封门（专职厨师不进前厅） */
+export function buildKitchenBlockedCells(): Set<string> {
+  return buildBlockedCells([KITCHEN_DOOR_SEAL]);
 }
 
 /** 营业时段：lunch 10-14 / dinner 17-21 / lateNight 21-1；未配置默认营业 */

@@ -5,17 +5,24 @@ import * as THREE from "three";
 import type { MerchantStore } from "../../lib/types";
 import {
   ALL_OBSTACLES,
+  COOK_STATIONS,
   EXPEDITOR_WPS,
   FACILITIES,
+  HALL_PASS,
+  KITCHEN_PASS,
   KITCHEN_WPS,
+  PACKING,
   PARK_SPOTS,
-  RIDER_ROUTE,
+  RIDER_PICKUP,
   RIDER_STAND,
   RIDER_STOOLS,
   SPAWN,
   WALLS,
   WINDOW_PASS,
   buildBlockedCells,
+  buildHallBlockedCells,
+  buildKitchenBlockedCells,
+  clampWalkTarget,
   deriveStoreScene,
   findPath,
   isBusinessHour,
@@ -43,40 +50,49 @@ export interface StoreScene3DProps {
   onFirstInteract?: () => void;
 }
 
-/* ── NPC 状态 ── */
-type OrderPhase = "received" | "cooking" | "atWindow" | "ready" | "pickedUp";
+/* ── 订单 ── */
+type OrderPhase =
+  | "received" // 已接单待制作
+  | "cooking" // 后厨制作中
+  | "atWindow" // 已放到出餐口（后厨侧）
+  | "packing" // 出餐员取餐打包中
+  | "ready" // 已放到收银台待骑手取
+  | "pickedUp" // 骑手已取袋
+  | "completed"; // 骑手离场，订单完结
 
 interface GameOrder {
   id: number;
   phase: OrderPhase;
   rider: RiderNpc | null;
-  bornAt: number;
 }
 
-interface CookNpc {
-  parts: P.CharacterParts;
-  pos: Vec2;
+/* ── NPC 路由步骤 ── */
+type NpcMap = "kitchen" | "hall" | "full";
+
+interface RouteStep {
   target: Vec2;
-  speed: number;
-  phase: "idle" | "goto" | "work";
-  workUntil: number;
-  workStep: number;
-  wi: number;
-  order: GameOrder | null;
-  waypoints: Vec2[];
+  workMs: number;
+  map: NpcMap;
+  onWorkDone?: (order: GameOrder) => void;
 }
 
-interface ExpeditorNpc {
+interface StaffNpc {
   parts: P.CharacterParts;
   pos: Vec2;
-  target: Vec2;
+  /** null = 本步尚未寻路；[] = 不可达（原地完成，绝不穿墙） */
+  path: Vec2[] | null;
+  pathIdx: number;
   speed: number;
-  phase: "idle" | "goto" | "work";
+  phase: "idle" | "walk" | "work";
+  route: RouteStep[];
+  routeIdx: number;
   workUntil: number;
-  workStep: number;
-  wi: number;
   order: GameOrder | null;
-  waypoints: Vec2[];
+  idleTarget: Vec2 | null;
+  /** 单人店：同一人完成后厨 + 出餐打包 */
+  solo: boolean;
+  /** 专职出餐员（只在前厅） */
+  expeditor: boolean;
 }
 
 interface RiderNpc {
@@ -85,14 +101,15 @@ interface RiderNpc {
   wheels: THREE.Mesh[];
   parts: P.CharacterParts;
   pos: Vec2;
+  path: Vec2[];
+  pathIdx: number;
   bag: THREE.Mesh;
   phase: "ridingIn" | "walkIn" | "waiting" | "pickup" | "walkOut" | "ridingOut";
-  wps: Vec2[];
-  wi: number;
-  waitUntil: number;
-  speed: number;
+  streetWps: Vec2[];
+  workUntil: number;
   wheelRot: number;
   stool: number;
+  spotIdx: number;
   order: GameOrder;
   parkedScooter: THREE.Group | null;
 }
@@ -113,13 +130,16 @@ interface CatState {
   stateUntil: number;
 }
 
+type ViewMode = "interior" | "exterior";
+
 interface Engine {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   raycaster: THREE.Raycaster;
-  clickables: THREE.Object3D[]; // 设施命中组（静态 + 动态）
+  clickables: THREE.Object3D[];
   staticClickables: THREE.Object3D[];
+  blockers: THREE.Object3D[]; // 墙体/屋顶：射线遮挡
   dynamics: THREE.Group;
   floorMeshes: THREE.Mesh[];
   roof: THREE.Group;
@@ -130,14 +150,12 @@ interface Engine {
   waterDrops: THREE.Mesh[];
   fridgeDoor: THREE.Group;
   fryBasket: THREE.Group;
-  sinkWater: THREE.Mesh;
   windowBags: THREE.Group;
   diningTrash: THREE.Group;
   cat: CatState;
   bowl: THREE.Group;
   plants: PlantState[];
-  cooks: CookNpc[];
-  expeditor: ExpeditorNpc | null;
+  staffs: StaffNpc[]; // 含出餐员/厨师/单人兼任
   riders: RiderNpc[];
   orders: GameOrder[];
   nextOrderId: number;
@@ -146,10 +164,15 @@ interface Engine {
   interior: THREE.PointLight;
   lampMats: THREE.MeshLambertMaterial[];
   streetLampMats: THREE.MeshLambertMaterial[];
+  shopWindowMats: THREE.MeshLambertMaterial[];
   windowMats: THREE.MeshLambertMaterial[];
   glowMats: THREE.MeshLambertMaterial[];
+  signMat: THREE.MeshLambertMaterial | null;
+  viewMode: ViewMode;
   orbit: { theta: number; phi: number; radius: number };
+  extOrbit: { theta: number; phi: number; radius: number };
   clock: { last: number; walkT: number };
+  simNow: number; // 模拟时钟：仅在可见帧推进
   orderSpawnAt: number;
   ambientNextAt: number;
   lightsOverride: boolean | null;
@@ -159,6 +182,11 @@ interface Engine {
   reduced: boolean;
   disposed: boolean;
   stats: OrderStats;
+  dynSig: string | null;
+  staffCount: number;
+  fullBlocked: Set<string>;
+  hallBlocked: Set<string>;
+  kitchenBlocked: Set<string>;
 }
 
 interface Controller {
@@ -179,6 +207,15 @@ interface Controller {
 
 const PLAYER_SPEED = 5.0;
 const DEFAULT_ORBIT = { theta: 0, phi: 1.05, radius: 11 };
+const EXT_TARGET = new THREE.Vector3(0, 1.7, 2.2);
+const DEFAULT_EXT_ORBIT = { theta: 0, phi: 0.42, radius: 16 };
+
+/* 后厨工序时长：冰柜取料 / 腌制 / 灶台烹饪 / 出餐口放置 */
+const COOK_WORK_MS = [1200, 1200, 3000, 700];
+/* 出餐员工序：出餐口取餐 / 收银台打包 */
+const EXP_WORK_MS = [800, 1500];
+/* 骑手取袋 */
+const PICKUP_WORK_MS = 700;
 
 /** 昼夜关键帧：[小时, 天空色, 半球光, 主光, 主光色, 主光位, 夜光因子] */
 const DAY_STOPS: Array<[number, number, number, number, number, THREE.Vector3, number]> = [
@@ -198,6 +235,11 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + d * t;
 }
 
+const dayColorA = new THREE.Color();
+const dayColorB = new THREE.Color();
+const daySunColor = new THREE.Color();
+const daySunPos = new THREE.Vector3();
+
 function daylight(hour: number) {
   const h = ((hour % 24) + 24) % 24;
   let i = 0;
@@ -206,12 +248,18 @@ function daylight(hour: number) {
   const b = DAY_STOPS[i + 1] ?? DAY_STOPS[i];
   const span = Math.max(0.001, b[0] - a[0]);
   const t = Math.min(1, Math.max(0, (h - a[0]) / span));
+  dayColorA.setHex(a[1]);
+  dayColorB.setHex(b[1]);
+  dayColorA.lerp(dayColorB, t);
+  daySunColor.setHex(a[4]);
+  daySunColor.lerp(dayColorB.setHex(b[4]), t);
+  daySunPos.lerpVectors(a[5], b[5], t);
   return {
-    sky: new THREE.Color(a[1]).lerp(new THREE.Color(b[1]), t),
+    sky: dayColorA,
     hemi: a[2] + (b[2] - a[2]) * t,
     sun: a[3] + (b[3] - a[3]) * t,
-    sunColor: new THREE.Color(a[4]).lerp(new THREE.Color(b[4]), t),
-    sunPos: new THREE.Vector3().lerpVectors(a[5], b[5], t),
+    sunColor: daySunColor,
+    sunPos: daySunPos,
     glow: a[6] + (b[6] - a[6]) * t,
   };
 }
@@ -221,8 +269,8 @@ function walkStep(pos: Vec2, target: Vec2, speed: number, dt: number): { pos: Ve
   const dz = target.z - pos.z;
   const d = Math.hypot(dx, dz);
   if (d < 0.12) return { pos: { ...target }, arrived: true };
-  const step = Math.min(dt, 0.05) * speed;
-  return { pos: { x: pos.x + (dx / d) * step, z: pos.z + (dz / d) * step }, arrived: false };
+  const step = Math.min(Math.min(dt, 0.05) * speed, d);
+  return { pos: { x: pos.x + (dx / d) * step, z: pos.z + (dz / d) * step }, arrived: step >= d };
 }
 
 export default function StoreScene3D({
@@ -251,7 +299,6 @@ export default function StoreScene3D({
     walkT: 0,
     interacted: false,
   });
-  const blockedRef = useRef<Set<string>>(new Set());
   const storeRef = useRef(store);
   storeRef.current = store;
   const interactiveRef = useRef(interactive);
@@ -267,7 +314,7 @@ export default function StoreScene3D({
   const onFirstInteractRef = useRef(onFirstInteract);
   onFirstInteractRef.current = onFirstInteract;
 
-  /* ── 初始化（一次） ── */
+  /* ════════ 初始化（一次） ════════ */
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -279,6 +326,10 @@ export default function StoreScene3D({
       onWebglErrorRef.current?.();
       return;
     }
+    renderer.domElement.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      onWebglErrorRef.current?.();
+    });
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xbcd7ee);
@@ -311,19 +362,24 @@ export default function StoreScene3D({
     sun.shadow.bias = -0.0004;
     sun.position.set(8, 20, 8);
     scene.add(sun);
-    const interior = new THREE.PointLight(0xffd9a0, 0, 16, 1.8);
-    interior.position.set(0, 3, 2.5);
-    scene.add(interior);
+    const interiorLight = new THREE.PointLight(0xffd9a0, 0, 16, 1.8);
+    interiorLight.position.set(0, 3, 2.5);
+    scene.add(interiorLight);
 
     // 地面 / 墙体 / 屋顶
     const { floorHall, floorKitchen, street, outside } = P.buildFloors();
     scene.add(floorHall, floorKitchen, street, outside);
     const streetLampMats = (outside as unknown as { lampHeadMats: THREE.MeshLambertMaterial[] }).lampHeadMats;
+    const shopWindowMats = (outside as unknown as { shopWindowMats: THREE.MeshLambertMaterial[] }).shopWindowMats;
     const { group: wallGroup, windowMats } = P.buildWalls(WALLS);
     scene.add(wallGroup);
     const roof = P.buildRoof();
     roof.visible = false;
     scene.add(roof);
+    // 墙体与屋顶作为射线遮挡物
+    const markOccluder = (o: THREE.Object3D) => o.traverse((x) => (x.userData.occluder = true));
+    markOccluder(wallGroup);
+    markOccluder(roof);
 
     // 后厨固定设施
     const fridge = P.buildFridge();
@@ -339,12 +395,10 @@ export default function StoreScene3D({
     toolsTable.position.set(2.7, 0, 0.4);
     scene.add(toolsTable);
 
-    // 房间
+    // 房间 / 餐桌 / 凳
     const toiletGroup = P.buildToiletRoom();
     const warehouseGroup = P.buildWarehouse();
     scene.add(toiletGroup, warehouseGroup);
-
-    // 前厅：餐桌 + 骑手凳
     const dining = P.buildDiningTable();
     scene.add(dining.group);
     const stools: THREE.Group[] = [];
@@ -391,14 +445,25 @@ export default function StoreScene3D({
     bowl.visible = false;
     scene.add(bowl);
 
-    // 店外：立牌 + 展示停车
-    scene.add(P.buildAFrameSign(storeRef.current.profile.name || "外卖"));
-    const parkingScooter = P.buildScooter();
-    parkingScooter.group.position.set(4.2, 0, 10.6);
-    parkingScooter.group.rotation.y = Math.PI / 2;
-    scene.add(parkingScooter.group);
+    // 店外装饰：立牌（随店铺重建）；停车区用隐形命中盒（骑手车按订单动态来去，无常驻车）
 
-    // 静态设施注册为可点击
+    // 出餐口隐形命中盒（静态）
+    const windowHit = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 1.3, 0.7),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    windowHit.position.set(WINDOW_PASS.x, 1.35, WINDOW_PASS.z);
+    scene.add(windowHit);
+
+    // 停车区隐形命中盒（骑手车随订单动态停放，无常驻展示车）
+    const parkingHit = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 1.2, 1.6),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    parkingHit.position.set(0.1, 0.8, 10.6);
+    scene.add(parkingHit);
+
+    // 静态设施注册 facilityKey（v4 回归修复）
     const registerStatic = (key: string, obj: THREE.Object3D) => {
       obj.traverse((o) => {
         o.userData.facilityKey = key;
@@ -413,12 +478,12 @@ export default function StoreScene3D({
     registerStatic("warehouse", warehouseGroup);
     registerStatic("table", dining.group);
     stools.forEach((st) => registerStatic("stool", st));
-    plants.forEach((pl) => registerStatic(pl.pos.x > 0 ? "plant" : "plant2", pl.group));
+    registerStatic("plant", plants[0].group);
+    registerStatic("plant2", plants[1].group);
     registerStatic("cat", cat.group);
-    registerStatic("parking", parkingScooter.group);
-    for (const lg of lampGroups) {
-      registerStatic(lg.userData.__lampKey as string, lg);
-    }
+    lampGroups.forEach((lg) => registerStatic(lg.userData.__lampKey as string, lg));
+    registerStatic("window", windowHit);
+    registerStatic("parking", parkingHit);
 
     // 玩家
     const player = P.buildCharacter({ shirt: P.PALETTE.brand, cap: P.PALETTE.orange, apron: 0xf08c3a });
@@ -433,10 +498,13 @@ export default function StoreScene3D({
     const waterDrops = P.buildWaterDrops(new THREE.Vector3(3.1, 0.9, 8.4));
     for (const d of waterDrops) scene.add(d);
 
+    // 待取外卖袋（收银台上，视觉）
+    const windowBags = new THREE.Group();
+    windowBags.position.set(PACKING.x, 0, PACKING.z + 0.35);
+    scene.add(windowBags);
+
     const dynamics = new THREE.Group();
     scene.add(dynamics);
-
-    blockedRef.current = buildBlockedCells();
 
     const engine: Engine = {
       renderer,
@@ -444,7 +512,13 @@ export default function StoreScene3D({
       camera,
       raycaster: new THREE.Raycaster(),
       clickables: [],
-      staticClickables: [],
+      staticClickables: [
+        fridge.group, stove.group, sink.group, prep, toolsTable,
+        toiletGroup, warehouseGroup, dining.group, ...stools,
+        ...plants.map((pl) => pl.group), cat.group,
+        ...lampGroups, windowHit, parkingHit,
+      ],
+      blockers: [wallGroup, roof],
       dynamics,
       floorMeshes: [floorHall, floorKitchen, street],
       roof,
@@ -455,28 +529,31 @@ export default function StoreScene3D({
       waterDrops,
       fridgeDoor: fridge.door,
       fryBasket: stove.basket,
-      sinkWater: sink.water,
-      windowBags: new THREE.Group(),
+      windowBags,
       diningTrash: dining.trash,
       cat: catState,
       bowl,
       plants,
-      cooks: [],
-      expeditor: null,
+      staffs: [],
       riders: [],
       orders: [],
       nextOrderId: 1,
       hemi,
       sun,
-      interior,
+      interior: interiorLight,
       lampMats,
       streetLampMats,
+      shopWindowMats,
       windowMats,
       glowMats: [],
+      signMat: null,
+      viewMode: "interior",
       orbit: { ...DEFAULT_ORBIT },
+      extOrbit: { ...DEFAULT_EXT_ORBIT },
       clock: { last: performance.now(), walkT: 0 },
-      orderSpawnAt: performance.now() + 6000,
-      ambientNextAt: performance.now() + 60000,
+      simNow: 0,
+      orderSpawnAt: 6000,
+      ambientNextAt: 60000,
       lightsOverride: null,
       playerSitting: false,
       playerActionUntil: 0,
@@ -484,13 +561,12 @@ export default function StoreScene3D({
       reduced,
       disposed: false,
       stats: { making: 0, packing: 0, waitingPickup: 0, riders: 0 },
+      dynSig: null,
+      staffCount: -1,
+      fullBlocked: buildBlockedCells(),
+      hallBlocked: buildHallBlockedCells(),
+      kitchenBlocked: buildKitchenBlockedCells(),
     };
-    engine.staticClickables.push(
-      fridge.group, stove.group, sink.group, prep, toolsTable,
-      toiletGroup, warehouseGroup, dining.group, ...stools,
-      ...plants.map((pl) => pl.group), cat.group, parkingScooter.group,
-      ...lampGroups,
-    );
     engine.clickables = [...engine.staticClickables];
     engineRef.current = engine;
 
@@ -505,7 +581,7 @@ export default function StoreScene3D({
     const ro = new ResizeObserver(fit);
     ro.observe(container);
 
-    /* ── 输入：点击 / 拖拽环绕 / 滚轮缩放 / 捏合 ── */
+    /* ── 输入 ── */
     const pointer = new THREE.Vector2();
     const setPointer = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -519,16 +595,67 @@ export default function StoreScene3D({
         onFirstInteractRef.current?.();
       }
     };
+    const mapFor = (m: NpcMap): Set<string> =>
+      m === "kitchen" ? engine.kitchenBlocked : m === "hall" ? engine.hallBlocked : engine.fullBlocked;
+
     const walkTo = (target: Vec2, pending: string | null, stoolIdx = -1) => {
       const c = controllerRef.current;
-      const path = findPath(c.pos, target, blockedRef.current);
+      const t = clampWalkTarget(target);
+      const path = findPath(c.pos, t, engine.fullBlocked);
       if (path.length === 0) return;
       c.path = path;
       c.pending = pending;
       c.pendingStool = stoolIdx;
       targetRing.visible = true;
-      targetRing.position.set(target.x, 0.06, target.z);
+      targetRing.position.set(t.x, 0.06, t.z);
     };
+
+    let lastMoveX = 0;
+    let lastMoveY = 0;
+    let hoverAt = 0;
+    let hoverLabel: string | null = null;
+
+    const firstVisibleHit = (rc: THREE.Raycaster, objects: THREE.Object3D[]): THREE.Intersection | null => {
+      for (const hit of rc.intersectObjects(objects, true)) {
+        let o: THREE.Object3D | null = hit.object;
+        let visible = true;
+        while (o) {
+          if (!o.visible) {
+            visible = false;
+            break;
+          }
+          o = o.parent;
+        }
+        if (visible) return hit;
+      }
+      return null;
+    };
+
+    const hoverThrottle = (e: PointerEvent) => {
+      const now = performance.now();
+      if (now - hoverAt < 70) return;
+      hoverAt = now;
+      setPointer(e);
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(pointer, camera);
+      const hit = firstVisibleHit(rc, engine.clickables);
+      let label: string | null = null;
+      if (hit) {
+        let o: THREE.Object3D | null = hit.object;
+        while (o && !o.userData?.facilityKey) o = o.parent;
+        const key = o?.userData?.facilityKey as string | undefined;
+        if (key) {
+          if (key === "cat" && !engine.cat.active) label = null;
+          else label = FACILITIES.find((f) => f.key === key)?.label ?? null;
+        }
+      }
+      renderer.domElement.style.cursor = label ? "pointer" : "default";
+      if (label !== hoverLabel) {
+        hoverLabel = label;
+        onHoverRef.current?.(label);
+      }
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       const c = controllerRef.current;
       c.downX = e.clientX;
@@ -539,26 +666,49 @@ export default function StoreScene3D({
         const [p1, p2] = [...c.pointers.values()];
         c.pinchDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
       }
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        /* 忽略 */
+      }
     };
-    let lastMoveX = 0;
-    let lastMoveY = 0;
+
+    const applyOrbitDrag = (dx: number, dy: number) => {
+      if (engine.viewMode === "exterior") {
+        const o = engine.extOrbit;
+        o.theta = Math.min(0.7, Math.max(-0.7, o.theta - dx * 0.004));
+        o.phi = Math.min(0.85, Math.max(0.25, o.phi + dy * 0.003));
+      } else {
+        const o = engine.orbit;
+        o.theta -= dx * 0.006;
+        o.phi = Math.min(1.31, Math.max(0.35, o.phi + dy * 0.004));
+      }
+    };
+
+    const applyZoom = (factor: number) => {
+      if (engine.viewMode === "exterior") {
+        const o = engine.extOrbit;
+        o.radius = Math.min(22, Math.max(10, o.radius * factor));
+      } else {
+        const o = engine.orbit;
+        o.radius = Math.min(24, Math.max(7, o.radius * factor));
+      }
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const c = controllerRef.current;
       if (c.pointers.has(e.pointerId)) {
         c.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
-      // 双指捏合缩放
       if (c.pointers.size === 2) {
         const [p1, p2] = [...c.pointers.values()];
         const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        if (c.pinchDist > 0) {
-          const o = engine.orbit;
-          o.radius = Math.min(24, Math.max(7, o.radius * (c.pinchDist / d)));
+        if (c.pinchDist > 0 && d > 0) {
+          applyZoom(c.pinchDist / d);
         }
         c.pinchDist = d;
         return;
       }
-      // 单指/左键拖拽 = 环绕旋转
       if (c.pointers.size === 1 && c.downX >= 0) {
         const total = Math.hypot(e.clientX - c.downX, e.clientY - c.downY);
         if (c.dragging || total > 8) {
@@ -567,152 +717,142 @@ export default function StoreScene3D({
             lastMoveX = e.clientX;
             lastMoveY = e.clientY;
           }
-          if (interactiveRef.current) {
-            const dx = e.clientX - lastMoveX;
-            const dy = e.clientY - lastMoveY;
-            const o = engine.orbit;
-            o.theta -= dx * 0.006;
-            o.phi = Math.min(1.31, Math.max(0.35, o.phi + dy * 0.004));
-          }
+          const dx = e.clientX - lastMoveX;
+          const dy = e.clientY - lastMoveY;
+          applyOrbitDrag(dx, dy);
           lastMoveX = e.clientX;
           lastMoveY = e.clientY;
           return;
         }
       }
-      // 悬停提示（节流）
       hoverThrottle(e);
     };
-    let hoverThrottleAt = 0;
-    let hoverLabel: string | null = null;
-    const hoverThrottle = (e: PointerEvent) => {
-      const now = performance.now();
-      if (now - hoverThrottleAt < 70) return;
-      hoverThrottleAt = now;
-      setPointer(e);
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(pointer, camera);
-      const hit = rc.intersectObjects(engine.clickables, true)[0];
-      let label: string | null = null;
-      if (hit) {
-        let o: THREE.Object3D | null = hit.object;
-        while (o && !o.userData?.facilityKey) o = o.parent;
-        const key = o?.userData?.facilityKey as string | undefined;
-        if (key) {
-          const fac = FACILITIES.find((f) => f.key === key);
-          if (key === "cat" && !engine.cat.active) label = null;
-          else label = fac?.label ?? null;
-        }
-      }
-      renderer.domElement.style.cursor = label ? "pointer" : "default";
-      if (label !== hoverLabel) {
-        hoverLabel = label;
-        onHoverRef.current?.(label);
-      }
-    };
+
     const onPointerUp = (e: PointerEvent) => {
       const c = controllerRef.current;
       c.pointers.delete(e.pointerId);
       if (c.pointers.size < 2) c.pinchDist = 0;
-      if (!interactiveRef.current || c.dragging) {
-        c.dragging = false;
-        return;
+      try {
+        renderer.domElement.releasePointerCapture(e.pointerId);
+      } catch {
+        /* 忽略 */
       }
+      const wasDrag = c.dragging;
+      c.dragging = false;
+      if (wasDrag) return;
+      if (!interactiveRef.current) return;
+      if (engine.viewMode === "exterior") return; // 外观模式不响应走路点击
       if (Math.hypot(e.clientX - c.downX, e.clientY - c.downY) > 8) return;
       markInteract();
       setPointer(e);
       const rc = new THREE.Raycaster();
       rc.setFromCamera(pointer, camera);
-      // 优先设施
-      const facHit = rc.intersectObjects(engine.clickables, true)[0];
-      if (facHit) {
-        let o: THREE.Object3D | null = facHit.object;
-        while (o && !o.userData?.facilityKey) o = o.parent;
-        const key = o?.userData?.facilityKey as string | undefined;
-        if (key) {
-          if (key === "cat" && !engine.cat.active) {
-            // 猫不在场：点击落空走地面
-          } else if (key === "stool") {
-            // 找最近空凳
-            walkTo({ x: 1.9, z: 6.4 }, "sit", 1);
+      // 设施 / 地面 / 遮挡物一起取最近可见命中（跳过隐藏屋顶等）
+      const all = [...engine.clickables, ...engine.floorMeshes, ...engine.blockers];
+      const hit = firstVisibleHit(rc, all);
+      if (!hit) return;
+      let o: THREE.Object3D | null = hit.object;
+      let facilityKey: string | undefined;
+      let isOccluder = false;
+      let isFloor = false;
+      while (o) {
+        if (o.userData?.facilityKey) facilityKey = o.userData.facilityKey as string;
+        if (o.userData?.occluder) isOccluder = true;
+        if (engine.floorMeshes.includes(o as THREE.Mesh)) isFloor = true;
+        o = o.parent;
+      }
+      if (isOccluder && !facilityKey && !isFloor) return; // 被墙/屋顶挡住
+      if (facilityKey) {
+        if (facilityKey === "cat" && !engine.cat.active) {
+          // 猫不在场，落空
+        } else if (facilityKey === "stool") {
+          const free = [0, 1, 2].find(
+            (i) => !engine.riders.some((r) => r.stool === i),
+          );
+          walkTo({ x: 1.9, z: 6.4 }, "sit", free ?? 1);
+          return;
+        } else {
+          const fac = FACILITIES.find((f) => f.key === facilityKey);
+          if (fac) {
+            walkTo(fac.anchor, fac.action ?? fac.key);
             return;
-          } else {
-            const fac = FACILITIES.find((f) => f.key === key);
-            if (fac) {
-              walkTo(fac.anchor, fac.action ?? fac.key);
-              return;
-            }
           }
         }
       }
-      const floorHit = rc.intersectObjects(engine.floorMeshes)[0];
-      if (floorHit) {
-        walkTo({ x: floorHit.point.x, z: floorHit.point.z }, null);
+      if (isFloor) {
+        walkTo({ x: hit.point.x, z: hit.point.z }, null);
       }
     };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      const c = controllerRef.current;
+      c.pointers.delete(e.pointerId);
+      if (c.pointers.size < 2) c.pinchDist = 0;
+      c.dragging = false;
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (!interactiveRef.current) return;
       e.preventDefault();
-      const o = engine.orbit;
-      o.radius = Math.min(24, Math.max(7, o.radius * (1 + e.deltaY * 0.0012)));
+      applyZoom(1 + e.deltaY * 0.0012);
     };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
-        controllerRef.current.keys.add(k);
-        markInteract();
-      }
+      if (!["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (!interactiveRef.current || engine.viewMode === "exterior") return;
+      controllerRef.current.keys.add(k);
+      markInteract();
     };
     const onKeyUp = (e: KeyboardEvent) => controllerRef.current.keys.delete(e.key.toLowerCase());
+    const onBlur = () => {
+      controllerRef.current.keys.clear();
+      controllerRef.current.pointers.clear();
+      controllerRef.current.dragging = false;
+    };
     const onResetCamera = () => {
       engine.orbit = { ...DEFAULT_ORBIT };
+      engine.extOrbit = { ...DEFAULT_EXT_ORBIT };
     };
-    const onTeleport = () => {
-      const c = controllerRef.current;
-      c.path = [];
-      c.pending = null;
-      targetRing.visible = false;
-      standUp(engine);
-      if (c.pos.z > 9.3) {
-        c.pos = { x: 0, z: 8.2 };
-        c.facing = Math.PI;
+    const onToggleView = () => {
+      if (engine.viewMode === "exterior") {
+        engine.viewMode = "interior";
         engine.orbit = { ...DEFAULT_ORBIT };
       } else {
-        c.pos = { x: 0, z: 11.2 };
-        c.facing = 0;
-        // 出门看外观：平视 + 稍远，完整看到门头与屋顶
-        engine.orbit = { theta: 0, phi: 0.5, radius: 13 };
+        engine.viewMode = "exterior";
+        engine.extOrbit = { ...DEFAULT_EXT_ORBIT };
       }
     };
     const onSimulateOrder = () => {
-      if (engine.cooks.length === 0 && !engine.expeditor) return;
-      spawnOrder(engine, performance.now(), true);
-    };
-    const onVisibility = () => {
-      engine.clock.last = performance.now();
+      if (engine.staffs.length === 0) return;
+      spawnOrder(engine, true);
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
+    renderer.domElement.addEventListener("pointercancel", onPointerCancel);
     renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("mt-reset-camera", onResetCamera);
-    window.addEventListener("mt-teleport", onTeleport);
+    window.addEventListener("mt-toggle-view", onToggleView);
     window.addEventListener("mt-simulate-order", onSimulateOrder);
-    document.addEventListener("visibilitychange", onVisibility);
 
-    /* ── 订单与 NPC ── */
-    function spawnOrder(eng: Engine, now: number, force = false) {
+    /* ════════ 订单与 NPC ════════ */
+    function spawnOrder(eng: Engine, force = false) {
       const s = storeRef.current;
-      const scene = deriveStoreScene(s);
+      const info = deriveStoreScene(s);
+      if (eng.staffs.length === 0) return;
       const hour = new Date().getHours() + new Date().getMinutes() / 60;
       const open = isBusinessHour(s.profile.businessHours, hour);
-      if (!force && (!open || scene.caps.staff < 1 || scene.caps.riders < 1)) return;
-      const maxOrders = 2 + (scene.caps.staff > 2 ? 1 : 0);
+      if (!force && (!open || info.caps.riders < 1)) return;
+      const maxOrders = 2 + (info.caps.staff > 2 ? 1 : 0);
       if (eng.orders.length >= maxOrders) return;
-      const order: GameOrder = { id: eng.nextOrderId++, phase: "received", rider: null, bornAt: now };
-      eng.orders.push(order);
+      eng.orders.push({ id: eng.nextOrderId++, phase: "received", rider: null });
     }
 
     function spawnRider(eng: Engine, order: GameOrder) {
@@ -733,11 +873,10 @@ export default function StoreScene3D({
       bag.castShadow = true;
       root.add(bag);
       const spawnX = Math.random() > 0.5 ? 6 : -6;
-      // 找空闲停车位
-      const usedSpots = new Set(eng.riders.map((r) => PARK_SPOTS.findIndex((p) => Math.abs(p.x - (r.parkedScooter?.position.x ?? -99)) < 0.1)));
+      const used = new Set(eng.riders.map((r) => r.spotIdx));
       let spotIdx = 0;
       for (let i = 0; i < PARK_SPOTS.length; i++) {
-        if (!usedSpots.has(i)) {
+        if (!used.has(i)) {
           spotIdx = i;
           break;
         }
@@ -748,17 +887,15 @@ export default function StoreScene3D({
         wheels: scooter.wheels,
         parts: riderParts,
         pos: { x: spawnX, z: 13 },
+        path: [],
+        pathIdx: 0,
         bag,
         phase: "ridingIn",
-        wps: [
-          { x: PARK_SPOTS[spotIdx].x * 0.4, z: 11.6 },
-          PARK_SPOTS[spotIdx],
-        ],
-        wi: 0,
-        waitUntil: 0,
-        speed: 6,
+        streetWps: [PARK_SPOTS[spotIdx]],
+        workUntil: 0,
         wheelRot: 0,
         stool: -1,
+        spotIdx,
         order,
         parkedScooter: null,
       };
@@ -775,209 +912,196 @@ export default function StoreScene3D({
       if (r.parkedScooter) P.disposeTree(r.parkedScooter);
     }
 
-    function updateOrders(eng: Engine, now: number) {
-      const s = storeRef.current;
-      const scene = deriveStoreScene(s);
-      const hour = new Date().getHours() + new Date().getMinutes() / 60;
-      const open = isBusinessHour(s.profile.businessHours, hour);
-      if (now > eng.orderSpawnAt) {
-        spawnOrder(eng, now);
-        const density = 0.5 + scene.caps.riders / 6;
-        eng.orderSpawnAt = now + (14000 + Math.random() * 8000) / density;
+    /* 路由构建 */
+    function cookRoute(solo: boolean): RouteStep[] {
+      const steps: RouteStep[] = COOK_STATIONS.map((target, i) => ({
+        target,
+        workMs: COOK_WORK_MS[i],
+        map: "kitchen" as NpcMap,
+        onWorkDone:
+          i === COOK_STATIONS.length - 1
+            ? (o) => (o.phase = "atWindow")
+            : undefined,
+      }));
+      if (solo) {
+        // 单人兼任：穿门洞到前厅完成出餐打包
+        steps.push(
+          { target: HALL_PASS, workMs: EXP_WORK_MS[0], map: "full", onWorkDone: (o) => (o.phase = "packing") },
+          { target: PACKING, workMs: EXP_WORK_MS[1], map: "full", onWorkDone: (o) => (o.phase = "ready") },
+        );
       }
-      // 订单阶段推进由 cooks/expeditor 完成；这里只清理 pickedUp
-      for (let i = eng.orders.length - 1; i >= 0; i--) {
-        const o = eng.orders[i];
+      return steps;
+    }
+
+    function expediteRoute(): RouteStep[] {
+      return [
+        { target: HALL_PASS, workMs: EXP_WORK_MS[0], map: "hall", onWorkDone: (o) => (o.phase = "packing") },
+        { target: PACKING, workMs: EXP_WORK_MS[1], map: "hall", onWorkDone: (o) => (o.phase = "ready") },
+      ];
+    }
+
+    function updateOrders(eng: Engine) {
+      const s = storeRef.current;
+      const info = deriveStoreScene(s);
+      if (eng.simNow > eng.orderSpawnAt) {
+        spawnOrder(eng);
+        const density = 0.5 + info.caps.riders / 6;
+        eng.orderSpawnAt = eng.simNow + (14000 + Math.random() * 8000) / density;
+      }
+      for (const o of eng.orders) {
         if (o.phase === "received") {
-          // 厨师接单
-          const cook = eng.cooks.find((c) => c.phase === "idle");
+          // 只派给厨师/单人（封门图从后厨可达）
+          const cook = eng.staffs.find((n) => !n.expeditor && n.phase === "idle" && n.order === null);
           if (cook) {
             cook.order = o;
-            cook.phase = "goto";
-            cook.waypoints = [
-              { x: -1.4, z: -2.2 },
-              { x: -1.3, z: 0.35 },
-              { x: 1.2, z: -4.2 },
-            ];
-            cook.wi = 0;
-            cook.workStep = 0;
+            cook.route = cookRoute(cook.solo);
+            cook.routeIdx = 0;
+            cook.phase = "walk";
+            cook.path = null;
             o.phase = "cooking";
             spawnRider(eng, o);
           }
-        }
-        if (o.phase === "atWindow") {
-          const exp = eng.expeditor;
-          if (exp && exp.phase === "idle") {
+        } else if (o.phase === "atWindow") {
+          // 只派给出餐员（前厅封门图可达），忙碌时订单排队等待
+          const exp = eng.staffs.find((n) => n.expeditor && n.phase === "idle" && n.order === null);
+          if (exp) {
             exp.order = o;
-            exp.phase = "goto";
-            exp.waypoints = [
-              { x: -0.6, z: 5.5 },
-              { x: WINDOW_PASS.x, z: 2.4 },
-            ];
-            exp.wi = 0;
-            exp.workStep = 0;
+            exp.route = expediteRoute();
+            exp.routeIdx = 0;
+            exp.phase = "walk";
+            exp.path = null;
           }
         }
-        if (o.phase === "pickedUp" && (!o.rider || o.rider.phase === "ridingOut")) {
-          eng.orders.splice(i, 1);
-        }
       }
-      // 骑手上限裁剪（数据变化）
-      const maxRiders = Math.min(3, scene.caps.riders);
-      if (eng.riders.length > Math.max(maxRiders, 1) + 2) {
-        const r = eng.riders.find((x) => x.phase === "waiting");
-        if (r) {
-          removeRider(eng, r);
-          eng.riders = eng.riders.filter((x) => x !== r);
-        }
-      }
+      // 完结订单移除
+      eng.orders = eng.orders.filter((o) => o.phase !== "completed");
     }
 
-    function updateCooks(eng: Engine, dt: number, now: number) {
-      for (const c of eng.cooks) {
-        if (c.phase === "work") {
-          if (now >= c.workUntil) {
-            c.workStep++;
-            if (c.workStep === 1) {
-              // 取完料 → 腌制台
-              c.phase = "goto";
-              c.wi = 1;
-              eng.fridgeDoor.rotation.y = 0;
-            } else if (c.workStep === 2) {
-              c.phase = "goto";
-              c.wi = 2;
-            } else if (c.workStep === 3) {
-              // 烹饪完成 → 订单到出餐口
-              if (c.order) c.order.phase = "atWindow";
-              c.order = null;
-              c.phase = "idle";
-              eng.fryBasket.position.y = 1.55;
+    function staffMoveAlong(eng: Engine, n: StaffNpc, dt: number): boolean {
+      // 返回是否到达当前路径终点
+      const path = n.path ?? [];
+      if (n.pathIdx >= path.length) return true;
+      const wp = path[n.pathIdx];
+      const res = walkStep(n.pos, wp, n.speed, dt);
+      n.pos = res.pos;
+      if (res.arrived) {
+        n.pathIdx++;
+        return n.pathIdx >= path.length;
+      }
+      const dx = wp.x - n.pos.x;
+      const dz = wp.z - n.pos.z;
+      if (Math.hypot(dx, dz) > 0.1) {
+        n.parts.group.rotation.y = lerpAngle(n.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+      }
+      animateWalk(n.parts, eng.simNow);
+      return false;
+    }
+
+    function startPath(eng: Engine, n: StaffNpc, target: Vec2, map: NpcMap) {
+      void eng;
+      const blocked = mapFor(map);
+      n.path = findPath(n.pos, target, blocked);
+      n.pathIdx = 0;
+    }
+
+    function updateStaffs(eng: Engine, dt: number) {
+      for (const n of eng.staffs) {
+        if (n.phase === "walk") {
+          const step = n.route[n.routeIdx];
+          if (!step) {
+            n.phase = "idle";
+            n.order = null;
+            n.route = [];
+            continue;
+          }
+          if (n.path === null) {
+            startPath(eng, n, step.target, step.map);
+          }
+          const path = n.path ?? [];
+          const done = path.length === 0 ? true : staffMoveAlong(eng, n, dt);
+          if (done) {
+            n.path = null;
+            n.phase = "work";
+            n.workUntil = eng.simNow + step.workMs;
+            // 工位特效
+            const t = step.target;
+            if (Math.abs(t.x - COOK_STATIONS[0].x) < 0.2 && Math.abs(t.z - COOK_STATIONS[0].z) < 0.2) {
+              eng.fridgeDoor.rotation.y = -1.1; // 开冰柜
+            }
+            if (Math.abs(t.x - COOK_STATIONS[2].x) < 0.2 && Math.abs(t.z - COOK_STATIONS[2].z) < 0.2) {
+              eng.fryBasket.position.y = 1.3; // 炸篮下放
             }
           }
-          // 工作摆动
-          animateArms(c.parts, now, true);
-          continue;
-        }
-        if (c.phase === "goto") {
-          const target = c.waypoints[Math.min(c.wi, c.waypoints.length - 1)];
-          const res = walkStep(c.pos, target, c.speed, dt);
-          c.pos = res.pos;
-          if (res.arrived) {
-            if (c.wi >= c.waypoints.length - 1) {
-              c.phase = "work";
-              c.workUntil = now + (c.workStep === 0 ? 1300 : c.workStep === 1 ? 1300 : 3200);
-              if (c.workStep === 0) eng.fridgeDoor.rotation.y = -1.1; // 开冰柜门
-              if (c.workStep === 2) eng.fryBasket.position.y = 1.3; // 炸篮下放
+          n.parts.group.position.set(n.pos.x, 0, n.pos.z);
+        } else if (n.phase === "work") {
+          const step = n.route[n.routeIdx];
+          if (step && eng.simNow >= n.workUntil) {
+            if (step.onWorkDone && n.order) step.onWorkDone(n.order);
+            // 工位复位
+            eng.fridgeDoor.rotation.y = 0;
+            eng.fryBasket.position.y = 1.55;
+            n.routeIdx++;
+            if (n.routeIdx >= n.route.length) {
+              n.phase = "idle";
+              n.order = null;
+              n.route = [];
             } else {
-              c.wi++;
+              n.phase = "walk";
+              n.path = null;
             }
-          } else {
-            const dx = target.x - c.pos.x;
-            const dz = target.z - c.pos.z;
-            if (Math.hypot(dx, dz) > 0.1) {
-              c.parts.group.rotation.y = lerpAngle(c.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
-            }
-            animateWalk(c.parts, now);
           }
-        }
-        if (c.phase === "idle") {
-          // 空闲在厨房踱步
-          if (!c.target || Math.hypot(c.target.x - c.pos.x, c.target.z - c.pos.z) < 0.12) {
-            c.target = KITCHEN_WPS[Math.floor(Math.random() * KITCHEN_WPS.length)];
-          }
-          const res = walkStep(c.pos, c.target, 2.6, dt);
-          c.pos = res.pos;
-          animateWalk(c.parts, now);
-        }
-        c.parts.group.position.set(c.pos.x, 0, c.pos.z);
-      }
-    }
-
-    function updateExpeditor(eng: Engine, dt: number, now: number) {
-      const e = eng.expeditor;
-      if (!e) return;
-      if (e.phase === "work") {
-        if (now >= e.workUntil) {
-          e.workStep++;
-          if (e.workStep === 1) {
-            e.phase = "goto";
-            e.wi = 1;
-          } else {
-            // 放袋完成 → 待取
-            if (e.order) e.order.phase = "ready";
-            e.order = null;
-            e.phase = "idle";
-          }
-        }
-        animateArms(e.parts, now, true);
-        return;
-      }
-      if (e.phase === "goto") {
-        const target = e.waypoints[Math.min(e.wi, e.waypoints.length - 1)];
-        const res = walkStep(e.pos, target, e.speed, dt);
-        e.pos = res.pos;
-        if (res.arrived) {
-          if (e.wi >= e.waypoints.length - 1) {
-            e.phase = "work";
-            e.workUntil = now + (e.workStep === 0 ? 1200 : 800);
-          } else {
-            e.wi++;
-          }
+          if (!eng.reduced) animateArms(n.parts, eng.simNow);
         } else {
-          const dx = target.x - e.pos.x;
-          const dz = target.z - e.pos.z;
-          if (Math.hypot(dx, dz) > 0.1) {
-            e.parts.group.rotation.y = lerpAngle(e.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+          // idle：在本区踱步
+          const wps = n.solo ? KITCHEN_WPS : n.expeditor ? EXPEDITOR_WPS : KITCHEN_WPS;
+          const map: NpcMap = n.solo ? "kitchen" : n.expeditor ? "hall" : "kitchen";
+          const idlePath = n.path ?? [];
+          const arrived = n.idleTarget === null || idlePath.length === 0 || staffMoveAlong(eng, n, dt);
+          if (arrived) {
+            n.idleTarget = wps[Math.floor(Math.random() * wps.length)];
+            startPath(eng, n, n.idleTarget, map);
+            const np = n.path ?? [];
+            n.idleTarget = np.length > 0 ? np[np.length - 1] : null;
           }
-          animateWalk(e.parts, now);
+          n.parts.group.position.set(n.pos.x, 0, n.pos.z);
         }
-        e.parts.group.position.set(e.pos.x, 0, e.pos.z);
-        return;
       }
-      // idle：前厅踱步
-      if (!e.target || Math.hypot(e.target.x - e.pos.x, e.target.z - e.pos.z) < 0.12) {
-        e.target = EXPEDITOR_WPS[Math.floor(Math.random() * EXPEDITOR_WPS.length)];
-      }
-      const res = walkStep(e.pos, e.target, 2.4, dt);
-      e.pos = res.pos;
-      animateWalk(e.parts, now);
-      e.parts.group.position.set(e.pos.x, 0, e.pos.z);
     }
 
-    function updateRiders(eng: Engine, dt: number, now: number) {
+    function updateRiders(eng: Engine, dt: number) {
       for (let i = eng.riders.length - 1; i >= 0; i--) {
         const r = eng.riders[i];
         if (r.phase === "waiting") {
           if (r.order && r.order.phase === "ready") {
+            // 起身去收银台取餐
+            r.stool = -1;
+            r.parts.legs[0].rotation.x = 0;
+            r.parts.legs[1].rotation.x = 0;
+            r.parts.group.position.y = 0.3;
             r.phase = "pickup";
-            r.wps = [{ x: WINDOW_PASS.x, z: 2.4 }];
-            r.wi = 0;
-            if (r.stool >= 0) {
-              r.parts.legs[0].rotation.x = 0;
-              r.parts.legs[1].rotation.x = 0;
-              r.parts.group.position.y = 0;
-            }
+            const path = findPath(r.pos, RIDER_PICKUP, eng.hallBlocked);
+            r.path = path.length > 0 ? path : [RIDER_PICKUP];
+            r.pathIdx = 0;
           }
           continue;
         }
-        if (r.phase === "ridingOut" || r.phase === "ridingIn") {
-          const target = r.wps[Math.min(r.wi, r.wps.length - 1)];
+        if (r.phase === "ridingIn" || r.phase === "ridingOut") {
+          const target = r.streetWps[Math.min(r.pathIdx, r.streetWps.length - 1)];
           const res = walkStep(r.pos, target, r.phase === "ridingIn" ? 6 : 6.5, dt);
           r.pos = res.pos;
           r.wheelRot += Math.min(dt, 0.05) * 14;
           for (const w of r.wheels) w.rotation.x = r.wheelRot;
           if (res.arrived) {
-            r.wi++;
-            if (r.wi >= r.wps.length) {
+            r.pathIdx++;
+            if (r.pathIdx >= r.streetWps.length) {
               if (r.phase === "ridingIn") {
-                // 到停车位 → 下车步行进店（车停原地）
+                // 停车下车，步行进店（A* 经入户门）
                 r.scooter.removeFromParent();
                 r.scooter.position.set(r.pos.x, 0, r.pos.z);
                 r.scooter.rotation.y = Math.PI / 2;
                 eng.scene.add(r.scooter);
                 r.parkedScooter = r.scooter;
                 r.phase = "walkIn";
-                // 找空凳或站立
                 const used = new Set(eng.riders.filter((x) => x !== r).map((x) => x.stool));
                 let stool = -1;
                 for (let si = 0; si < RIDER_STOOLS.length; si++) {
@@ -987,13 +1111,13 @@ export default function StoreScene3D({
                   }
                 }
                 r.stool = stool;
-                r.wps = [
-                  { x: 0, z: 10.2 },
-                  { x: 0, z: 8.2 },
-                  stool >= 0 ? RIDER_STOOLS[stool] : RIDER_STAND,
-                ];
-                r.wi = 0;
+                const dest = stool >= 0 ? RIDER_STOOLS[stool] : RIDER_STAND;
+                const path = findPath(r.pos, dest, eng.hallBlocked);
+                r.path = path.length > 0 ? path : [dest];
+                r.pathIdx = 0;
               } else {
+                // 骑离场：订单完结 + 销毁
+                if (r.order) r.order.phase = "completed";
                 removeRider(eng, r);
                 eng.riders.splice(i, 1);
                 continue;
@@ -1007,57 +1131,63 @@ export default function StoreScene3D({
           r.root.position.set(r.pos.x, 0, r.pos.z);
           continue;
         }
-        // walkIn / pickup / walkOut：步行
-        const target = r.wps[Math.min(r.wi, r.wps.length - 1)];
-        const res = walkStep(r.pos, target, 3.8, dt);
-        r.pos = res.pos;
-        if (res.arrived) {
-          r.wi++;
-          if (r.wi >= r.wps.length) {
-            if (r.phase === "walkIn") {
-              r.phase = "waiting";
-              if (r.stool >= 0) {
-                // 坐下
-                r.parts.legs[0].rotation.x = -1.4;
-                r.parts.legs[1].rotation.x = -1.4;
-                r.parts.group.position.y = 0.35;
-              }
-            } else if (r.phase === "pickup") {
-              // 取袋
+        // walkIn / pickup / walkOut：A* 步行
+        if (r.pathIdx >= r.path.length) {
+          if (r.phase === "walkIn") {
+            r.phase = "waiting";
+            if (r.stool >= 0) {
+              r.parts.legs[0].rotation.x = -1.4;
+              r.parts.legs[1].rotation.x = -1.4;
+              r.parts.group.position.y = 0.35;
+            }
+          } else if (r.phase === "pickup") {
+            if (eng.simNow >= r.workUntil) {
               r.bag.visible = true;
               if (r.order) r.order.phase = "pickedUp";
               r.phase = "walkOut";
-              if (r.stool >= 0) {
-                r.parts.legs[0].rotation.x = 0;
-                r.parts.legs[1].rotation.x = 0;
-                r.parts.group.position.y = 0.3;
-              }
-              r.wps = [
-                { x: 0, z: 8.2 },
-                { x: 0, z: 10.2 },
-                r.parkedScooter ? { x: r.parkedScooter.position.x, z: r.parkedScooter.position.z } : { x: 0, z: 10.8 },
-              ];
-              r.wi = 0;
-            } else if (r.phase === "walkOut") {
-              // 上车骑走
-              if (r.parkedScooter) {
-                r.parkedScooter.removeFromParent();
-                r.root.add(r.parkedScooter);
-                r.scooter = r.parkedScooter;
-                r.parkedScooter = null;
-              }
-              r.parts.arms[0].rotation.x = -0.9;
-              r.parts.arms[1].rotation.x = -0.9;
-              r.phase = "ridingOut";
-              r.wps = [{ x: 0, z: 10.8 }, { x: Math.random() > 0.5 ? 6 : -6, z: 13.5 }];
-              r.wi = 0;
+              const dest = r.parkedScooter
+                ? { x: r.parkedScooter.position.x, z: r.parkedScooter.position.z }
+                : { x: 0, z: 10.8 };
+              const path = findPath(r.pos, dest, eng.hallBlocked);
+              r.path = path.length > 0 ? path : [dest];
+              r.pathIdx = 0;
             }
+          } else if (r.phase === "walkOut") {
+            // 上车骑离
+            if (r.parkedScooter) {
+              r.parkedScooter.removeFromParent();
+              r.root.add(r.parkedScooter);
+              r.parkedScooter.position.set(0, 0, 0);
+              r.parkedScooter.rotation.set(0, 0, 0);
+              r.scooter = r.parkedScooter;
+              r.parkedScooter = null;
+            }
+            r.parts.arms[0].rotation.x = -0.9;
+            r.parts.arms[1].rotation.x = -0.9;
+            r.phase = "ridingOut";
+            r.pathIdx = 0;
+            r.streetWps = [{ x: 0, z: 10.8 }, { x: Math.random() > 0.5 ? 6 : -6, z: 13.5 }];
           }
+          r.root.position.set(r.pos.x, 0, r.pos.z);
+          continue;
+        }
+        if (r.phase === "pickup" && r.workUntil === 0) {
+          // 刚到取餐位：先做取袋动作
+          r.workUntil = eng.simNow + PICKUP_WORK_MS;
+          r.root.position.set(r.pos.x, 0, r.pos.z);
+          continue;
+        }
+        const wp = r.path[r.pathIdx];
+        const res = walkStep(r.pos, wp, 3.8, dt);
+        r.pos = res.pos;
+        if (res.arrived) {
+          r.pathIdx++;
+          r.workUntil = 0;
         } else {
-          const dx = target.x - r.pos.x;
-          const dz = target.z - r.pos.z;
+          const dx = wp.x - r.pos.x;
+          const dz = wp.z - r.pos.z;
           r.root.rotation.y = lerpAngle(r.root.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 8));
-          animateWalk(r.parts, now);
+          animateWalk(r.parts, eng.simNow);
         }
         r.root.position.set(r.pos.x, 0, r.pos.z);
       }
@@ -1071,28 +1201,26 @@ export default function StoreScene3D({
       parts.arms[1].rotation.x = sw * 0.7;
     }
 
-    function animateArms(parts: P.CharacterParts, now: number, working: boolean) {
-      if (working) {
-        const sw = Math.sin(now / 180) * 0.35;
-        parts.arms[0].rotation.x = sw;
-        parts.arms[1].rotation.x = sw;
-        parts.legs[0].rotation.x = 0;
-        parts.legs[1].rotation.x = 0;
-      }
+    function animateArms(parts: P.CharacterParts, now: number) {
+      const sw = Math.sin(now / 180) * 0.35;
+      parts.arms[0].rotation.x = sw;
+      parts.arms[1].rotation.x = sw;
+      parts.legs[0].rotation.x = 0;
+      parts.legs[1].rotation.x = 0;
     }
 
-    /* ── 玩家 ── */
-    function updatePlayer(eng: Engine, dt: number, now: number) {
+    /* ════════ 玩家 ════════ */
+    function updatePlayer(eng: Engine, dt: number) {
       const c = controllerRef.current;
       const k = c.keys;
-      // 相机相对输入
       const o = eng.orbit;
       const raw = {
         x: (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0),
         z: (k.has("s") || k.has("arrowdown") ? 1 : 0) - (k.has("w") || k.has("arrowup") ? 1 : 0),
       };
       let moving = false;
-      if (interactiveRef.current && (raw.x !== 0 || raw.z !== 0)) {
+      const inputAllowed = interactiveRef.current && eng.viewMode === "interior";
+      if (inputAllowed && (raw.x !== 0 || raw.z !== 0)) {
         c.path = [];
         c.pending = null;
         targetRing.visible = false;
@@ -1105,11 +1233,11 @@ export default function StoreScene3D({
         c.facing = lerpAngle(c.facing, Math.atan2(world.x, -world.z), Math.min(1, dt * 14));
         moving = true;
       } else if (eng.playerAction) {
-        // 互动动作中（浇水/擦桌/喂猫）
-        if (now >= eng.playerActionUntil) {
+        if (eng.simNow >= eng.playerActionUntil) {
           finishAction(eng);
+        } else {
+          animateArms(eng.player, eng.simNow);
         }
-        animateArms(eng.player, now, true);
       } else if (c.path.length > 0) {
         standUp(eng);
         const wp = c.path[0];
@@ -1130,29 +1258,19 @@ export default function StoreScene3D({
           c.facing = lerpAngle(c.facing, Math.atan2(dx, -dz), Math.min(1, dt * 12));
           moving = true;
         }
-      } else if (eng.playerSitting) {
-        // 坐着不动
-      } else {
-        if (!eng.reduced) {
-          eng.player.group.position.y = Math.abs(Math.sin(now / 900)) * 0.02;
-        }
+      } else if (!eng.playerSitting && !eng.reduced) {
+        eng.player.group.position.y = Math.abs(Math.sin(eng.simNow / 900)) * 0.02;
       }
       const { group, legs, arms } = eng.player;
-      if (eng.playerSitting) {
-        group.position.set(c.pos.x, 0.35, c.pos.z);
-      } else {
-        group.position.set(c.pos.x, 0, c.pos.z);
-      }
+      group.position.set(c.pos.x, eng.playerSitting ? 0.35 : 0, c.pos.z);
       group.rotation.y = c.facing;
-      if (moving) {
+      if (moving && !eng.playerSitting && !eng.reduced) {
         c.walkT += dt * 9;
         const s = Math.sin(c.walkT) * 0.6;
-        if (!eng.playerSitting) {
-          legs[0].rotation.x = s;
-          legs[1].rotation.x = -s;
-          arms[0].rotation.x = -s * 0.7;
-          arms[1].rotation.x = s * 0.7;
-        }
+        legs[0].rotation.x = s;
+        legs[1].rotation.x = -s;
+        arms[0].rotation.x = -s * 0.7;
+        arms[1].rotation.x = s * 0.7;
       } else if (!eng.playerAction && !eng.playerSitting) {
         legs[0].rotation.x *= 0.8;
         legs[1].rotation.x *= 0.8;
@@ -1166,7 +1284,6 @@ export default function StoreScene3D({
         eng.playerSitting = false;
         eng.player.legs[0].rotation.x = 0;
         eng.player.legs[1].rotation.x = 0;
-        // 从凳子上下来，回到凳旁可行走位
         controllerRef.current.pos = { x: 1.9, z: 6.4 };
       }
     }
@@ -1189,33 +1306,31 @@ export default function StoreScene3D({
         const plant = eng.plants.find((p) => p.wilted);
         if (plant) {
           eng.playerAction = "water";
-          eng.playerActionUntil = performance.now() + 1600;
+          eng.playerActionUntil = eng.simNow + 1600;
           for (const d of eng.waterDrops) {
-            d.visible = true;
+            d.visible = !eng.reduced;
             d.position.set(plant.pos.x + (Math.random() - 0.5) * 0.3, 1.1, plant.pos.z + (Math.random() - 0.5) * 0.3);
           }
-          controllerRef.current.facing = Math.atan2(plant.pos.x - controllerRef.current.pos.x, -(plant.pos.z - controllerRef.current.pos.z));
         }
         return;
       }
       if (pending === "feed") {
         if (eng.cat.active && eng.cat.state === "sit") {
           eng.playerAction = "feed";
-          eng.playerActionUntil = performance.now() + 2500;
+          eng.playerActionUntil = eng.simNow + 2500;
           eng.bowl.visible = true;
           eng.cat.state = "eat";
-          eng.cat.stateUntil = performance.now() + 4000;
+          eng.cat.stateUntil = eng.simNow + 4000;
         }
         return;
       }
       if (pending === "wipe") {
         if (eng.diningTrash.visible) {
           eng.playerAction = "wipe";
-          eng.playerActionUntil = performance.now() + 1600;
+          eng.playerActionUntil = eng.simNow + 1600;
         }
         return;
       }
-      // 其余 → 面板/表单
       onOpenFacilityRef.current(pending);
     }
 
@@ -1233,7 +1348,7 @@ export default function StoreScene3D({
       }
       if (act === "feed") {
         eng.cat.state = "lie";
-        eng.cat.stateUntil = performance.now() + 12000;
+        eng.cat.stateUntil = eng.simNow + 12000;
         eng.cat.group.rotation.z = 0;
         eng.cat.group.position.y = 0.08;
       }
@@ -1242,10 +1357,11 @@ export default function StoreScene3D({
       }
     }
 
-    /* ── 趣味事件调度 ── */
-    function updateAmbient(eng: Engine, now: number) {
-      if (now < eng.ambientNextAt) return;
-      eng.ambientNextAt = now + 120000 + Math.random() * 180000;
+    /* ════════ 趣味事件 ════════ */
+    function updateAmbient(eng: Engine) {
+      if (eng.reduced) return;
+      if (eng.simNow < eng.ambientNextAt) return;
+      eng.ambientNextAt = eng.simNow + 120000 + Math.random() * 180000;
       const r = Math.random();
       if (r < 0.34) {
         const plant = eng.plants[Math.floor(Math.random() * eng.plants.length)];
@@ -1256,7 +1372,7 @@ export default function StoreScene3D({
         if (!eng.cat.active) {
           eng.cat.active = true;
           eng.cat.state = "sit";
-          eng.cat.stateUntil = now + 180000;
+          eng.cat.stateUntil = eng.simNow + 180000;
           eng.cat.group.visible = true;
         }
       } else {
@@ -1264,13 +1380,13 @@ export default function StoreScene3D({
       }
     }
 
-    function updateCat(eng: Engine, now: number) {
+    function updateCat(eng: Engine) {
       const cat = eng.cat;
       if (!cat.active) return;
-      if (now >= cat.stateUntil) {
+      if (eng.simNow >= cat.stateUntil) {
         if (cat.state === "eat") {
           cat.state = "lie";
-          cat.stateUntil = now + 12000;
+          cat.stateUntil = eng.simNow + 12000;
           cat.group.rotation.z = 0;
           cat.group.position.y = 0.08;
         } else {
@@ -1280,14 +1396,15 @@ export default function StoreScene3D({
         }
         return;
       }
+      if (eng.reduced) return;
       if (cat.state === "sit") {
-        cat.tail.rotation.z = 0.5 + Math.sin(now / 500) * 0.3;
+        cat.tail.rotation.z = 0.5 + Math.sin(eng.simNow / 500) * 0.3;
       } else if (cat.state === "eat") {
-        cat.head.rotation.x = 0.5 + Math.sin(now / 250) * 0.15;
+        cat.head.rotation.x = 0.5 + Math.sin(eng.simNow / 250) * 0.15;
       }
     }
 
-    /* ── 视觉反馈 ── */
+    /* ════════ 视觉反馈 ════════ */
     function updateBags(eng: Engine) {
       const bagCount = eng.orders.filter((o) => o.phase === "ready").length;
       const wanted = Math.min(bagCount, 3);
@@ -1300,20 +1417,23 @@ export default function StoreScene3D({
       const bags = P.buildWindowBags(wanted);
       for (const ch of [...bags.children]) {
         ch.userData.bag = true;
+        ch.position.y = 1.15;
         eng.windowBags.add(ch);
       }
     }
 
-    function updateSteam(eng: Engine, now: number) {
-      const cooking = eng.cooks.some((c) => c.phase === "work" && c.workStep === 2);
+    function updateSteam(eng: Engine) {
+      const cooking = eng.staffs.some(
+        (n) => n.phase === "work" && n.routeIdx === 2 && n.order !== null,
+      );
       const active = cooking && !eng.reduced;
       for (let i = 0; i < eng.steam.length; i++) {
         const m = eng.steam[i];
         m.visible = active;
         if (!active) continue;
-        const t = ((now / 1600 + i * 0.38) % 1.2) / 1.2;
+        const t = ((eng.simNow / 1600 + i * 0.38) % 1.2) / 1.2;
         m.position.set(
-          eng.steamAnchor.x + Math.sin(now / 700 + i) * 0.1,
+          eng.steamAnchor.x + Math.sin(eng.simNow / 700 + i) * 0.1,
           eng.steamAnchor.y + t * 0.7,
           eng.steamAnchor.z,
         );
@@ -1323,10 +1443,11 @@ export default function StoreScene3D({
       }
     }
 
-    function updateWaterDrops(eng: Engine, now: number) {
+    function updateWaterDrops(eng: Engine) {
+      if (eng.reduced) return;
       for (const d of eng.waterDrops) {
         if (!d.visible) continue;
-        const t = ((now / 500) % 1);
+        const t = (eng.simNow / 500) % 1;
         d.position.y = 1.2 - t * 0.9;
         (d.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - t);
       }
@@ -1344,28 +1465,40 @@ export default function StoreScene3D({
       eng.interior.intensity = lampOn ? 20 : 0;
       for (const m of eng.lampMats) m.emissiveIntensity = lampOn ? 1.1 : 0;
       for (const m of eng.streetLampMats) m.emissiveIntensity = d.glow > 0.4 ? 1.2 : 0;
+      for (const m of eng.shopWindowMats) m.emissiveIntensity = d.glow > 0.5 ? 1.4 : 0.25;
       for (const m of eng.windowMats) m.emissiveIntensity = 0.15 + d.glow * 0.25;
-      for (const m of eng.glowMats) m.emissiveIntensity = 0.18 + d.glow * 1.1;
-      // 屋顶剖切：玩家在店外才显示屋顶
+      for (const m of eng.glowMats) m.emissiveIntensity = 0.18 + d.glow * 1.0;
+      if (eng.signMat) eng.signMat.emissiveIntensity = 0.55 + d.glow * 1.35;
+      // 屋顶：外观模式必显；店内模式玩家走到店外也显示
       const c = controllerRef.current;
-      eng.roof.visible = c.pos.z > 9.3;
+      eng.roof.visible = eng.viewMode === "exterior" || c.pos.z > 9.3;
     }
 
     function updateCamera(eng: Engine) {
+      if (eng.viewMode === "exterior") {
+        const o = eng.extOrbit;
+        const cy = Math.sin(o.phi) * o.radius;
+        const ch = Math.cos(o.phi) * o.radius;
+        camera.position.set(
+          EXT_TARGET.x + Math.sin(o.theta) * ch,
+          EXT_TARGET.y + cy,
+          EXT_TARGET.z + Math.cos(o.theta) * ch,
+        );
+        camera.lookAt(EXT_TARGET);
+        return;
+      }
       const c = controllerRef.current;
       const o = eng.orbit;
-      const px = c.pos.x;
-      const pz = c.pos.z;
       const cy = Math.sin(o.phi) * o.radius;
       const ch = Math.cos(o.phi) * o.radius;
-      camera.position.set(px + Math.sin(o.theta) * ch, cy, pz + Math.cos(o.theta) * ch);
-      camera.lookAt(px, 1, pz);
+      camera.position.set(c.pos.x + Math.sin(o.theta) * ch, cy, c.pos.z + Math.cos(o.theta) * ch);
+      camera.lookAt(c.pos.x, 1, c.pos.z);
     }
 
     function updateStats(eng: Engine) {
       const stats: OrderStats = {
         making: eng.orders.filter((o) => o.phase === "received" || o.phase === "cooking").length,
-        packing: eng.orders.filter((o) => o.phase === "atWindow").length,
+        packing: eng.orders.filter((o) => o.phase === "atWindow" || o.phase === "packing").length,
         waitingPickup: eng.orders.filter((o) => o.phase === "ready").length,
         riders: eng.riders.length,
       };
@@ -1391,19 +1524,17 @@ export default function StoreScene3D({
       const now = performance.now();
       const dt = Math.min(0.06, (now - engine.clock.last) / 1000);
       engine.clock.last = now;
+      engine.simNow += dt * 1000; // 模拟时钟只在可见帧推进
 
-      updatePlayer(engine, dt, now);
+      updatePlayer(engine, dt);
+      updateOrders(engine);
+      updateStaffs(engine, dt);
+      updateRiders(engine, dt);
+      updateAmbient(engine);
+      updateCat(engine);
       updateBags(engine);
-      if (!engine.reduced) {
-        updateOrders(engine, now);
-        updateCooks(engine, dt, now);
-        updateExpeditor(engine, dt, now);
-        updateRiders(engine, dt, now);
-        updateAmbient(engine, now);
-        updateCat(engine, now);
-        updateSteam(engine, now);
-        updateWaterDrops(engine, now);
-      }
+      updateSteam(engine);
+      updateWaterDrops(engine);
       applyDaylight(engine);
       updateCamera(engine);
       updateStats(engine);
@@ -1418,13 +1549,14 @@ export default function StoreScene3D({
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointercancel", onPointerCancel);
       renderer.domElement.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("mt-reset-camera", onResetCamera);
-      window.removeEventListener("mt-teleport", onTeleport);
+      window.removeEventListener("mt-toggle-view", onToggleView);
       window.removeEventListener("mt-simulate-order", onSimulateOrder);
-      document.removeEventListener("visibilitychange", onVisibility);
       engineRef.current = null;
       P.disposeTree(scene);
       renderer.dispose();
@@ -1435,118 +1567,128 @@ export default function StoreScene3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ── 店铺数据变化 → 重建动态设施 + NPC 数量 ── */
+  /* ════════ 店铺数据变化 → 按需重建（NPC 数量独立，防订单卡死） ════════ */
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
 
-    P.disposeTree(engine.dynamics);
-    engine.dynamics.clear();
-    engine.glowMats = [];
-    engine.clickables = [...engine.staticClickables];
-
-    const addFacility = (key: string, group: THREE.Object3D, glowMat?: THREE.MeshLambertMaterial) => {
-      group.traverse((o) => {
-        o.userData.facilityKey = key;
-      });
-      engine.dynamics.add(group);
-      engine.clickables.push(group);
-      if (glowMat) engine.glowMats.push(glowMat);
-    };
-
-    const sceneInfo = deriveStoreScene(store);
+    const info = deriveStoreScene(store);
     const loc = store.locations.find((l) => l.selected);
-
-    const sign = P.buildSign(store.profile.name || "我的外卖店", store.profile.category);
-    addFacility("sign", sign.group, sign.faceMat);
-
-    addFacility(
-      "taskboard",
-      P.buildTaskBoard(
-        sceneInfo.growthStage,
-        6,
-        sceneInfo.levels.map((l) => l.name),
-        sceneInfo.levels.map((l) => l.completed),
-      ),
-    );
-
-    addFacility("map", P.buildMapStand(loc?.deliveryRadius ?? 0, loc?.costs.annualRent ?? 0));
-
-    const wallScreen = P.buildWallScreen([
-      `任务 ${sceneInfo.growthStage}/6`,
-      `商品 ${store.products.length}`,
-      `人员 ${store.staffing.base.reduce((s, m) => s + (m.count || 0), 0)}`,
+    const sig = JSON.stringify([
+      store.profile.name,
+      store.profile.category,
+      info.growthStage,
+      info.levels.map((l) => l.completedTasks),
+      store.products.map((p) => [p.name, p.price]),
+      store.staffing.base.map((m) => [m.role, m.count]),
+      loc?.deliveryRadius ?? 0,
+      loc?.costs.annualRent ?? 0,
     ]);
-    addFacility("screen", wallScreen.group, wallScreen.screenMat);
 
-    const cashier = P.buildCashier(store.products.map((p) => ({ name: p.name, price: p.price })));
-    addFacility("cashier", cashier.group, cashier.lightboxMat);
+    if (sig !== engine.dynSig) {
+      engine.dynSig = sig;
+      P.disposeTree(engine.dynamics);
+      engine.dynamics.clear();
+      engine.glowMats = [];
+      engine.signMat = null;
+      engine.clickables = [...engine.staticClickables];
 
-    const activeOrders = engine.orders.filter((o) => o.phase === "cooking" || o.phase === "atWindow").length;
-    const terminal = P.buildTerminal(activeOrders);
-    terminal.group.position.y = 1.05;
-    addFacility("terminal", terminal.group, terminal.screenMat);
-
-    // 出餐口：窗台上袋子组即可点击命中区（袋子为空时放隐形命中盒）
-    const bagsGroup = new THREE.Group();
-    const hitbox = new THREE.Mesh(
-      new THREE.BoxGeometry(1.8, 1.2, 0.6),
-      new THREE.MeshBasicMaterial({ visible: false }),
-    );
-    hitbox.position.set(0, 1.3, 0);
-    bagsGroup.add(hitbox);
-    engine.windowBags = bagsGroup;
-    addFacility("window", bagsGroup);
-
-    addFacility("schedule", P.buildScheduleBoard(store.staffing.base.map((m) => `${m.role} ×${m.count}`)));
-
-    // 店员数量派生：1 名出餐员 + N 名后厨
-    for (const c of engine.cooks) {
-      engine.scene.remove(c.parts.group);
-      P.disposeTree(c.parts.group);
-    }
-    engine.cooks = [];
-    if (engine.expeditor) {
-      engine.scene.remove(engine.expeditor.parts.group);
-      P.disposeTree(engine.expeditor.parts.group);
-      engine.expeditor = null;
-    }
-    const staffCount = sceneInfo.caps.staff;
-    if (staffCount >= 1) {
-      const exp = P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.green });
-      exp.group.position.set(-0.6, 0, 5.5);
-      engine.scene.add(exp.group);
-      engine.expeditor = {
-        parts: exp,
-        pos: { x: -0.6, z: 5.5 },
-        target: EXPEDITOR_WPS[0],
-        speed: 3.2,
-        phase: "idle",
-        workUntil: 0,
-        workStep: 0,
-        wi: 0,
-        order: null,
-        waypoints: [],
+      const addFacility = (key: string, group: THREE.Object3D, glowMat?: THREE.MeshLambertMaterial) => {
+        group.traverse((o) => {
+          o.userData.facilityKey = key;
+        });
+        engine.dynamics.add(group);
+        engine.clickables.push(group);
+        if (glowMat) engine.glowMats.push(glowMat);
       };
+
+      const sign = P.buildSign(store.profile.name || "我的外卖店");
+      addFacility("sign", sign.group);
+      engine.signMat = sign.faceMat;
+
+      addFacility(
+        "taskboard",
+        P.buildTaskBoard(
+          info.growthStage,
+          6,
+          info.levels.map((l) => l.name),
+          info.levels.map((l) => l.completed),
+        ),
+      );
+
+      addFacility("map", P.buildMapStand(loc?.deliveryRadius ?? 0, loc?.costs.annualRent ?? 0));
+
+      const wallScreen = P.buildWallScreen([
+        `任务 ${info.growthStage}/6`,
+        `商品 ${store.products.length}`,
+        `人员 ${store.staffing.base.reduce((s, m) => s + (m.count || 0), 0)}`,
+      ]);
+      addFacility("screen", wallScreen.group, wallScreen.screenMat);
+
+      addFacility("cashier", P.buildCashierCounter());
+
+      const lightbox = P.buildMenuLightbox(store.products.map((p) => ({ name: p.name, price: p.price })));
+      addFacility("menu", lightbox.group, lightbox.lightboxMat);
+
+      const terminal = P.buildTerminal(0);
+      terminal.group.position.y = 1.05;
+      addFacility("terminal", terminal.group, terminal.screenMat);
+
+      addFacility("schedule", P.buildScheduleBoard(store.staffing.base.map((m) => `${m.role} ×${m.count}`)));
+      // 门口立牌为纯装饰，不注册点击
+      const afs = P.buildAFrameSign(store.profile.name || "外卖");
+      engine.dynamics.add(afs);
     }
-    const cookCount = Math.max(0, staffCount - 1);
-    for (let i = 0; i < cookCount; i++) {
-      const parts = P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.green });
-      const wp = KITCHEN_WPS[i % KITCHEN_WPS.length];
-      parts.group.position.set(wp.x, 0, wp.z + 0.4);
-      engine.scene.add(parts.group);
-      engine.cooks.push({
-        parts,
-        pos: { x: wp.x, z: wp.z + 0.4 },
-        target: KITCHEN_WPS[(i + 1) % KITCHEN_WPS.length],
-        speed: 3.4 + (i % 3) * 0.2,
-        phase: "idle",
-        workUntil: 0,
-        workStep: 0,
-        wi: 0,
-        order: null,
-        waypoints: [],
-      });
+
+    // NPC 数量独立管理：数量不变时保留（含进行中的订单）
+    const staffCount = info.caps.staff;
+    if (staffCount === engine.staffCount) return;
+    engine.staffCount = staffCount;
+
+    // 移除旧 NPC 前先安全回退订单
+    for (const n of engine.staffs) {
+      if (n.order) {
+        if (n.order.phase === "cooking") n.order.phase = "received";
+        else if (n.order.phase === "packing") n.order.phase = "atWindow";
+        n.order = null;
+      }
+      engine.scene.remove(n.parts.group);
+      P.disposeTree(n.parts.group);
+    }
+    engine.staffs = [];
+
+    if (staffCount >= 1) {
+      const solo = staffCount === 1;
+      const spawn = (opts: { solo: boolean; expeditor: boolean; home: Vec2 }) => {
+        const parts = P.buildCharacter({ shirt: 0xf5f5f4, apron: P.PALETTE.green });
+        parts.group.position.set(opts.home.x, 0, opts.home.z);
+        engine.scene.add(parts.group);
+        engine.staffs.push({
+          parts,
+          pos: { ...opts.home },
+          path: null,
+          pathIdx: 0,
+          speed: 3.4,
+          phase: "idle",
+          route: [],
+          routeIdx: 0,
+          workUntil: 0,
+          order: null,
+          idleTarget: null,
+          solo: opts.solo,
+          expeditor: opts.expeditor,
+        });
+      };
+      if (solo) {
+        // 单人兼任：后厨制作 + 穿门洞出餐打包
+        spawn({ solo: true, expeditor: false, home: { x: 0, z: -0.5 } });
+      } else {
+        spawn({ solo: false, expeditor: true, home: EXPEDITOR_WPS[0] });
+        for (let i = 0; i < staffCount - 1; i++) {
+          const wp = KITCHEN_WPS[i % KITCHEN_WPS.length];
+          spawn({ solo: false, expeditor: false, home: { x: wp.x, z: wp.z + 0.4 } });
+        }
+      }
     }
   }, [store]);
 

@@ -177,14 +177,37 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
 
   outside.add(box(1.6, 0.05, 0.8, lam(PALETTE.brand), 0, 0.02, 8.6)); // 门口地垫
 
-  // 远景建筑
-  const buildingColors = [0x9aa8b8, 0xb8a898, 0x8f9aa8, 0xa8b0b8];
-  for (let i = 0; i < 4; i++) {
-    const h = 5 + (i % 3) * 3;
-    const b = box(5, h, 4, lam(buildingColors[i]), -7.5 + i * 5.2, h / 2 - 0.1, 19 + (i % 2) * 3);
-    b.castShadow = false;
-    outside.add(b);
+  // 远景：街对面两间低矮暖色小店（不做高体块，不抢主店铺视觉）
+  const shopWindowMats: THREE.MeshLambertMaterial[] = [];
+  const shopA = new THREE.Group();
+  const aBody = box(6, 3.2, 3, lam(0xd9c3a5), 0, 1.6, 0);
+  shopA.add(aBody);
+  shopA.add(box(6.4, 0.35, 3.4, lam(0xa34a2a), 0, 3.35, 0)); // 屋檐
+  for (let i = 0; i < 3; i++) {
+    const wm = lam(0xffd9a0, { emissive: 0xffc870, emissiveIntensity: 0.25 });
+    const win = box(1.1, 1.2, 0.1, wm, -1.8 + i * 1.8, 1.4, 1.55);
+    win.castShadow = false;
+    shopA.add(win);
+    shopWindowMats.push(wm);
   }
+  shopA.add(box(4.5, 0.7, 0.15, lam(0xe07a4a), 0, 2.6, 1.6)); // 遮阳棚
+  shopA.position.set(-4.5, 0, 20.5);
+  outside.add(shopA);
+
+  const shopB = new THREE.Group();
+  const bBody = box(5.5, 2.6, 3, lam(0xc98d6b), 0, 1.3, 0);
+  shopB.add(bBody);
+  shopB.add(box(5.9, 0.32, 3.4, lam(0x8a5a20), 0, 2.7, 0));
+  for (let i = 0; i < 2; i++) {
+    const wm2 = lam(0xffd9a0, { emissive: 0xffc870, emissiveIntensity: 0.25 });
+    const win = box(1.4, 1.0, 0.1, wm2, -1.2 + i * 2.4, 1.2, 1.55);
+    win.castShadow = false;
+    shopB.add(win);
+    shopWindowMats.push(wm2);
+  }
+  shopB.add(box(3.8, 0.6, 0.14, lam(0x2f5d46), 0, 2.15, 1.6));
+  shopB.position.set(3.8, 0, 21.5);
+  outside.add(shopB);
 
   // 路灯（夜间点亮）
   const lampHeadMats: THREE.MeshLambertMaterial[] = [];
@@ -198,7 +221,8 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
     outside.add(head);
     lampHeadMats.push(headMat);
   }
-  (outside as unknown as { lampHeadMats: THREE.MeshLambertMaterial[] }).lampHeadMats = lampHeadMats;
+  (outside as unknown as { lampHeadMats: THREE.MeshLambertMaterial[]; shopWindowMats: THREE.MeshLambertMaterial[] }).lampHeadMats = lampHeadMats;
+  (outside as unknown as { shopWindowMats: THREE.MeshLambertMaterial[] }).shopWindowMats = shopWindowMats;
 
   return { floorHall, floorKitchen, street, outside };
 }
@@ -379,34 +403,43 @@ export function buildScheduleBoard(roles: string[]): THREE.Group {
 
 /* ── 前厅设施 ── */
 
-/** 收银打包台 + 菜单灯箱 */
-export function buildCashier(products: Array<{ name: string; price: number }>): { group: THREE.Group; lightboxMat: THREE.MeshLambertMaterial } {
+/** 收银打包台（柜台 + 待取外卖袋） */
+export function buildCashierCounter(): THREE.Group {
   const g = new THREE.Group();
   g.add(box(3.6, 1.0, 1.2, lam(PALETTE.wood), 0, 0.5, 0));
   g.add(box(3.7, 0.1, 1.3, lam(PALETTE.woodDark), 0, 1.05, 0));
-  // 打包袋堆
-  for (let i = 0; i < 3; i++) {
-    g.add(box(0.3, 0.35, 0.25, lam(PALETTE.brand), -1.3, 1.27, 0.25 * i - 0.25));
+  // 打包袋堆（右端备品）
+  for (let i = 0; i < 2; i++) {
+    g.add(box(0.3, 0.35, 0.25, lam(PALETTE.brand), 1.35, 1.27, 0.25 * i - 0.12));
   }
-  // 灯箱立柱
-  for (const px of [-1.5, 0.6]) {
-    g.add(box(0.08, 1.4, 0.08, lam(PALETTE.metalDark), px, 1.75, -0.4));
+  g.position.set(-1.7, 0, 4.4);
+  return g;
+}
+
+/** 菜单灯箱（独立可点击，展示今日菜单） */
+export function buildMenuLightbox(products: Array<{ name: string; price: number }>): { group: THREE.Group; lightboxMat: THREE.MeshLambertMaterial } {
+  const g = new THREE.Group();
+  // 立柱
+  for (const px of [-1.05, 1.05]) {
+    g.add(box(0.08, 1.5, 0.08, lam(PALETTE.metalDark), px, 1.8, 0));
   }
-  g.add(box(2.4, 1.2, 0.25, lam(PALETTE.black), -0.45, 2.6, -0.4));
+  g.add(box(2.5, 1.25, 0.25, lam(PALETTE.black), 0, 2.65, 0));
   const tex = makeTextTexture({
     bg: "#fff8e1",
     color: "#1c1917",
     title: "今日菜单",
-    lines: products.length ? products.slice(0, 3).map((p) => `${p.name} ¥${p.price}`) : ["待上架商品"],
+    lines: products.length
+      ? products.slice(0, 3).map((p) => `${p.name} ¥${p.price}`)
+      : ["待上架商品"],
     border: "#1c1917",
     width: 384,
     height: 192,
   });
   const lightboxMat = lam(0xffffff, { map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.25 });
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.0), lightboxMat);
-  face.position.set(-0.45, 2.6, -0.26);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.05), lightboxMat);
+  face.position.set(0, 2.65, 0.14);
   g.add(face);
-  g.position.set(-1.7, 0, 4.4);
+  g.position.set(-1.7, 0, 4.9);
   return { group: g, lightboxMat };
 }
 
@@ -416,11 +449,12 @@ export function buildTerminal(activeOrders: number): { group: THREE.Group; scree
   g.add(box(0.5, 0.22, 0.4, lam(PALETTE.metalDark), 0, 0.11, 0));
   g.add(box(0.14, 1.1, 0.12, lam(PALETTE.metal), 0, 0.7, 0));
   g.add(box(0.9, 0.7, 0.1, lam(PALETTE.black), 0, 1.5, 0));
+  void activeOrders; // 贴图不展示实时数量（避免过期），数量由点击面板显示
   const tex = makeTextTexture({
     bg: "#1c1917",
     color: "#ffe135",
     title: "接单中",
-    lines: [activeOrders > 0 ? `新订单 × ${activeOrders}` : "等待订单…"],
+    lines: ["外卖平台 · 在线"],
     width: 256,
     height: 192,
   });
@@ -546,22 +580,54 @@ export function buildWallScreen(lines: string[]): { group: THREE.Group; screenMa
   return { group: g, screenMat };
 }
 
-/** 门头招牌（店外，夜间发光） */
-export function buildSign(name: string, category: string): { group: THREE.Group; faceMat: THREE.MeshLambertMaterial } {
+/** 门头招牌：只显示店名的发光字（深暖底板，非发光；文字用 emissiveMap 发光） */
+export function buildSign(name: string): { group: THREE.Group; faceMat: THREE.MeshLambertMaterial } {
   const group = new THREE.Group();
-  group.add(box(4.2, 1.2, 0.3, lam(PALETTE.black), 0, 0, 0));
-  const tex = makeTextTexture({
-    bg: "#ffe135",
-    color: "#1c1917",
-    title: name || "我的外卖店",
-    lines: [category || "外卖专营"],
-    border: "#1c1917",
-    width: 384,
-    height: 160,
-  });
-  const faceMat = lam(0xffffff, { map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.15 });
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 1.0), faceMat);
-  face.position.set(0, 0, 0.19);
+  // 深暖色非发光底板
+  group.add(box(4.4, 1.3, 0.3, lam(0x2a2018), 0, 0, 0));
+  group.add(box(4.6, 0.14, 0.36, lam(0x1c1917), 0, 0.68, 0));
+  group.add(box(4.6, 0.14, 0.36, lam(0x1c1917), 0, -0.68, 0));
+  // 发光文字贴图：黑底 + 金色大字（emissiveMap 只让文字发光）
+  const w = 512;
+  const h = 192;
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, w, h);
+  const storeName = (name || "我的外卖店").trim() || "我的外卖店";
+  ctx.fillStyle = "#ffd34d";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  // 自适应字号：单行放不下则两行
+  let fontPx = Math.round(h * 0.5);
+  ctx.font = `900 ${fontPx}px "Plus Jakarta Sans", "PingFang SC", sans-serif`;
+  if (ctx.measureText(storeName).width > w * 0.86) {
+    // 两行：店名 4 字以上从中间断开，否则缩字号
+    if (storeName.length > 5) {
+      const mid = Math.ceil(storeName.length / 2);
+      const l1 = storeName.slice(0, mid);
+      const l2 = storeName.slice(mid);
+      fontPx = Math.round(h * 0.3);
+      ctx.font = `900 ${fontPx}px "Plus Jakarta Sans", "PingFang SC", sans-serif`;
+      ctx.fillText(l1, w / 2, h * 0.3);
+      ctx.fillText(l2, w / 2, h * 0.7);
+    } else {
+      while (fontPx > 20 && ctx.measureText(storeName).width > w * 0.86) {
+        fontPx -= 4;
+        ctx.font = `900 ${fontPx}px "Plus Jakarta Sans", "PingFang SC", sans-serif`;
+      }
+      ctx.fillText(storeName, w / 2, h / 2);
+    }
+  } else {
+    ctx.fillText(storeName, w / 2, h / 2);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const faceMat = lam(0x1a1408, { emissive: 0xffd34d, emissiveMap: tex, emissiveIntensity: 0.9 });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.05), faceMat);
+  face.position.set(0, 0, 0.17);
   group.add(face);
   group.position.set(0, WALL_H + 0.7, 9.6);
   return { group, faceMat };
@@ -645,25 +711,43 @@ export function buildFoodBowl(): THREE.Group {
   return g;
 }
 
-/** 门口立牌（A 字板） */
+/** 门口立牌：双面暖色 A 字板（正反都有内容） */
 export function buildAFrameSign(storeName: string): THREE.Group {
   const g = new THREE.Group();
-  const tex = makeTextTexture({
-    bg: "#ffe135",
+  const front = makeTextTexture({
+    bg: "#ffe9b0",
     color: "#1c1917",
     lines: [storeName || "外卖", "扫码点单"],
     border: "#1c1917",
     width: 192,
     height: 256,
   });
-  const board = box(0.7, 1.0, 0.06, lam(PALETTE.white), 0, 0.85, 0);
+  const back = makeTextTexture({
+    bg: "#ffe9b0",
+    color: "#1c1917",
+    lines: ["今日营业", "外卖取餐请进"],
+    border: "#1c1917",
+    width: 192,
+    height: 256,
+  });
+  const board = box(0.72, 1.02, 0.06, lam(0xf5e9c8), 0, 0.85, 0);
   g.add(board);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.88), lam(0xffffff, { map: tex }));
-  face.position.set(0, 0.85, 0.04);
-  g.add(face);
-  g.add(box(0.06, 0.4, 0.06, lam(PALETTE.woodDark), -0.2, 0.2, 0.12));
-  g.add(box(0.06, 0.4, 0.06, lam(PALETTE.woodDark), 0.2, 0.2, 0.12));
-  g.rotation.y = Math.PI;
+  g.add(box(0.76, 0.08, 0.1, lam(PALETTE.woodDark), 0, 1.38, 0));
+  g.add(box(0.76, 0.08, 0.1, lam(PALETTE.woodDark), 0, 0.34, 0));
+  const faceF = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.9), lam(0xffffff, { map: front }));
+  faceF.position.set(0, 0.85, 0.045);
+  g.add(faceF);
+  const faceB = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.9), lam(0xffffff, { map: back }));
+  faceB.position.set(0, 0.85, -0.045);
+  faceB.rotation.y = Math.PI;
+  g.add(faceB);
+  // A 字斜腿
+  const legL = box(0.06, 0.42, 0.06, lam(PALETTE.woodDark), -0.22, 0.2, 0.1);
+  legL.rotation.z = 0.12;
+  g.add(legL);
+  const legR = box(0.06, 0.42, 0.06, lam(PALETTE.woodDark), 0.22, 0.2, 0.1);
+  legR.rotation.z = -0.12;
+  g.add(legR);
   g.position.set(-2.8, 0, 10.6);
   return g;
 }

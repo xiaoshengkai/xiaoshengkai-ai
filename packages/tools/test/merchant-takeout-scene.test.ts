@@ -14,7 +14,15 @@ import {
   EXPEDITOR_WPS,
   KITCHEN_DOOR,
   HALL_DIVIDE_Z,
+  KITCHEN_PASS,
+  HALL_PASS,
+  PACKING,
+  RIDER_PICKUP,
+  COOK_STATIONS,
   buildBlockedCells,
+  buildHallBlockedCells,
+  buildKitchenBlockedCells,
+  clampWalkTarget,
   findPath,
   hasArrived,
   isBusinessHour,
@@ -57,7 +65,7 @@ function completeStore(): MerchantStore {
 
 test("设施定义齐全且 key 唯一", () => {
   const keys = FACILITIES.map((f) => f.key);
-  assert.ok(keys.length >= 20, `应有至少 20 个设施，实际 ${keys.length}`);
+  assert.ok(keys.length >= 21, `应有至少 21 个设施（含今日菜单），实际 ${keys.length}`);
   assert.equal(new Set(keys).size, keys.length);
 });
 
@@ -215,4 +223,63 @@ test("骑手可视数量由峰值订单派生并封顶", () => {
     { monthIndex: 2, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 },
   ];
   assert.equal(deriveStoreScene(store).caps.riders, 6);
+});
+
+
+/* ── 订单交接链路 v4 ── */
+
+test("封门图：骑手/出餐员从前厅到不了后厨（门洞封死）", () => {
+  const hallBlocked = buildHallBlockedCells();
+  const targets = [
+    { x: 0, z: -5.5 }, // 后厨巡逻点
+    KITCHEN_PASS, // 出餐口后厨侧
+    { x: 1.2, z: -4.2 }, // 灶台
+  ];
+  for (const t of targets) {
+    const path = findPath({ x: -1.8, z: 2.4 }, t, hallBlocked);
+    assert.equal(path.length, 0, `前厅到 (${t.x},${t.z}) 应不可达`);
+  }
+});
+
+test("封门图：后厨店员从后厨到不了前厅（同样封门）", () => {
+  const kitchenBlocked = buildKitchenBlockedCells();
+  const path = findPath({ x: 1.2, z: -4.2 }, { x: -1.7, z: 5.5 }, kitchenBlocked);
+  assert.equal(path.length, 0, "后厨到前厅收银台应不可达");
+});
+
+test("订单交接点分区正确", () => {
+  assert.ok(KITCHEN_PASS.z < HALL_DIVIDE_Z, "出餐口后厨侧应在后厨");
+  assert.ok(HALL_PASS.z > HALL_DIVIDE_Z, "出餐口前厅侧应在前厅");
+  assert.ok(PACKING.z > HALL_DIVIDE_Z, "收银打包位应在前厅");
+  assert.ok(RIDER_PICKUP.z > HALL_DIVIDE_Z, "骑手取餐位应在前厅");
+  for (const st of COOK_STATIONS) {
+    assert.ok(st.z < HALL_DIVIDE_Z, `后厨工位 (${st.x},${st.z}) 不应在前厅`);
+  }
+});
+
+test("骑手取餐链路：凳子 → 收银台 → 门口（封门图全部可达且不进后厨）", () => {
+  const hallBlocked = buildHallBlockedCells();
+  const stool = RIDER_STOOLS[1];
+  const leg1 = findPath(stool, RIDER_PICKUP, hallBlocked);
+  assert.ok(leg1.length > 0, "凳子到收银台取餐位应有路径");
+  const leg2 = findPath(RIDER_PICKUP, { x: 0, z: 8.2 }, hallBlocked);
+  assert.ok(leg2.length > 0, "取餐位到入户门应有路径");
+  for (const leg of [leg1, leg2]) {
+    for (const p of leg) {
+      assert.ok(p.z > HALL_DIVIDE_Z || p.z > 8, `路径点 (${p.x},${p.z}) 进入了后厨`);
+    }
+  }
+});
+
+test("出餐员链路：出餐口前厅侧 → 收银打包位（封门图可达）", () => {
+  const hallBlocked = buildHallBlockedCells();
+  const path = findPath(HALL_PASS, PACKING, hallBlocked);
+  assert.ok(path.length > 0, "出餐口到收银台应有路径");
+});
+
+test("点击目标钳制到可行走边界", () => {
+  const t = clampWalkTarget({ x: 999, z: -999 });
+  assert.ok(t.x <= 4.4 && t.z >= -8.9, `钳制后 (${t.x},${t.z}) 应在边界内`);
+  const t2 = clampWalkTarget({ x: 0, z: 5 });
+  assert.deepEqual(t2, { x: 0, z: 5 }, "界内目标不变");
 });

@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { ArrowLeft, X, Gamepad2, ClipboardList, RotateCcw, Store, Zap, Lightbulb } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
-import { deriveStoreScene, type FacilityJump } from "../../lib/store-scene";
+import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
 import { getLevelMeta } from "../../lib/game";
 import { LEVEL_ICONS } from "./level-icons";
 import type { SaveStatus } from "./use-auto-save";
@@ -31,7 +31,7 @@ function money(n: number | null | undefined): string {
 
 /** 设备信息面板数据（纯展示派生；组件内使用以访问订单统计） */
 function makePanelInfo(orderStats: OrderStats) {
-  return function panelInfo(store: MerchantStore, key: string): { title: string; rows: string[]; jump: FacilityJump } {
+  return function panelInfo(store: MerchantStore, key: string): { title: string; rows: string[]; jump: FacilityJump } | null {
   const scene = deriveStoreScene(store);
   const loc = store.locations.find((l) => l.selected);
   const products = store.products;
@@ -71,7 +71,7 @@ function makePanelInfo(orderStats: OrderStats) {
       };
     case "fridge":
       return {
-        title: "冰箱",
+        title: "冰柜",
         rows: [
           `在售商品：${products.length} 个`,
           `平均食材成本：${money(avgCost)}/份`,
@@ -79,21 +79,25 @@ function makePanelInfo(orderStats: OrderStats) {
         ],
         jump: 4,
       };
-    case "fryer":
+    case "stove":
       return {
-        title: "炸炉",
+        title: "灶台/炸炉",
         rows: [
           `制作商品：${products.length} 个`,
           `平均客单价：${money(avgPrice)}`,
-          scene.caps.riders > 0 ? `高峰骑手：约 ${scene.caps.riders} 人` : "订单量待预测",
+          `设备投入：${money(store.costs.oneTime.equipment)}`,
         ],
         jump: 4,
       };
-    case "stove":
+    case "prep":
       return {
-        title: "灶台",
-        rows: [`设备投入：${money(store.costs.oneTime.equipment)}`],
-        jump: 3,
+        title: "腌制台",
+        rows: [
+          `在售商品：${products.length} 个`,
+          `平均食材成本：${money(avgCost)}/份`,
+          `平均损耗率：${(avgLoss * 100).toFixed(1)}%`,
+        ],
+        jump: 4,
       };
     case "schedule":
       return {
@@ -109,11 +113,19 @@ function makePanelInfo(orderStats: OrderStats) {
       };
     case "menu":
       return {
-        title: "菜单台",
+        title: "今日菜单",
+        rows: products.length
+          ? products.slice(0, 6).map((p) => `${p.name}　¥${p.price}`)
+          : ["还没有上架商品"],
+        jump: 4,
+      };
+    case "cashier":
+      return {
+        title: "收银打包台",
         rows: [
-          `在售商品：${products.length} 个`,
-          `平均客单价：${money(avgPrice)}`,
-          `典型购物篮：${store.baskets.length} 个`,
+          `待打包：${orderStats.packing} 单`,
+          `待骑手取餐：${orderStats.waitingPickup} 单`,
+          `月包装耗材：约 ${money(store.products.reduce((s2, p) => s2 + (p.packagingCost || 0), 0) * 30)}`,
         ],
         jump: 4,
       };
@@ -121,20 +133,14 @@ function makePanelInfo(orderStats: OrderStats) {
       return {
         title: "接单终端",
         rows: [
+          `制作中：${orderStats.making} 单`,
+          `待打包：${orderStats.packing} 单`,
+          `待取餐：${orderStats.waitingPickup} 单`,
+          `在场骑手：${orderStats.riders} 人`,
           `平台扣点：${store.platformRules.commissionRate != null ? `${(store.platformRules.commissionRate * 100).toFixed(1)}%` : "待确认"}`,
           `活动方案：${store.activities.list.length} 个`,
-          store.platformRules.confirmed ? "规则已确认" : "规则未确认",
         ],
         jump: 5,
-      };
-    case "shelf":
-      return {
-        title: "取餐架",
-        rows: [
-          `高峰骑手：${scene.caps.riders} 人`,
-          `月均订单：${store.sales.length ? Math.round(store.sales.reduce((s, p) => s + p.naturalOrders + p.promotionOrders, 0) / store.sales.length) : "待预测"}`,
-        ],
-        jump: 6,
       };
     case "window":
       return {
@@ -195,6 +201,7 @@ export default function GameWorkbench({
   const [hover, setHover] = useState<string | null>(null);
   const [orderStats, setOrderStats] = useState<OrderStats>({ making: 0, packing: 0, waitingPickup: 0, riders: 0 });
   const [showHint, setShowHint] = useState(true);
+  const [exterior, setExterior] = useState(false);
   const scene = deriveStoreScene(store);
   const drawerOpen = drawer !== null;
 
@@ -203,15 +210,25 @@ export default function GameWorkbench({
     setPanelKey(null);
   };
 
+  const toggleView = () => {
+    setExterior((v) => !v);
+    setPanelKey(null);
+    window.dispatchEvent(new Event("mt-toggle-view"));
+  };
+
   const handleFacility = (key: string) => {
     if (key === "screen") {
       onOpenResult();
       return;
     }
+    if (panelKey !== null && panelKey === key) return;
+    const info = makePanelInfo(orderStats)(store, key);
+    if (!info) return; // 未配置面板的设施不弹窗
     setPanelKey(key);
   };
 
   const info = panelKey ? makePanelInfo(orderStats)(store, panelKey) : null;
+  const jumpDef = panelKey ? FACILITIES.find((f) => f.key === panelKey)?.jump : undefined;
   const saveChip =
     saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
 
@@ -253,11 +270,11 @@ export default function GameWorkbench({
             <RotateCcw className="w-3.5 h-3.5" /> 视角
           </button>
           <button
-            onClick={() => window.dispatchEvent(new Event("mt-teleport"))}
-            className="brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-card"
-            title="出门看店铺外观 / 回到店里"
+            onClick={toggleView}
+            className={`brutal-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold ${exterior ? "bg-primary text-primary-foreground" : "bg-card"}`}
+            title={exterior ? "返回店内经营现场" : "查看店铺完整外观"}
           >
-            <Store className="w-3.5 h-3.5" /> 外观/进店
+            <Store className="w-3.5 h-3.5" /> {exterior ? "返回店内" : "店铺外观"}
           </button>
           <button onClick={onSwitchForm} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground" title="切换到数据工作台">
             <ClipboardList className="w-3.5 h-3.5" /> 数据工作台
@@ -344,16 +361,16 @@ export default function GameWorkbench({
                     <li key={r} className="text-sm text-foreground/90">{r}</li>
                   ))}
                 </ul>
-                {info.jump !== "none" && info.jump !== "tasks" && (
+                {jumpDef !== undefined && jumpDef !== "none" && jumpDef !== "tasks" && jumpDef !== "result" && (
                   <button
                     onClick={() => {
-                      const target = info.jump as MerchantLevelId;
+                      const target = jumpDef as MerchantLevelId;
                       setPanelKey(null);
                       onOpenLevel(target);
                     }}
                     className="brutal-btn w-full px-3 py-2 text-sm font-black bg-primary text-primary-foreground"
                   >
-                    打开「{getLevelMeta(info.jump as MerchantLevelId).name}」表单
+                    打开「{getLevelMeta(jumpDef as MerchantLevelId).name}」表单
                   </button>
                 )}
                 {panelKey === "lamp" && (

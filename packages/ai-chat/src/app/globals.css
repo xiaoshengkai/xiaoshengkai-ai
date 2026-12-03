@@ -240,6 +240,26 @@
   animation: msg-in 0.2s ease-out;
 }
 
+/* 桌宠：待机轻微起伏 */
+@keyframes pet-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+.pet-bob {
+  animation: pet-bob 2.4s ease-in-out infinite;
+}
+
+/* 桌宠：说话时嘴巴张合 */
+@keyframes pet-mouth {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.pet-mouth {
+  animation: pet-mouth 0.5s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 /* 尊重减少动态偏好 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

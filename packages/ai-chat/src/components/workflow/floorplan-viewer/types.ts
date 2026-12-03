@@ -70,12 +70,9 @@ export interface FloorplanRendering {
 
 export interface FloorplanGenerateOutput {
   output?: string;
-  pages: { page: number; file: string }[];
-  mdFiles: string[];
-  architecture: string;
-  layoutOriginal: string;
-  sceneOriginal: string;
-  renderings: FloorplanRendering[];
+  layoutOriginal?: string;
+  sceneOriginal?: string;
+  renderings?: FloorplanRendering[];
 }
 
 export interface FloorplanViewItem {

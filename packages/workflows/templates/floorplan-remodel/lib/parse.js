@@ -4,7 +4,6 @@ import sharp from "sharp";
 import { callMultimodalLLM } from "@app/shared/llm/index.js";
 import { parseJSON } from "@app/shared/llm/parse-json.js";
 import { renderStructure } from "./render.js";
-import { renderStructureMd } from "./render-md.js";
 import { extractWalls } from "./extract-walls.js";
 import { mmPerPxFromArea } from "./metrics.js";
 import { loadWallMask, snapPoint, nearMask, snapPerimeter, buildMaskGrid, slideRefit, wallThickness, loadColorRaw, detectOpenings, mergeCollinearWalls, pickEntryDoor, maskExtent } from "./snap.js";
@@ -354,14 +353,11 @@ export async function parseFloorPlan(imagePath, executionDir, areaM2) {
     note: `${snapStats.snapped} 个端点吸附到墙像素，${snapStats.missed} 个未找到`,
   });
   fs.writeFileSync(path.join(executionDir, "structure.json"), JSON.stringify(normalized, null, 2));
-  fs.writeFileSync(path.join(executionDir, "quality.json"), JSON.stringify({ parse: checks }, null, 2));
   fs.writeFileSync(path.join(executionDir, "structure.svg"),
     renderStructure(normalized, { base64: fs.readFileSync(path.join(executionDir, imgFile)).toString("base64"), mime }));
-  fs.writeFileSync(path.join(executionDir, "structure.md"), renderStructureMd(normalized));
   const warnings = checks.filter(c => !c.pass).map(c => c.note || c.rule);
   return {
     pages: [{ page: 1, file: "structure.svg" }],
-    mdFiles: ["structure.md"],
     structureJson: JSON.stringify(normalized),
     output: `【${normalized.source === "cv" ? "CV 几何" : "vision 几何"}】识别到 ${normalized.walls.length} 面墙（承重 ${normalized.walls.filter(w => w.bearing).length} 面）、${normalized.rooms.length} 个房间${normalized.mmPerPx ? `，比例尺 ${normalized.mmPerPx}mm/px` : ""}。请核对红线与原图墙体是否贴合，有误请重试。${warnings.length ? ` 质检提示：${warnings.join("；")}` : ""}`,
   };

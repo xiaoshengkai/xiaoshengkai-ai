@@ -156,6 +156,7 @@ export default function FloorplanScene3D({ scene, cameraRevision, onWebglError }
         c.pinchDist = d;
         updateCamera();
         fitCamera(engine.size.w, engine.size.h);
+        render();
         return;
       }
 
@@ -167,6 +168,7 @@ export default function FloorplanScene3D({ scene, cameraRevision, onWebglError }
         orbit.theta -= dx * 0.008;
         orbit.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.05, orbit.phi + dy * 0.008));
         updateCamera();
+        render();
       }
     };
 
@@ -187,6 +189,7 @@ export default function FloorplanScene3D({ scene, cameraRevision, onWebglError }
       orbit.radius = Math.max(2, Math.min(60, orbit.radius * factor));
       updateCamera();
       fitCamera(engine.size.w, engine.size.h);
+      render();
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);

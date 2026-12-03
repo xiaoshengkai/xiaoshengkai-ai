@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renderStructure, readImg } from "./render.js";
-import { renderStructureMd } from "./render-md.js";
 
 const PROJECT_ROOT = path.resolve(process.cwd(), "..", "..");
 
@@ -18,9 +17,8 @@ export async function handle({ params, request }) {
 
   try {
     fs.writeFileSync(path.join(dir, "structure.svg"), renderStructure(merged, readImg(dir, merged)));
-    fs.writeFileSync(path.join(dir, "structure.md"), renderStructureMd(merged));
     for (const f of fs.readdirSync(dir)) {
-      if (/^(plans\.json|plan-p\d+\.(svg|md)|structure-arch\.svg|layout-(original|p\d+)(-clean)?\.svg|render-p\d+(-[a-z]+)?\.png|birdview-p\d+(-ref)?\.(svg|png))$/.test(f)) fs.rmSync(path.join(dir, f));
+      if (/^(plans\.json|plan-p\d+\.(svg|md)|structure-arch\.svg|layout-(original|p\d+)(-clean)?\.svg|render-p\d+(-[a-z]+)?\.png|birdview-p\d+(-ref)?\.(svg|png)|scene-(original|p\d+)\.json)$/.test(f)) fs.rmSync(path.join(dir, f));
     }
   } catch { /* 预览产物与缓存清理，structure.json 仍是后端唯一事实源 */ }
 

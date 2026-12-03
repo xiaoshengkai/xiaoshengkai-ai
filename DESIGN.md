@@ -349,6 +349,15 @@ MiniMax 返回的图片链接包含三个绑定校验的参数：
 - **降级兜底**：WebGL 初始化失败 / context lost / 场景 JSON 缺失 → 自动切 2D 平面图；移动端降像素比、关阴影、简材质；历史执行无 scene 文件仍显示 2D，重跑 generate 自然获得 3D。
 - **刻意不做**：家具拖拽、墙体编辑、第一人称漫游、采光 / 碰撞分析、外部 GLTF 模型库、通用 3D 引擎抽取——出现第三个真正同构的 3D 场景再议。
 
+## 户型改造：全屏设计工作室与产物收敛（v0.11.100）
+
+- **独立全屏路由**：`/workflow/execution/:id/design` 放在 `(main)` 组外，只继承根布局，`h-dvh` 铺满——解决 3D 嵌在执行页滚动容器里「太小、不像工具」的根因。generate 首次完成后自动跳转一次，执行页保留入口。
+- **交互即时刷新**：Three.js 按需渲染路径必须保证每次拖拽/滚轮/双指缩放后立即 `render()`（此前漏调导致画面不刷新）。
+- **删除 MD 派生产物**：`structure.md` / `plan-pN.md` 无聊天、导出或模型消费者，纯展示下载链接，删除 `render-md.js` 与页面入口。
+- **删除死产物**：`structure-arch.svg`、`plan-pN.svg`（v12 后无 UI 消费）、`quality.json`（无人读取的落盘残留）；`birdview-pN-ref.svg` 仅作图生图参考临时使用；补 `scene-*.json` 到清理正则。
+- **generate 输出收敛**：只返回 `{ layoutOriginal, sceneOriginal, renderings, output }`，`state.json` 不再承载 `pages/mdFiles/architecture` 死字段。
+- **后续路线**：统一 `FloorModel`（房间 polygon、毫米坐标、人工标定比例尺、unknown 墙默认不可拆、三档方案），同源驱动 2D/3D/校验——本次先落地展示形态与清理，模型统一按里程碑渐进。
+
 ## 户型改造：设计知识库与围合真源（v0.11.43）
 
 - **知识库 v2**（`rules.json` 五段）：知识来源 = 知乎《12套无客厅改造》《卫生间一改二》+ 百度双卫案例 +  curated 设计规范；patterns 带 when/how/limits 供 LLM 组合引用，constructionNotes 承载施工约束（异层排水、抬地找坡、套管洞、防水、配重墙、燃气）。后续看到好文章直接加条目，不动代码。

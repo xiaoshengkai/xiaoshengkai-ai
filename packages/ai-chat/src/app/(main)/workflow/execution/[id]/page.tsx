@@ -161,16 +161,6 @@ export default function ExecutionDetailPage() {
   }, [structureJsonStr]);
   const floorplanConfirmed = floorplanStructure?.confirmed === true || fpConfirmed;
   const floorplanBlocked = isFloorplan && parseStep?.status === "completed" && !floorplanConfirmed;
-  const mdFiles = useMemo(() => {
-    const out: string[] = [];
-    for (const s of execution?.steps || []) {
-      try {
-        const o = typeof s.output === "string" ? JSON.parse(s.output) : s.output;
-        if (Array.isArray(o?.mdFiles)) out.push(...o.mdFiles);
-      } catch { /* ignore */ }
-    }
-    return out;
-  }, [execution]);
 
   useEffect(() => {
     clientLog(id, "INFO", `useEffect run: executionStatus=${execution?.status}`);
@@ -213,6 +203,18 @@ export default function ExecutionDetailPage() {
       setLocked(false);
     }
   }, [isTerminalStatus]);
+
+  // floorplan：generate 完成后自动跳转全屏设计工作室（恰好一次）
+  const floorplanRedirected = useRef(false);
+  useEffect(() => {
+    if (!isFloorplan) return;
+    if (floorplanRedirected.current) return;
+    const gs = execution?.steps?.find(s => s.id === "generate");
+    if (!gs || gs.status !== "completed") return;
+    floorplanRedirected.current = true;
+    clientLog(id, "INFO", "floorplan generate completed, redirect to design studio");
+    window.location.href = `/workflow/execution/${id}/design`;
+  }, [isFloorplan, execution, id]);
 
   // 当 tweakTask 状态变化时轮询（仅支持 tweak 的模板）
   useEffect(() => {
@@ -559,21 +561,6 @@ export default function ExecutionDetailPage() {
 
         {/* person-research：去底部 padding，让面板的 sticky 继续研究框贴死滚动区底边（其它模板保持 p-4） */}
         <div className={isPersonResearch ? "overflow-auto p-4 pb-0" : "overflow-auto p-4"}>
-          {isFloorplan && mdFiles.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-2 text-xs">
-              {mdFiles.map(f => (
-                <a
-                  key={f}
-                  href={`${BASE}/api/workflows/execution/${id}/file/${f}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-2 py-1 border-2 border-border bg-card font-bold hover:bg-muted"
-                >
-                  📄 {f}
-                </a>
-              ))}
-            </div>
-          )}
           {(() => {
             // 优先级-1：person-research → 人物研究面板（候选/报告/轮次/继续研究）
             if (isPersonResearch) {
@@ -618,7 +605,18 @@ export default function ExecutionDetailPage() {
               try {
                 fpOutput = typeof activeStep.output === "string" ? JSON.parse(activeStep.output) : activeStep.output;
               } catch { fpOutput = null; }
-              return <FloorplanViewer output={fpOutput} executionId={execution.executionId} onTweak={openFloorplanTweak} />;
+              return (
+                <div className="space-y-3">
+                  <a
+                    href={`/workflow/execution/${execution.executionId}/design`}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-black text-white cursor-pointer"
+                    style={{ background: "var(--purple)", border: "2px solid var(--border)", boxShadow: "3px 3px 0 var(--border)" }}
+                  >
+                    打开全屏设计工作室 →
+                  </a>
+                  <FloorplanViewer output={fpOutput} executionId={execution.executionId} onTweak={openFloorplanTweak} />
+                </div>
+              );
             }
 
             // 优先级1：script step → JSON tabs

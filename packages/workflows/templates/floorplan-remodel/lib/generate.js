@@ -2,9 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { callLLM } from "@app/shared/llm/index.js";
 import { parseJSON } from "@app/shared/llm/parse-json.js";
-import { renderPlan, readImg } from "./render.js";
-import { renderPlanMd } from "./render-md.js";
-import { renderArchitectural, renderLayout } from "./render-arch.js";
+import { renderLayout } from "./render-arch.js";
 import { renderBirdview } from "./render-birdview.js";
 import { loadWallMask, nearMask } from "./snap.js";
 import { resolvePlanSpecs, resolveFurniture } from "./anchors.js";
@@ -270,14 +268,13 @@ export async function generatePlans(needs, needsText, planCount, executionDir, r
   const rules = JSON.parse(fs.readFileSync(new URL("../rules.json", import.meta.url), "utf-8"));
   const n = Math.max(1, Math.min(6, parseInt(planCount, 10) || 4));
   const plansPath = path.join(executionDir, "plans.json");
-  const qualityPath = path.join(executionDir, "quality.json");
   const tol = (structure.imgW || 1000) * 0.02;
 
   // force 重试（↻ 重新生成）= 主动重新生成：清产物缓存真跑 LLM；普通补跑继续复用
   if (retryForce && fs.existsSync(plansPath)) {
     fs.rmSync(plansPath);
-    // 清全部交付产物（方案图 + 四视图），避免上一轮 N 套的陈旧文件残留磁盘
-    const DELIVERABLE = /^(plan-p\d+\.(svg|md)|structure-arch\.svg|layout-(original|p\d+)(-clean)?\.svg|render-p\d+(-[a-z]+)?\.png|birdview-p\d+(-ref)?\.(svg|png))$/;
+    // 清全部交付产物（方案图 + 四视图 + 场景），避免上一轮 N 套的陈旧文件残留磁盘
+    const DELIVERABLE = /^(plan-p\d+\.(svg|md)|structure-arch\.svg|layout-(original|p\d+)(-clean)?\.svg|render-p\d+(-[a-z]+)?\.png|birdview-p\d+(-ref)?\.(svg|png)|scene-(original|p\d+)\.json)$/;
     for (const f of fs.readdirSync(executionDir)) {
       if (DELIVERABLE.test(f)) fs.rmSync(path.join(executionDir, f));
     }
@@ -368,7 +365,6 @@ ${tierList}
     }
     if (best.valid.length === 0) {
       const reasons = best.report.flatMap(r => r.errors.map(e => `${r.title}: ${e}`));
-      writeQuality(qualityPath, { generate: best.report.map(({ plan, ...r }) => r) });
       throw Object.assign(new Error(`方案生成失败：${reasons.slice(0, 5).join("；") || "无有效方案"}`), { retryable: false });
     }
     const wallMap = new Map((structure.walls || []).map(w => [w.id, w]));
@@ -380,25 +376,15 @@ ${tierList}
       safetyNotes: r.warnings,
     }));
     fs.writeFileSync(plansPath, JSON.stringify(plans, null, 2));
-    writeQuality(qualityPath, { generate: best.report.map(({ plan, ...r }) => r) });
   }
 
-  const img = readImg(executionDir, structure);
   const extraLines = [];
   if (discarded.length > 0) {
     extraLines.push(`质检丢弃 ${discarded.length} 套：${discarded.map(d => `${d.title}(${d.errors[0]}${d.errors.length > 1 ? "等" : ""})`).join("；")}`);
   }
   if (plans.length < n) extraLines.push(`要求 ${n} 套，通过质检 ${plans.length} 套`);
-  const pages = plans.map((p, i) => {
-    const file = `plan-p${i + 1}.svg`;
-    fs.writeFileSync(path.join(executionDir, file), renderPlan(structure, p, img, [...extraLines, ...(p.safetyNotes || [])]));
-    fs.writeFileSync(path.join(executionDir, `plan-p${i + 1}.md`), renderPlanMd(structure, p));
-    return { page: i + 1, file };
-  });
 
-  // 原始建筑图 + 现状平面布置图（SVG 存在即复用，补跑不重跑家具 LLM）
-  const architecture = "structure-arch.svg";
-  fs.writeFileSync(path.join(executionDir, architecture), renderArchitectural(structure));
+  // 现状平面布置图 + 场景（存在即复用，补跑不重跑家具 LLM）
   const layoutOriginal = "layout-original.svg";
   const layoutOriginalPath = path.join(executionDir, layoutOriginal);
   const sceneOriginal = "scene-original.json";
@@ -450,11 +436,5 @@ ${tierList}
   const output = plans.map(p => `【${p.tier}】${p.title}：${p.summary}`).join("\n") +
     (extraLines.length ? `\n${extraLines.join("；")}` : "") +
     (renderFailed ? "\n部分渲染图生成失败（方案仍有效，可重试本步补图）" : "");
-  return { pages, mdFiles: plans.map((_, i) => `plan-p${i + 1}.md`), architecture, layoutOriginal, sceneOriginal, renderings, output };
-}
-
-function writeQuality(qualityPath, section) {
-  let existing = {};
-  try { existing = JSON.parse(fs.readFileSync(qualityPath, "utf-8")); } catch { /* fresh */ }
-  fs.writeFileSync(qualityPath, JSON.stringify({ ...existing, ...section }, null, 2));
+  return { layoutOriginal, sceneOriginal, renderings, output };
 }

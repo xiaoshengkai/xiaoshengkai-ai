@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.100 (2026-12-03) — 户型改造：全屏设计工作室 + 旧产物清理
+
+### 变更
+- **全屏设计工作室**：新增独立路由 `/workflow/execution/:id/design`（位于 `(main)` 外，只继承根布局，不再受执行页滚动容器限制），`h-dvh` 铺满视口，复用 `FloorplanViewer` + 内置 AI 微调对话框；执行页 generate 完成后「自动跳转」一次，并保留「打开全屏设计工作室」入口。
+- **修复 3D 交互不刷新**：`floorplan-scene-3d.tsx` 拖拽旋转 / 滚轮 / 双指缩放更新相机后漏调 `render()`，导致画面不刷新——三处交互路径补 `render()`。
+- **删除 MD 派生产物**：移除 `structure.md` / `plan-pN.md` 生成、`render-md.js` 模块与执行页 MD 下载入口（无聊天/导出/模型消费者）。
+- **删除死产物**：移除 `structure-arch.svg`、`plan-pN.svg`、`quality.json` 的生成与落盘；`birdview-pN-ref.svg` 仍临时用于图生图参考；补 `scene-*.json` 到确认/重试的清理正则，修陈旧场景文件残留。
+- **generate 输出收敛**：`{ layoutOriginal, sceneOriginal, renderings, output }`，去掉 `pages` / `mdFiles` / `architecture` 死字段；`types.ts` 同步。
+
+### 验证
+- typecheck + test（39 项 floorplan）+ build 全绿；`/workflow/execution/[id]/design` 路由已注册。
+
 ## v0.11.99 (2026-12-03) — 户型改造：确定性 3D 查看器
 
 ### 变更

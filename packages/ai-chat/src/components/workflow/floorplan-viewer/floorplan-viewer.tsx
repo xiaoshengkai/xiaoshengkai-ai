@@ -110,7 +110,7 @@ export default function FloorplanViewer({ output, executionId, onTweak }: Floorp
   const detail = activeScene?.details ?? active.details;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 h-full">
       {/* 顶部：方案切换 + 视图控件 */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="户型方案">
@@ -170,8 +170,8 @@ export default function FloorplanViewer({ output, executionId, onTweak }: Floorp
       </div>
 
       {/* 主区域：桌面横排，移动端单列 */}
-      <div className="flex flex-col lg:flex-row gap-3">
-        <div className="flex-1 min-h-[320px] lg:min-h-[520px] border-2 border-border bg-muted/20 relative overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3">
+        <div className="flex-1 min-h-[280px] lg:min-h-0 border-2 border-border bg-muted/20 relative overflow-hidden">
           {show3d ? (
             <FloorplanScene3D
               scene={activeScene!}

@@ -512,27 +512,30 @@ export function buildWaitStool(): THREE.Group {
   return g;
 }
 
-/** 任务板（立架软木板） */
+/** 任务板（贴左墙软木板，无立柱） */
 export function buildTaskBoard(done: number, total: number, levelNames: string[], completedFlags: boolean[]): THREE.Group {
   const g = new THREE.Group();
-  g.add(box(0.16, 1.0, 0.16, lam(PALETTE.wood), 0, 0.5, 0));
-  g.add(box(0.14, 0.14, 0.8, lam(PALETTE.woodDark), 0, 0.07, 0));
   const tex = makeTextTexture({
     bg: "#c8a06a",
     color: "#1c1917",
     title: `开店任务 ${done}/${total}`,
     lines: levelNames.map((n, i) => `${completedFlags[i] ? "✓" : "·"} ${n}`),
     border: "#5b3a1a",
-    width: 256,
-    height: 288,
+    width: 288,
+    height: 200,
   });
-  const board = box(1.0, 1.3, 0.1, lam(0x9a6b3f), 0.42, 1.75, 0);
-  g.add(board);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.16), lam(0xffffff, { map: tex }));
-  face.position.set(0.42, 1.75, 0.06);
+  // 板体：X 向薄（贴墙）、Y/Z 展开
+  g.add(box(0.1, 1.5, 2.2, lam(0x9a6b3f), 0, 1.85, 0));
+  // 文字面朝店内（+x）
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.34), lam(0xffffff, { map: tex }));
+  face.position.set(0.07, 1.85, 0);
   face.rotation.y = Math.PI / 2;
   g.add(face);
-  g.position.set(-3.32, 0, 2.9);
+  // 角钉
+  for (const dz of [-0.95, 0.95]) {
+    g.add(box(0.06, 0.06, 0.06, lam(PALETTE.brand), 0.08, 2.5, dz));
+  }
+  g.position.set(-3.44, 0, 2.9);
   return g;
 }
 
@@ -635,7 +638,27 @@ export function buildSign(name: string): { group: THREE.Group; faceMat: THREE.Me
 
 /* ── 房间 ── */
 
-/** 厕所间（内部洁具 + 门） */
+/** 铰链门（门框 + hingePivot + 门板；默认闭合，doorPivot.rotation.y 控制开合） */
+export function buildHingedDoor(width: number, axis: "x" | "z"): { group: THREE.Group; pivot: THREE.Group } {
+  const g = new THREE.Group();
+  const pivot = new THREE.Group();
+  // 门板：沿洞向 width 宽、2.15 高、0.09 厚；局部朝 z 轴，铰链在原点
+  const panel = box(0.09, 2.15, width, lam(PALETTE.woodDark), 0, 1.08, width / 2);
+  pivot.add(panel);
+  // 门把手（正面外侧）
+  pivot.add(box(0.05, 0.28, 0.05, lam(PALETTE.brand), 0.08, 1.05, width - 0.22));
+  g.add(pivot);
+  if (axis === "z") {
+    // 洞沿 z：门板展开在 z 向（默认已正确），铰链 x 朝向不变
+    g.rotation.y = 0;
+  } else {
+    // 洞沿 x：整组旋转 90°，让门板展开方向对准 x
+    g.rotation.y = -Math.PI / 2;
+  }
+  return { group: g, pivot };
+}
+
+/** 厕所间（内部洁具；门为独立铰链件由引擎挂载） */
 export function buildToiletRoom(): THREE.Group {
   const g = new THREE.Group();
   // 马桶
@@ -644,13 +667,10 @@ export function buildToiletRoom(): THREE.Group {
   // 洗手盆
   g.add(box(0.5, 0.12, 0.4, lam(PALETTE.white), -0.9, 0.8, -8.7));
   g.add(cyl(0.05, 0.3, lam(PALETTE.metal), -0.9, 0.95, -8.8));
-  // 门（开合示意）
-  const door = box(0.06, 2.2, 1.3, lam(PALETTE.woodDark), -1.0, 1.1, -6.4);
-  g.add(door);
   return g;
 }
 
-/** 仓库间（货架 + 纸箱） */
+/** 仓库间（货架 + 纸箱；门为独立铰链件由引擎挂载） */
 export function buildWarehouse(): THREE.Group {
   const g = new THREE.Group();
   g.add(box(0.9, 2.0, 1.4, lam(PALETTE.woodDark), 3.0, 1.0, 4.4));
@@ -659,8 +679,6 @@ export function buildWarehouse(): THREE.Group {
     g.add(box(0.5, 0.5, 0.5, lam(0xc9a06a), 2.4, 1.85, 4.1 + i * 0.15));
     g.add(box(0.52, 0.08, 0.52, lam(PALETTE.black), 2.4, 1.85, 4.1 + i * 0.15));
   }
-  const door = box(0.06, 2.2, 1.3, lam(PALETTE.woodDark), 1.9, 1.1, 3.6);
-  g.add(door);
   return g;
 }
 

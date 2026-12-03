@@ -132,7 +132,7 @@ export default function LevelPage({
   const baselineRef = useRef<MerchantStore>(store);
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-4 @container">
       {/* 关卡封面 */}
       <div className="brutal bg-card p-4">
         <div className="flex items-start justify-between gap-3">

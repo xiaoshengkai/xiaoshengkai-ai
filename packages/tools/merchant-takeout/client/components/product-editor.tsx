@@ -92,18 +92,18 @@ export default function ProductEditor({ products, onChange }: ProductEditorProps
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
-                <div>
+              <div className="grid grid-cols-2 gap-2 @xl:grid-cols-3 @4xl:grid-cols-5">
+                <div className="min-w-0">
                   <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
                   <NumInput id={`product-price-${p.id}`} value={p.price} onChange={(v) => patch(p.id, { price: v })} money />
                 </div>
                 <ReferenceField target={`product:${p.id}:ingredientCost`} label="食材总成本（元）" money />
                 <ReferenceField target={`product:${p.id}:lossRate`} label="损耗率（%）" percent step={0.1} />
-                <div>
+                <div className="min-w-0">
                   <label htmlFor={`product-packcost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家包装耗材成本（元/份）</label>
                   <NumInput id={`product-packcost-${p.id}`} value={p.packagingCost} onChange={(v) => patch(p.id, { packagingCost: v })} money />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客支付包装费（元/份）</label>
                   <NumInput id={`product-packfee-${p.id}`} value={p.packagingFee} onChange={(v) => patch(p.id, { packagingFee: v })} money />
                 </div>

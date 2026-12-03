@@ -22,8 +22,48 @@ export interface RectObstacle {
 
 export type FacilityJump = MerchantLevelId | "result" | "tasks" | "none";
 
-/** 场景内直接交互（不弹面板）：浇水/喂猫/落座/擦桌/开关灯 */
-export type FacilityAction = "water" | "feed" | "sit" | "wipe" | "toggle-light";
+/** 场景内直接交互（不弹面板）：浇水/喂猫/落座/擦桌/开关灯/开关门 */
+export type FacilityAction = "water" | "feed" | "sit" | "wipe" | "toggle-light" | "toggle-door";
+
+/** 可开关门定义（铰链位置 + 闭合障碍矩形 + 玩家操作锚点） */
+export interface DoorDef {
+  key: string;
+  label: string;
+  /** 铰链世界坐标（门板绕此点旋转） */
+  hinge: Vec2;
+  /** 门板宽（沿门洞方向） */
+  width: number;
+  /** 闭合时门板沿洞向的轴："x" = 沿 x / "z" = 沿 z */
+  axis: "x" | "z";
+  /** 关闭状态寻路障碍矩形 */
+  closedBlock: RectObstacle;
+  /** 点击门走到此站位 */
+  anchor: Vec2;
+}
+
+/** 厕所门（洞 x -1.7..-0.3，z=-6.4，沿 x 开合） */
+export const DOOR_TOILET: DoorDef = {
+  key: "toilet-door",
+  label: "厕所门",
+  hinge: { x: -1.7, z: -6.4 },
+  width: 1.4,
+  axis: "x",
+  closedBlock: { x: -1.0, z: -6.4, w: 1.4, d: 0.24 },
+  anchor: { x: -1.0, z: -5.9 },
+};
+
+/** 仓库门（洞 z 2.9..4.3，x=1.9，沿 z 开合） */
+export const DOOR_WAREHOUSE: DoorDef = {
+  key: "warehouse-door",
+  label: "仓库门",
+  hinge: { x: 1.9, z: 4.3 },
+  width: 1.4,
+  axis: "z",
+  closedBlock: { x: 1.9, z: 3.6, w: 0.24, d: 1.4 },
+  anchor: { x: 1.4, z: 3.6 },
+};
+
+export const DOORS: DoorDef[] = [DOOR_TOILET, DOOR_WAREHOUSE];
 
 export interface FacilityDef {
   key: string;
@@ -77,7 +117,6 @@ export const FURNITURE_BLOCKS: RectObstacle[] = [
   { x: 2.7, z: 0.4, w: 1.6, d: 1.6 }, // 工具台 80×80
   { x: -2.8, z: -2.2, w: 1.4, d: 2.4 }, // 冰柜 120×70
   { x: -2.7, z: 0.35, w: 1.6, d: 1.9 }, // 腌制台 180×80
-  { x: -3.3, z: 2.9, w: 0.4, d: 1.0 }, // 任务板立架
   { x: -3.1, z: -5.8, w: 0.6, d: 0.6 }, // 后厨绿植
   // 前厅
   { x: -1.7, z: 4.4, w: 3.6, d: 1.2 }, // 收银打包台 180×60
@@ -140,6 +179,8 @@ export const FACILITIES: FacilityDef[] = [
   { key: "schedule", label: "排班板", anchor: { x: 1.4, z: -5.2 }, jump: 3 },
   { key: "warehouse", label: "仓库", anchor: { x: 1.4, z: 3.6 }, jump: 3 },
   { key: "toilet", label: "厕所", anchor: { x: -1.0, z: -5.8 }, jump: "none" },
+  { key: "toilet-door", label: "厕所门", anchor: DOOR_TOILET.anchor, jump: "none", action: "toggle-door" },
+  { key: "warehouse-door", label: "仓库门", anchor: DOOR_WAREHOUSE.anchor, jump: "none", action: "toggle-door" },
   { key: "lamp", label: "吊灯", anchor: { x: 0.5, z: -1.6 }, jump: "none", action: "toggle-light" },
   { key: "lamp2", label: "吊灯", anchor: { x: 0.5, z: 6.3 }, jump: "none", action: "toggle-light" },
   { key: "plant", label: "绿植", anchor: { x: 2.4, z: 8.4 }, jump: "none", action: "water" },

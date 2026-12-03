@@ -6,6 +6,7 @@ import type { MerchantStore } from "../../lib/types";
 import {
   ALL_OBSTACLES,
   COOK_STATIONS,
+  DOORS,
   EXPEDITOR_WPS,
   FACILITIES,
   HALL_PASS,
@@ -20,9 +21,8 @@ import {
   WALLS,
   WINDOW_PASS,
   buildBlockedCells,
-  buildHallBlockedCells,
-  buildKitchenBlockedCells,
   clampWalkTarget,
+  KITCHEN_DOOR_SEAL,
   deriveStoreScene,
   findPath,
   isBusinessHour,
@@ -132,6 +132,16 @@ interface CatState {
 
 type ViewMode = "interior" | "exterior";
 
+interface DoorState {
+  def: (typeof DOORS)[number];
+  pivot: THREE.Group;
+  open: boolean;
+  /** 手动固定状态（点击后保持），null = 回到自动模式 */
+  pinned: boolean | null;
+  /** 当前角度（0=关，π/2=开） */
+  angle: number;
+}
+
 interface Engine {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -187,6 +197,7 @@ interface Engine {
   fullBlocked: Set<string>;
   hallBlocked: Set<string>;
   kitchenBlocked: Set<string>;
+  doors: DoorState[];
 }
 
 interface Controller {
@@ -447,6 +458,7 @@ export default function StoreScene3D({
 
     // 店外装饰：立牌（随店铺重建）；停车区用隐形命中盒（骑手车按订单动态来去，无常驻车）
 
+
     // 出餐口隐形命中盒（静态）
     const windowHit = new THREE.Mesh(
       new THREE.BoxGeometry(1.8, 1.3, 0.7),
@@ -484,6 +496,16 @@ export default function StoreScene3D({
     lampGroups.forEach((lg) => registerStatic(lg.userData.__lampKey as string, lg));
     registerStatic("window", windowHit);
     registerStatic("parking", parkingHit);
+
+    // 铰链门（厕所 / 仓库）：默认闭合
+    const doorStates: DoorState[] = [];
+    for (const def of DOORS) {
+      const { group, pivot } = P.buildHingedDoor(def.width, def.axis);
+      group.position.set(def.hinge.x, 0, def.hinge.z);
+      scene.add(group);
+      registerStatic(def.key, group);
+      doorStates.push({ def, pivot, open: false, pinned: null, angle: 0 });
+    }
 
     // 玩家
     const player = P.buildCharacter({ shirt: P.PALETTE.brand, cap: P.PALETTE.orange, apron: 0xf08c3a });
@@ -564,8 +586,9 @@ export default function StoreScene3D({
       dynSig: null,
       staffCount: -1,
       fullBlocked: buildBlockedCells(),
-      hallBlocked: buildHallBlockedCells(),
-      kitchenBlocked: buildKitchenBlockedCells(),
+      hallBlocked: buildBlockedCells([KITCHEN_DOOR_SEAL]),
+      kitchenBlocked: buildBlockedCells([KITCHEN_DOOR_SEAL]),
+      doors: doorStates,
     };
     engine.clickables = [...engine.staticClickables];
     engineRef.current = engine;
@@ -593,6 +616,55 @@ export default function StoreScene3D({
       if (!c.interacted) {
         c.interacted = true;
         onFirstInteractRef.current?.();
+      }
+    };
+
+    /* ── 门：开关 + 寻路障碍联动（setDoor 存 engine 供 onArrive 调用） ── */
+    const doorBlockedByActor = (def: (typeof DOORS)[number]): boolean => {
+      const p = controllerRef.current.pos;
+      const b = def.closedBlock;
+      const near = Math.abs(p.x - b.x) <= b.w / 2 + 0.4 && Math.abs(p.z - b.z) <= b.d / 2 + 0.4;
+      if (near) return true;
+      for (const n of engine.staffs) {
+        if (Math.abs(n.pos.x - b.x) <= b.w / 2 + 0.4 && Math.abs(n.pos.z - b.z) <= b.d / 2 + 0.4) return true;
+      }
+      for (const r of engine.riders) {
+        if (Math.abs(r.pos.x - b.x) <= b.w / 2 + 0.4 && Math.abs(r.pos.z - b.z) <= b.d / 2 + 0.4) return true;
+      }
+      return false;
+    };
+    const rebuildBlockedMaps = () => {
+      const closed = engine.doors.filter((d) => !d.open).map((d) => d.def.closedBlock);
+      engine.fullBlocked = buildBlockedCells(closed);
+      engine.hallBlocked = buildBlockedCells([...closed, KITCHEN_DOOR_SEAL]);
+      engine.kitchenBlocked = buildBlockedCells([...closed, KITCHEN_DOOR_SEAL]);
+    };
+    const setDoor = (door: DoorState, open: boolean): boolean => {
+      if (open === door.open) return true;
+      if (!open && doorBlockedByActor(door.def)) return false; // 有人站在门洞内，禁止关门
+      door.open = open;
+      rebuildBlockedMaps();
+      return true;
+    };
+    (engine as unknown as { setDoor?: typeof setDoor }).setDoor = setDoor;
+    const updateDoors = (dt: number) => {
+      const autoNear = (def: (typeof DOORS)[number]) => {
+        const p = controllerRef.current.pos;
+        const b = def.closedBlock;
+        return Math.abs(p.x - b.x) <= b.w / 2 + 1.6 && Math.abs(p.z - b.z) <= b.d / 2 + 1.6;
+      };
+      for (const d of engine.doors) {
+        // 未固定的门：靠近自动开，离开自动关
+        if (d.pinned === null) {
+          const want = autoNear(d.def);
+          if (want !== d.open) setDoor(d, want);
+        }
+        // 动画插值
+        const target = d.open ? Math.PI / 2 : 0;
+        const speed = engine.reduced ? 1 : Math.min(1, dt * 9);
+        d.angle += (target - d.angle) * speed;
+        if (Math.abs(target - d.angle) < 0.01) d.angle = target;
+        d.pivot.rotation.y = -d.angle;
       }
     };
     const mapFor = (m: NpcMap): Set<string> =>
@@ -1302,6 +1374,26 @@ export default function StoreScene3D({
         eng.lightsOverride = !eng.lightsOverride;
         return;
       }
+      if (pending === "toggle-door") {
+        const pos = controllerRef.current.pos;
+        let best: DoorState | null = null;
+        let bestD = Infinity;
+        for (const d of eng.doors) {
+          const dist = Math.hypot(d.def.anchor.x - pos.x, d.def.anchor.z - pos.z);
+          if (dist < bestD) {
+            bestD = dist;
+            best = d;
+          }
+        }
+        if (best) {
+          const setDoorFn = (eng as unknown as { setDoor?: (door: DoorState, open: boolean) => boolean }).setDoor;
+          const want = !best.open;
+          if (setDoorFn && setDoorFn(best, want)) {
+            best.pinned = want;
+          }
+        }
+        return;
+      }
       if (pending === "water") {
         const plant = eng.plants.find((p) => p.wilted);
         if (plant) {
@@ -1527,6 +1619,7 @@ export default function StoreScene3D({
       engine.simNow += dt * 1000; // 模拟时钟只在可见帧推进
 
       updatePlayer(engine, dt);
+      updateDoors(dt);
       updateOrders(engine);
       updateStaffs(engine, dt);
       updateRiders(engine, dt);

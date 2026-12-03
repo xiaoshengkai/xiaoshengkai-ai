@@ -396,7 +396,7 @@ export default function GameWorkbench({
       {drawer && (
         <div className="absolute inset-0 z-40 flex justify-end bg-black/30" onClick={onCloseDrawer}>
           <div
-            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(780px,94vw)] h-full overflow-auto pointer-events-auto"
+            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(820px,94vw)] h-full overflow-auto pointer-events-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="sticky top-0 z-10 bg-card border-b-2 border-border px-3 py-2 flex items-center justify-between">
@@ -405,7 +405,7 @@ export default function GameWorkbench({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-1">{drawer}</div>
+            <div className="p-1 @container">{drawer}</div>
           </div>
         </div>
       )}

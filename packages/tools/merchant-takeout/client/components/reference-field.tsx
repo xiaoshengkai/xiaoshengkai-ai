@@ -100,7 +100,7 @@ export default function ReferenceField({ target, label, money, percent, step, co
 
   if (compact) {
     return (
-      <div>
+      <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           {input}
           {bulb}
@@ -111,11 +111,11 @@ export default function ReferenceField({ target, label, money, percent, step, co
   }
 
   return (
-    <div>
+    <div className="min-w-0">
       <div className="flex items-center justify-between gap-2 mb-0.5">
         <label className="text-xs text-muted-foreground">{label}</label>
         {badge && (
-          <span className={`brutal-chip px-1.5 py-0 text-[10px] ${badge.cls}`}>
+          <span className={`brutal-chip px-1.5 py-0 text-[10px] whitespace-nowrap shrink-0 ${badge.cls}`}>
             {badge.label}
             {stale ? "·已过期" : ""}
           </span>

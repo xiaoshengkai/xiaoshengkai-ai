@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.11.101 (2026-12-03) — 户型改造 V2：统一模型 + 拓扑 + 全屏校正工作台
+
+### 变更
+- **统一 FloorModel** `lib/floor-model.js`：毫米世界坐标、原子写 revision、`unknown/bearing/nonBearing` 墙类型（unknown 默认不可拆）、用户标定比例尺、结构自检；旧 `structure.json` 转化为毫米坐标 model.json。
+- **墙体拓扑引擎** `lib/topology.js`：half-edge 平面图面提取——端点吸附 / T 型切分 / 交叉切分 / CCW 面遍历 / 闭合房间多边形 / 开边检测；`matchRoomsToFaces` 用中心点在多边形内绑定 vision 房间。
+- **识别管线派生 model.json**：`parse.js` 识别完成后 `fromPixelStructure` 转毫米坐标 → `deriveRoomPolygons` 推导房间面 → `matchRoomsToFaces` 绑语义 → `writeFloorModel(status=needs_confirmation)`；派生失败不阻断识别。
+- **模型 API**：`GET/PUT /execution/:id/floorplan-model`（revision 乐观并发、标定比例尺、confirm 门禁：须已标定 + 无悬空墙 + 校验通过）；确认后自动触发 `auto` 并开启轮询。
+- **全屏结构校正工作台** `structure-editor.tsx`：mm 坐标 SVG 底图叠加墙/门窗/房间，点击墙切换 `unknown/bearing/nonBearing`、输入 mm 长度标定、确认门禁。
+- **设计路由三态**：`confirming`（校正）→ `designing`（生成中，轮询 progress）→ `ready`（3D 查看）。
+- 不可拆墙：`unknown`、`bearing` 均不能进入拆除名单，仅 `nonBearing` 可拆（generate 沿用旧 structure.json 验证，后续统一到 model.json）。
+- 测试：floorplan-model 7 项 + floorplan-topology 7 项 + 现有 39 项全部通过；typecheck + build 全绿。
+
+### 后续
+- 结构校正器当前支持墙类型切换 + 标定 + 确认；墙体端点拖动（几何校正）后续版本加入。
+- generate 的不可拆墙校验后续统一到 model.json 的 structuralType。
+- 效果图微调暂从设计路由提供（简化 AI 反馈对话框），后续可从校正器直接入口。
+
 ## v0.11.100 (2026-12-03) — 户型改造：全屏设计工作室 + 旧产物清理
 
 ### 变更

@@ -8,6 +8,7 @@ import { renderArchitectural, renderLayout } from "./render-arch.js";
 import { renderBirdview } from "./render-birdview.js";
 import { loadWallMask, nearMask } from "./snap.js";
 import { resolvePlanSpecs, resolveFurniture } from "./anchors.js";
+import { buildFloorplanScene } from "./scene-3d.js";
 import { generateEffects, generateBirdview } from "./generate-render.js";
 import { readState, writeState } from "../../../lib/state.js";
 import { areaM2, roomTypeByLabel } from "./metrics.js";
@@ -400,12 +401,16 @@ ${tierList}
   fs.writeFileSync(path.join(executionDir, architecture), renderArchitectural(structure));
   const layoutOriginal = "layout-original.svg";
   const layoutOriginalPath = path.join(executionDir, layoutOriginal);
-  if (!retryForce && fs.existsSync(layoutOriginalPath)) {
-    // 复用已生成的现状布置
+  const sceneOriginal = "scene-original.json";
+  const sceneOriginalPath = path.join(executionDir, sceneOriginal);
+  let originalFurniture = [];
+  if (!retryForce && fs.existsSync(layoutOriginalPath) && fs.existsSync(sceneOriginalPath)) {
+    // 复用已生成的现状布置与场景
   } else {
     updateProgress(executionDir, "生成现状布置…");
-    const originalFurniture = await generateOriginalFurniture(structure);
+    originalFurniture = await generateOriginalFurniture(structure);
     fs.writeFileSync(layoutOriginalPath, renderLayout(structure, null, originalFurniture));
+    fs.writeFileSync(sceneOriginalPath, JSON.stringify(buildFloorplanScene(structure, null, originalFurniture, style), null, 2));
   }
 
   // 每套方案：平面布置图 + 鸟瞰(确定性矢量锁布局 + AI 图生图) + 多视角效果图（图生失败降级不废方案）
@@ -416,6 +421,10 @@ ${tierList}
     const furniture = resolveFurniture(p, structure).furniture;
     const layoutFile = `layout-p${idx}.svg`;
     fs.writeFileSync(path.join(executionDir, layoutFile), renderLayout(structure, p, furniture));
+
+    // 确定性场景 JSON（前端 Three.js 源）
+    const sceneFile = `scene-p${idx}.json`;
+    fs.writeFileSync(path.join(executionDir, sceneFile), JSON.stringify(buildFloorplanScene(structure, p, furniture, style), null, 2));
 
     // 确定性鸟瞰：full 版作兜底显示，plain 版作 AI 图生图参考
     const birdviewSvg = `birdview-p${idx}.svg`;
@@ -430,6 +439,7 @@ ${tierList}
     const birdviewOk = !bird.error && fs.existsSync(path.join(executionDir, bird.birdview));
     renderings.push({
       planId: p.id, title: p.title, layout: layoutFile,
+      scene: sceneFile,
       birdview: birdviewOk ? bird.birdview : birdviewSvg,
       birdviewError: bird.error || null,
       effects,
@@ -440,7 +450,7 @@ ${tierList}
   const output = plans.map(p => `【${p.tier}】${p.title}：${p.summary}`).join("\n") +
     (extraLines.length ? `\n${extraLines.join("；")}` : "") +
     (renderFailed ? "\n部分渲染图生成失败（方案仍有效，可重试本步补图）" : "");
-  return { pages, mdFiles: plans.map((_, i) => `plan-p${i + 1}.md`), architecture, layoutOriginal, renderings, output };
+  return { pages, mdFiles: plans.map((_, i) => `plan-p${i + 1}.md`), architecture, layoutOriginal, sceneOriginal, renderings, output };
 }
 
 function writeQuality(qualityPath, section) {

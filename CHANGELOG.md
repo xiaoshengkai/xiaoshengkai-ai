@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.99 (2026-12-03) — 户型改造：确定性 3D 查看器
+
+### 变更
+- **场景 DTO 派生** `lib/scene-3d.js`：`buildFloorplanScene(structure, plan, furniture, style)` 确定性归一化为浏览器友好的 `FloorplanScene`——拆墙剔除 / 新墙以 `kind:"built"` 追加 / 门窗只保留仍关联原墙的（被拆墙上的告警并跳过）/ 家具 bbox 原样 / 墙厚优先 `wall.thickness` 缺省按画布宽兜底。
+- **生成阶段派生**：`generate.js` 为原户型与每套方案落盘 `scene-original.json` / `scene-pN.json`，输出增加 `sceneOriginal` / `renderings[].scene`；现状布置复用条件由「layout SVG 存在」加严为「layout SVG + scene JSON 都存在」。
+- **Three.js 前端** `components/workflow/floorplan-viewer/`：`types.ts`（场景/输出类型）、`scene-objects.ts`（坐标映射 x/z、墙体按开口区间切段 + 窗台玻璃、程序化低多边形家具、11 风格配色、dispose）、`floorplan-scene-3d.tsx`（正交相机俯视轴测、桌面 DPR≤2 开阴影 / 手机 DPR≤1.25 关阴影、拖拽旋转 / 滚轮缩放 / 单指旋转 / 双指缩放、按需渲染无常驻 RAF、context lost 降级）、`floorplan-viewer.tsx`（`next/dynamic` ssr:false 按需加载、方案切换共用镜头、2D/3D 切换、效果图缩略带含鸟瞰补充 + 微调入口、桌面横排 + 移动端信息抽屉）。
+- **替换旧画廊**：执行详情页删除 `FloorplanGallery` 旧图片卡片堆叠，改挂 `FloorplanViewer`；保留底图确认面板、安全校验、效果图微调与 `ImageViewerProvider`。
+- **依赖**：`three` / `@types/three` 直接声明于 `ai-chat`（复用已安装版本，未新增第三方 3D 依赖）。
+
+### 验证
+- 新增 `buildFloorplanScene` 测试 3 项（拆墙剔除 / 无比例尺兜底 / 不改输入）+ generatePlans 断言场景文件与输出字段；typecheck + test + build 全绿。
+
 ## v0.11.98 (2026-12-03) — 外卖开店模拟器：平台选择 + 超级吃货卡 + 配送服务费完整公式
 
 ### 变更

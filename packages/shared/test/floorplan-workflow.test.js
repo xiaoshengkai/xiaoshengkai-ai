@@ -12,6 +12,7 @@ import { renderStructure } from "../../workflows/templates/floorplan-remodel/lib
 import { renderArchitectural, renderLayout } from "../../workflows/templates/floorplan-remodel/lib/render-arch.js";
 import { roomTypeByLabel } from "../../workflows/templates/floorplan-remodel/lib/metrics.js";
 import { buildMaskGrid, slideRefit, wallThickness, detectOpenings, mergeCollinearWalls, pickEntryDoor } from "../../workflows/templates/floorplan-remodel/lib/snap.js";
+import { buildFloorplanScene } from "../../workflows/templates/floorplan-remodel/lib/scene-3d.js";
 
 const rules = { minAreaM2: { bedroom: 9, study: 5, toilet: 2 }, hardMinAreaM2: { toilet: 1.5 } };
 const structure = {
@@ -307,10 +308,14 @@ test("generatePlans: force 重试 bypass plans.json 缓存，普通补跑复用"
     return Response.json({ base_resp: { status_code: 0 }, data: { image_urls: [] } });
   };
   try {
-    await generatePlans("", "", 1, dir, "yes");
+    const out = await generatePlans("", "", 1, dir, "yes");
     assert.ok(planCalls >= 1, "force 应调方案 LLM");
     const plans = JSON.parse(fs.readFileSync(path.join(dir, "plans.json"), "utf-8"));
     assert.strictEqual(plans[0].title, "new");
+    assert.ok(fs.existsSync(path.join(dir, "scene-original.json")), "原户型场景 JSON");
+    assert.ok(fs.existsSync(path.join(dir, "scene-p1.json")), "方案场景 JSON");
+    assert.strictEqual(out.sceneOriginal, "scene-original.json");
+    assert.strictEqual(out.renderings[0].scene, "scene-p1.json");
     const before = planCalls;
     await generatePlans("", "", 1, dir);
     assert.strictEqual(planCalls, before, "无 force 应复用方案缓存不调方案 LLM");
@@ -454,4 +459,58 @@ test("resolveFurniture: 无比例尺不钳尺寸", () => {
   const p = { furniture: [{ roomId: "r1", items: [{ type: "sofa", rel: [0.1, 0.1, 0.9, 0.5] }] }] };
   const { furniture } = resolveFurniture(p, s);
   assert.deepEqual(furniture[0].bbox, [50, 50, 450, 250], JSON.stringify(furniture[0].bbox));
+});
+
+test("buildFloorplanScene: 拆墙剔除、新墙入列、门窗保关联", () => {
+  const structure = {
+    imgW: 1000, imgH: 700, mmPerPx: 10,
+    walls: [
+      { id: "w1", x1: 50, y1: 50, x2: 950, y2: 50, bearing: true, thickness: 12 },
+      { id: "w2", x1: 50, y1: 50, x2: 50, y2: 650, bearing: false },
+    ],
+    rooms: [{ id: "r1", label: "客厅", usage: "客厅", bbox: [50, 50, 950, 650] }],
+    openings: [
+      { id: "d1", type: "door", wallId: "w1", pos: 0.5, len: 40 },
+      { id: "d2", type: "window", wallId: "w2", pos: 0.3 },
+    ],
+  };
+  const plan = {
+    title: "方案A", tier: "balanced", summary: "s",
+    demolish: ["w2"], build: [{ x1: 300, y1: 50, x2: 300, y2: 650 }],
+    newRooms: [], roomChanges: [], safetyNotes: ["注意"], checks: [{ rule: "r", pass: true }],
+  };
+  const furniture = [{ type: "sofa", bbox: [100, 100, 400, 260] }];
+  const scene = buildFloorplanScene(structure, plan, furniture, "北欧");
+  assert.strictEqual(scene.walls.filter(w => w.id === "w2").length, 0, "拆墙剔除");
+  assert.strictEqual(scene.walls.filter(w => w.kind === "built").length, 1, "新墙入列");
+  assert.ok(scene.walls.find(w => w.id === "w1")?.thickness === 12, "原墙厚度保留");
+  assert.strictEqual(scene.openings.length, 1, "被拆墙上的窗剔除");
+  assert.strictEqual(scene.openings[0].id, "d1", "保关联的保留");
+  assert.deepEqual(scene.furniture[0].bbox, [100, 100, 400, 260], "家具原样");
+  assert.strictEqual(scene.canvas.width, 1000);
+  assert.strictEqual(scene.details.demolishedWallIds.length, 1);
+  assert.ok(scene.warnings.some(w => w.includes("d2")), "悬空门窗告警");
+});
+
+test("buildFloorplanScene: 无比例尺仍产出像素比例场景", () => {
+  const structure = {
+    imgW: 1000, imgH: 700,
+    walls: [{ id: "w1", x1: 0, y1: 0, x2: 500, y2: 0, bearing: true }],
+    rooms: [], openings: [],
+  };
+  const scene = buildFloorplanScene(structure, null, [], "现代简约");
+  assert.strictEqual(scene.canvas.mmPerPx, null);
+  assert.strictEqual(scene.walls.length, 1);
+  assert.ok(scene.walls[0].thickness > 0, "无厚度墙给默认厚");
+});
+
+test("buildFloorplanScene: 不修改输入结构", () => {
+  const structure = {
+    imgW: 1000, imgH: 700,
+    walls: [{ id: "w1", x1: 0, y1: 0, x2: 500, y2: 0, bearing: true }],
+    rooms: [], openings: [],
+  };
+  const snapshot = JSON.stringify(structure);
+  buildFloorplanScene(structure, { demolish: ["w1"], build: [], newRooms: [] }, [], "");
+  assert.strictEqual(JSON.stringify(structure), snapshot);
 });

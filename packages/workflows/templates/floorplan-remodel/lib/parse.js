@@ -5,6 +5,8 @@ import { callMultimodalLLM } from "@app/shared/llm/index.js";
 import { parseJSON } from "@app/shared/llm/parse-json.js";
 import { renderStructure } from "./render.js";
 import { extractWalls } from "./extract-walls.js";
+import { fromPixelStructure, writeFloorModel, validateFloorModel } from "./floor-model.js";
+import { deriveRoomPolygons, matchRoomsToFaces } from "./topology.js";
 import { mmPerPxFromArea } from "./metrics.js";
 import { loadWallMask, snapPoint, nearMask, snapPerimeter, buildMaskGrid, slideRefit, wallThickness, loadColorRaw, detectOpenings, mergeCollinearWalls, pickEntryDoor, maskExtent } from "./snap.js";
 
@@ -355,6 +357,34 @@ export async function parseFloorPlan(imagePath, executionDir, areaM2) {
   fs.writeFileSync(path.join(executionDir, "structure.json"), JSON.stringify(normalized, null, 2));
   fs.writeFileSync(path.join(executionDir, "structure.svg"),
     renderStructure(normalized, { base64: fs.readFileSync(path.join(executionDir, imgFile)).toString("base64"), mime }));
+
+  // 统一 FloorModel：毫米坐标 + 拓扑房间多边形 + 待确认状态
+  try {
+    const model = fromPixelStructure(normalized, { imageFile: imgFile, areaM2: Number(areaM2) || null });
+    const { faces, openEdges } = deriveRoomPolygons(model.structure.walls);
+    if (faces.length > 0) {
+      const m = matchRoomsToFaces(model.structure.rooms, faces);
+      // 未匹配的闭合面作为未命名区域补进房间（可能是过道/阳台等 vision 未标房间）
+      for (const f of m.unmatchedFaces) {
+        m.rooms.push({
+          id: `area-${model.structure.rooms.length + 1}`,
+          name: "未命名区域",
+          usage: "",
+          polygon: f.points.map(p => ({ ...p })),
+        });
+      }
+      model.structure.rooms = m.rooms;
+    }
+    const issues = validateFloorModel(model);
+    if (openEdges.length > 0) issues.push({ code: "open_edges", message: `${openEdges.length} 段墙未闭合，请在校正器中修正` });
+    model.issues = issues;
+    model.status = "needs_confirmation";
+    writeFloorModel(executionDir, model);
+  } catch (e) {
+    // 模型派生失败不阻断识别主流程（structure.json 仍是可展示事实源）
+    console.warn("[floorplan] model.json 派生失败：", e?.message || e);
+  }
+
   const warnings = checks.filter(c => !c.pass).map(c => c.note || c.rule);
   return {
     pages: [{ page: 1, file: "structure.svg" }],

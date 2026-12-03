@@ -203,6 +203,51 @@ export function deriveRoomPolygons(walls) {
   return { faces, exterior, openEdges };
 }
 
+export function pointInPolygon(p, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+    const intersect = ((yi > p.y) !== (yj > p.y)) &&
+      (p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * 将 vision 识别的房间语义映射到拓扑推导的闭合面。
+ * 匹配规则：房间中心点落在哪个 face 内，就绑定哪个 face 的多边形。
+ * 返回 { rooms, unmatchedFaces, unmatchedRooms }。
+ */
+export function matchRoomsToFaces(rooms, faces) {
+  const used = faces.map(() => false);
+  const matched = [];
+  const unmatchedRooms = [];
+
+  for (const r of rooms) {
+    let cx, cy;
+    if (Array.isArray(r.polygon) && r.polygon.length > 0) {
+      cx = r.polygon.reduce((s, p) => s + p.x, 0) / r.polygon.length;
+      cy = r.polygon.reduce((s, p) => s + p.y, 0) / r.polygon.length;
+    } else {
+      cx = 0; cy = 0;
+    }
+    let faceIdx = -1;
+    for (let i = 0; i < faces.length; i++) {
+      if (used[i]) continue;
+      if (pointInPolygon({ x: cx, y: cy }, faces[i].points)) { faceIdx = i; break; }
+    }
+    if (faceIdx >= 0) {
+      used[faceIdx] = true;
+      matched.push({ ...r, polygon: faces[faceIdx].points.map(p => ({ ...p })) });
+    } else {
+      unmatchedRooms.push(r);
+    }
+  }
+  const unmatchedFaces = faces.filter((_, i) => !used[i]);
+  return { rooms: matched, unmatchedFaces, unmatchedRooms };
+}
+
 export function validateTopology(model) {
   const { faces, exterior, openEdges } = deriveRoomPolygons(model.structure.walls);
   const issues = [];

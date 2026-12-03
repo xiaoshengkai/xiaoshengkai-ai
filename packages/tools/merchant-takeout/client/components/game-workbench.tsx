@@ -172,7 +172,7 @@ export default function GameWorkbench({
     saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
 
   return (
-    <div className="relative h-full overflow-hidden">
+    <div className="relative h-dvh overflow-hidden">
       {/* 3D 场景 */}
       <StoreScene3D
         store={store}

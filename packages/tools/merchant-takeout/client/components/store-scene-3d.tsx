@@ -65,6 +65,8 @@ interface GameOrder {
   id: number;
   phase: OrderPhase;
   rider: RiderNpc | null;
+  /** 炸制后段生成骑手的时刻 */
+  riderSpawnAt?: number;
 }
 
 /* ── NPC 路由步骤 ── */
@@ -224,12 +226,21 @@ const DEFAULT_ORBIT = { theta: 0, phi: 1.05, radius: 11 };
 const EXT_TARGET = new THREE.Vector3(0, 1.7, 2.2);
 const DEFAULT_EXT_ORBIT = { theta: 0, phi: 0.42, radius: 16 };
 
-/* 后厨工序时长：冰柜取料 / 腌制 / 灶台烹饪 / 出餐口放置 */
-const COOK_WORK_MS = [1200, 1200, 3000, 700];
-/* 出餐员工序：出餐口取餐 / 收银台打包 */
-const EXP_WORK_MS = [800, 1500];
+/* 后厨工序时长（随机区间）：冰柜取料 / 腌制 / 灶台烹饪 / 出餐口放置 */
+const COOK_WORK_RANGE: Array<[number, number]> = [
+  [2000, 3000], // 取料 2-3s
+  [3000, 5000], // 腌制 3-5s
+  [6000, 10000], // 炸制 6-10s
+  [1000, 2000], // 出餐口交接 1-2s
+];
+/* 出餐员工序（随机区间）：出餐口取餐 / 收银台打包 */
+const EXP_WORK_RANGE: Array<[number, number]> = [
+  [1000, 2000], // 取餐 1-2s
+  [2000, 4000], // 打包贴单 2-4s
+];
 /* 骑手取袋 */
-const PICKUP_WORK_MS = 700;
+const PICKUP_WORK_MS = 900;
+const randMs = (r: [number, number]) => r[0] + Math.random() * (r[1] - r[0]);
 
 /** 昼夜关键帧：[小时, 天空色, 半球光, 主光, 主光色, 主光位, 夜光因子] */
 const DAY_STOPS: Array<[number, number, number, number, number, THREE.Vector3, number]> = [
@@ -584,7 +595,7 @@ export default function StoreScene3D({
       extOrbit: { ...DEFAULT_EXT_ORBIT },
       clock: { last: performance.now(), walkT: 0 },
       simNow: 0,
-      orderSpawnAt: 6000,
+      orderSpawnAt: 20000 + Math.random() * 10000,
       ambientNextAt: 60000,
       lightsOverride: null,
       playerSitting: false,
@@ -934,6 +945,22 @@ export default function StoreScene3D({
     window.addEventListener("mt-simulate-order", onSimulateOrder);
 
     /* ════════ 订单与 NPC ════════ */
+    /** 开局冷却：不立即刷单 */
+    let initialCooldown = 8000 + Math.random() * 7000;
+    /** 连续完成单数（达到 2 后强制空档） */
+    let consecutiveDone = 0;
+    /** 强制空档截止时刻（0=无空档） */
+    let gapUntil = 0;
+
+    function orderIntervalMs(): number {
+      const s = storeRef.current;
+      const hour = new Date().getHours() + new Date().getMinutes() / 60;
+      // 高峰系数：营业时段中点附近更忙
+      const peak = hour >= 11 && hour < 14 ? 1.8 : hour >= 17 && hour < 21 ? 2.0 : hour >= 21 ? 1.5 : 1.0;
+      const base = 25000 + Math.random() * 20000; // 25-45s
+      return base / peak;
+    }
+
     function spawnOrder(eng: Engine, force = false) {
       const s = storeRef.current;
       const info = deriveStoreScene(s);
@@ -941,8 +968,9 @@ export default function StoreScene3D({
       const hour = new Date().getHours() + new Date().getMinutes() / 60;
       const open = isBusinessHour(s.profile.businessHours, hour);
       if (!force && (!open || info.caps.riders < 1)) return;
-      const maxOrders = 2 + (info.caps.staff > 2 ? 1 : 0);
-      if (eng.orders.length >= maxOrders) return;
+      // 并发上限：1-2 人 1 单，3+ 人 2 单
+      const maxOrders = info.caps.staff >= 3 ? 2 : 1;
+      if (!force && eng.orders.length >= maxOrders) return;
       eng.orders.push({ id: eng.nextOrderId++, phase: "received", rider: null });
     }
 
@@ -1003,11 +1031,11 @@ export default function StoreScene3D({
       if (r.parkedScooter) P.disposeTree(r.parkedScooter);
     }
 
-    /* 路由构建 */
+    /* 路由构建（每单随机时长） */
     function cookRoute(solo: boolean): RouteStep[] {
       const steps: RouteStep[] = COOK_STATIONS.map((target, i) => ({
         target,
-        workMs: COOK_WORK_MS[i],
+        workMs: randMs(COOK_WORK_RANGE[i]),
         map: "kitchen" as NpcMap,
         onWorkDone:
           i === COOK_STATIONS.length - 1
@@ -1017,8 +1045,8 @@ export default function StoreScene3D({
       if (solo) {
         // 单人兼任：穿门洞到前厅完成出餐打包
         steps.push(
-          { target: HALL_PASS, workMs: EXP_WORK_MS[0], map: "full", onWorkDone: (o) => (o.phase = "packing") },
-          { target: PACKING, workMs: EXP_WORK_MS[1], map: "full", onWorkDone: (o) => (o.phase = "ready") },
+          { target: HALL_PASS, workMs: randMs(EXP_WORK_RANGE[0]), map: "full", onWorkDone: (o) => (o.phase = "packing") },
+          { target: PACKING, workMs: randMs(EXP_WORK_RANGE[1]), map: "full", onWorkDone: (o) => (o.phase = "ready") },
         );
       }
       return steps;
@@ -1026,18 +1054,25 @@ export default function StoreScene3D({
 
     function expediteRoute(): RouteStep[] {
       return [
-        { target: HALL_PASS, workMs: EXP_WORK_MS[0], map: "hall", onWorkDone: (o) => (o.phase = "packing") },
-        { target: PACKING, workMs: EXP_WORK_MS[1], map: "hall", onWorkDone: (o) => (o.phase = "ready") },
+        { target: HALL_PASS, workMs: randMs(EXP_WORK_RANGE[0]), map: "hall", onWorkDone: (o) => (o.phase = "packing") },
+        { target: PACKING, workMs: randMs(EXP_WORK_RANGE[1]), map: "hall", onWorkDone: (o) => (o.phase = "ready") },
       ];
     }
 
     function updateOrders(eng: Engine) {
       const s = storeRef.current;
-      const info = deriveStoreScene(s);
+      // 开局冷却
+      if (initialCooldown > 0) {
+        initialCooldown -= 16; // 近似帧步进
+        if (initialCooldown > 0) return;
+      }
+      // 强制空档
+      if (gapUntil > 0 && eng.simNow < gapUntil) return;
+      gapUntil = 0;
+      // 下一单计时
       if (eng.simNow > eng.orderSpawnAt) {
         spawnOrder(eng);
-        const density = 0.5 + info.caps.riders / 6;
-        eng.orderSpawnAt = eng.simNow + (14000 + Math.random() * 8000) / density;
+        eng.orderSpawnAt = eng.simNow + orderIntervalMs();
       }
       for (const o of eng.orders) {
         if (o.phase === "received") {
@@ -1050,7 +1085,8 @@ export default function StoreScene3D({
             cook.phase = "walk";
             cook.path = null;
             o.phase = "cooking";
-            spawnRider(eng, o);
+            // 骑手延迟生成：炸制后段（预计快出餐）才派单，由 riderSpawnAt 控制
+            o.riderSpawnAt = eng.simNow + randMs([9000, 14000]);
           }
         } else if (o.phase === "atWindow") {
           // 只派给出餐员（前厅封门图可达），忙碌时订单排队等待
@@ -1062,9 +1098,20 @@ export default function StoreScene3D({
             exp.phase = "walk";
             exp.path = null;
           }
+        } else if (o.phase === "cooking" && o.rider === null && o.riderSpawnAt && eng.simNow >= o.riderSpawnAt) {
+          // 炸制后段：生成骑手
+          spawnRider(eng, o);
         }
       }
-      // 完结订单移除
+      // 完结订单移除 + 连续计数触发空档
+      const doneNow = eng.orders.filter((o) => o.phase === "completed").length;
+      if (doneNow > 0) {
+        consecutiveDone += doneNow;
+        if (consecutiveDone >= 2) {
+          consecutiveDone = 0;
+          gapUntil = eng.simNow + 15000 + Math.random() * 15000; // 15-30s 空档
+        }
+      }
       eng.orders = eng.orders.filter((o) => o.phase !== "completed");
     }
 

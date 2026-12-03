@@ -220,6 +220,44 @@ test("人员可视数量封顶", () => {
   assert.equal(deriveStoreScene(store).caps.staff, 5);
 });
 
+test("代表月人员：中位销量触发阶梯档（与财务口径一致）", () => {
+  const store = baseStore();
+  store.staffing = {
+    base: [{ id: "b1", role: "老板", count: 1, monthlySalary: 8000 }],
+    tiers: [
+      { minMonthlyOrders: 1000, members: [{ id: "t1", role: "店员", count: 1, monthlySalary: 1500 }] },
+      { minMonthlyOrders: 2000, members: [{ id: "t2", role: "店员", count: 1, monthlySalary: 1500 }] },
+    ],
+  };
+  // 中位 1500 → 触发 1000 档 → 基础1 + 档1 = 2
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 1200 + i * 60, promotionBudget: 0, promotionOrders: 0 }));
+  assert.equal(deriveStoreScene(store).caps.staff, 2, "中位1500应=基础1+1000档1");
+});
+
+test("代表月人员：高档触发取最高档（不叠加）", () => {
+  const store = baseStore();
+  store.staffing = {
+    base: [{ id: "b1", role: "老板", count: 1, monthlySalary: 8000 }],
+    tiers: [
+      { minMonthlyOrders: 1000, members: [{ id: "t1", role: "店员", count: 1, monthlySalary: 1500 }] },
+      { minMonthlyOrders: 2000, members: [{ id: "t2", role: "店员", count: 2, monthlySalary: 1500 }] },
+    ],
+  };
+  // 中位 2500 → 触发 2000 档（累计2）→ 基础1 + 档2 = 3
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 2200 + i * 60, promotionBudget: 0, promotionOrders: 0 }));
+  assert.equal(deriveStoreScene(store).caps.staff, 3, "中位2500应=基础1+2000档2");
+});
+
+test("代表月人员：低销量只有基础", () => {
+  const store = baseStore();
+  store.staffing = {
+    base: [{ id: "b1", role: "老板", count: 1, monthlySalary: 8000 }],
+    tiers: [{ minMonthlyOrders: 1000, members: [{ id: "t1", role: "店员", count: 1, monthlySalary: 1500 }] }],
+  };
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
+  assert.equal(deriveStoreScene(store).caps.staff, 1, "中位500应=基础1");
+});
+
 test("骑手可视数量由峰值订单派生并封顶", () => {
   const store = baseStore();
   store.sales = [

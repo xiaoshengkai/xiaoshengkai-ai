@@ -434,9 +434,28 @@ export function isBusinessHour(hours: BusinessHour[] | undefined, hour: number):
 const MAX_STAFF_VISUAL = 5;
 const MAX_RIDERS_VISUAL = 6;
 
+/** 代表月订单量（12 个月中位数；不足取均值） */
+export function representativeMonthlyOrders(store: MerchantStore): number {
+  const orders = store.sales.map((p) => (p.naturalOrders || 0) + (p.promotionOrders || 0));
+  if (orders.length === 0) return 0;
+  const sorted = [...orders].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return median;
+}
+
+/**
+ * 3D 可视人员：基础 + 最高已触发档累计成员（与财务 laborCost 口径一致）
+ * 代表月中位订单量决定触发档；基础人员为出餐/前厅，档位人员为后厨制作
+ */
 function staffVisualCount(store: MerchantStore): number {
-  const total = store.staffing.base.reduce((s, m) => s + (m.count || 0), 0);
-  return Math.max(0, Math.min(total, MAX_STAFF_VISUAL));
+  const base = store.staffing.base.reduce((s, m) => s + (m.count || 0), 0);
+  const orders = representativeMonthlyOrders(store);
+  const sorted = [...store.staffing.tiers].sort((a, b) => a.minMonthlyOrders - b.minMonthlyOrders);
+  let top: (typeof sorted)[number] | null = null;
+  for (const t of sorted) if (t.minMonthlyOrders <= orders) top = t;
+  const tierCount = top ? top.members.reduce((s, m) => s + (m.count || 0), 0) : 0;
+  return Math.max(0, Math.min(base + tierCount, MAX_STAFF_VISUAL));
 }
 
 function riderVisualCount(store: MerchantStore): number {

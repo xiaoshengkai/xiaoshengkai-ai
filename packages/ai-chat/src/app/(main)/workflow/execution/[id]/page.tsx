@@ -207,8 +207,7 @@ export default function ExecutionDetailPage() {
   // floorplan：generate 完成后自动跳转全屏设计工作室（恰好一次）
   const floorplanRedirected = useRef(false);
   useEffect(() => {
-    if (!isFloorplan) return;
-    if (floorplanRedirected.current) return;
+    if (!isFloorplan || floorplanRedirected.current) return;
     const gs = execution?.steps?.find(s => s.id === "generate");
     if (!gs || gs.status !== "completed") return;
     floorplanRedirected.current = true;
@@ -583,19 +582,28 @@ export default function ExecutionDetailPage() {
             // 优先级0：floorplan parse → 底图确认面板
             if (isFloorplan && activeStep.id === "parse" && parseStep?.status === "completed" && !floorplanConfirmed) {
               return (
-                <FloorplanConfirmPanel
-                  structure={fpStructure}
-                  executionId={id}
-                  notice={(() => {
-                    try {
-                      const o = typeof parseStep?.output === "string" ? JSON.parse(parseStep.output) : parseStep?.output;
-                      return typeof o?.output === "string" ? o.output : null;
-                    } catch { return null; }
-                  })()}
-                  onChange={setFpStructure}
-                  onConfirm={handleFloorplanConfirm}
-                  confirming={fpConfirming}
-                />
+                <div className="space-y-3">
+                  <a
+                    href={`/workflow/execution/${id}/design`}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-black text-white cursor-pointer"
+                    style={{ background: "var(--purple)", border: "2px solid var(--border)", boxShadow: "3px 3px 0 var(--border)" }}
+                  >
+                    去全屏校正结构 →
+                  </a>
+                  <FloorplanConfirmPanel
+                    structure={fpStructure}
+                    executionId={id}
+                    notice={(() => {
+                      try {
+                        const o = typeof parseStep?.output === "string" ? JSON.parse(parseStep.output) : parseStep?.output;
+                        return typeof o?.output === "string" ? o.output : null;
+                      } catch { return null; }
+                    })()}
+                    onChange={setFpStructure}
+                    onConfirm={handleFloorplanConfirm}
+                    confirming={fpConfirming}
+                  />
+                </div>
               );
             }
 

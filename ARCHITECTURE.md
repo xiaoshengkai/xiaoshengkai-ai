@@ -134,7 +134,7 @@ ai-engineer-journey/
             ├── floorplan-remodel/# 户型改造（2 步：parse/generate；CV 像素几何+vision 语义→人工确认底图→符号锚点方案→四视图交付：原始建筑图/平面布置图/效果图/俯视平面图）
                 ├── actions.json # 模板级动作（floorplan-upload / confirm-structure）
                 ├── rules.json   # 户型规则（尺寸下限+设计准则）
-                └── lib/         # parse（视觉+sharp 墙像素 mask 吸附+quality.json）/ generate（承重硬校验+可拆白名单+按方案判定不回退+四视图编排）/ scene-3d（确定性场景 DTO：拆墙剔除/新墙入列/门窗保关联，供前端 Three.js）/ metrics（px→mm/面积/房间类型）/ confirm（confirm-structure：写回结构+confirmed 盖章）/ render（纯二维矢量+门窗符号+洁具图元）/ render-arch（原始建筑图尺寸标注+平面布置图家具俯视图元库）/ generate-render（效果图人视点+俯视鸟瞰图生图+STYLE_PROMPTS）/ snap（墙像素 mask/吸附/外围 bbox）/ anchors（符号锚点+resolveFurniture 家具解析）
+                └── lib/         # parse（视觉+sharp 墙像素 mask 吸附+quality.json）/ generate（承重硬校验+可拆白名单+按方案判定不回退+四视图编排）/ floor-model（统一 FloorModel：毫米坐标 model.json、原子写 revision、unknown/bearing/nonBearing 墙类型、标定比例尺、结构自检）/ topology（half-edge 平面图面提取：端点吸附/T型切分/交叉切分/房间多边形/开边检测/matchRoomsToFaces）/ model-handler（GET/PUT floorplan-model：revision 乐观并发+标定+确认门禁）/ scene-3d（确定性场景 DTO：拆墙剔除/新墙入列/门窗保关联，供前端 Three.js）/ metrics（px→mm/面积/房间类型）/ confirm（confirm-structure：写回结构+confirmed 盖章）/ render（纯二维矢量+门窗符号+洁具图元）/ render-arch（原始建筑图尺寸标注+平面布置图家具俯视图元库）/ generate-render（效果图人视点+俯视鸟瞰图生图+STYLE_PROMPTS）/ snap（墙像素 mask/吸附/外围 bbox）/ anchors（符号锚点+resolveFurniture 家具解析）
             └── person-research/# 人物公开信息研究（姓名+线索→搜索去重抓取→LLM 聚类候选→awaitInput 停靠人工选定→多轮定向研究+商业版图→证据归并→版本化报告）
                 ├── actions.json # 模板级动作（research-select / research-continue / research-report）
                 ├── PLAN.md      # 设计文档（V1~V4 路线）+ IMPLEMENTATION.md（实现计划）

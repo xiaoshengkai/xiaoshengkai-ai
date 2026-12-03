@@ -87,7 +87,7 @@ interface Controller {
   walkT: number;
 }
 
-const CAM_OFFSET = new THREE.Vector3(0, 13.5, 9.5);
+const CAM_OFFSET = new THREE.Vector3(0, 18, 13);
 const PLAYER_SPEED = 5.2;
 
 const KITCHEN_WPS: Vec2[] = [
@@ -180,7 +180,7 @@ export default function StoreScene3D({ store, interactive, onOpenFacility, onHov
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xbcd7ee);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 150);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 150);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;

@@ -123,7 +123,10 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
         onOpenResult={() => go("result=1")}
         onCloseDrawer={closeDrawer}
         onBackToList={() => router.push("/tools/merchant-takeout")}
-        onSwitchForm={() => go("")}
+        onSwitchForm={() => {
+          setWebglFailed(false);
+          router.push(`/tools/merchant-takeout/${store.id}`);
+        }}
         onWebglError={() => {
           setWebglFailed(true);
           router.push(`/tools/merchant-takeout/${store.id}`);

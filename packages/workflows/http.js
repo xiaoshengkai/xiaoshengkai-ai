@@ -9,6 +9,7 @@ import { createCapabilityHandler, loadActions } from "@app/shared/capability.js"
 import { handle as generateContent } from "./templates/vibe-video/lib/generate-content.js";
 import { handleStoryboardConfirm } from "./templates/vibe-video/lib/storyboard.js";
 import { handle as floorplanConfirm } from "./templates/floorplan-remodel/lib/confirm.js";
+import { handleGetModel as floorplanModelGet, handlePutModel as floorplanModelPut } from "./templates/floorplan-remodel/lib/model-handler.js";
 import { handle as comicExport } from "./templates/comic-generation/lib/export.js";
 import { handle as comicGenerateContent } from "./templates/comic-generation/lib/generate-content.js";
 import { handle as comicSceneGroup } from "./templates/comic-generation/lib/scene-groups.js";
@@ -43,6 +44,8 @@ const CUSTOM_HANDLERS = {
   "create-style": createStyleHandler,
   "delete-style": deleteStyleHandler,
   "floorplan-confirm-structure": floorplanConfirm,
+  "floorplan-model-get": floorplanModelGet,
+  "floorplan-model-put": floorplanModelPut,
   "person-research-select": personResearchSelect,
   "person-research-continue": personResearchContinue,
   "person-research-report": personResearchReport,

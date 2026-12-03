@@ -1,22 +1,22 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Check, Lock, Trophy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Gamepad2, Lock, Trophy } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { LEVELS, getLevelReadiness, getEffectiveCompletedLevels, canOpenBusinessResult } from "../../lib/game";
 import { STATUS_META } from "./meta";
 import { LEVEL_ICONS } from "./level-icons";
 import EvidenceSummary from "./evidence-summary";
-import StoreScene3D from "./store-scene-3d";
 
 interface LevelMapProps {
   store: MerchantStore;
   onOpenLevel: (level: MerchantLevelId) => void;
   onOpenResult: () => void;
+  onOpenGame: () => void;
   onBack: () => void;
   onUpdate: (next: MerchantStore) => void;
 }
 
-export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack, onUpdate }: LevelMapProps) {
+export default function LevelMap({ store, onOpenLevel, onOpenResult, onOpenGame, onBack, onUpdate }: LevelMapProps) {
   const meta = STATUS_META[store.status] || STATUS_META.simulation;
   const effective = getEffectiveCompletedLevels(store);
   const doneSet = new Set(effective);
@@ -52,8 +52,20 @@ export default function LevelMap({ store, onOpenLevel, onOpenResult, onBack, onU
       {/* 数据可信度 */}
       <EvidenceSummary store={store} onUpdate={onUpdate} />
 
-      {/* 3D 店铺导览（固定镜头，点击区域进关卡；失败或移动端下方卡片兜底） */}
-      <StoreScene3D store={store} onOpenLevel={onOpenLevel} />
+      {/* 3D 游戏经营模式入口 */}
+      <button
+        onClick={onOpenGame}
+        className="brutal bg-foreground text-background p-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <Gamepad2 className="w-5 h-5 shrink-0" />
+          <div className="min-w-0">
+            <div className="text-sm font-black">3D 经营店铺</div>
+            <div className="text-[11px] mt-0.5 opacity-80">点哪走哪 · 店员骑手 · 昼夜营业</div>
+          </div>
+        </div>
+        <ArrowRight className="w-4 h-4 shrink-0" />
+      </button>
 
       {/* 总进度 */}
       <div className="brutal bg-card p-4">

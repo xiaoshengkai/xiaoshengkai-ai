@@ -1,0 +1,322 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { ArrowLeft, X, Gamepad2, ClipboardList, Lightbulb } from "lucide-react";
+import type { MerchantStore, MerchantLevelId } from "../../lib/types";
+import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
+import { getLevelMeta } from "../../lib/game";
+import { LEVEL_ICONS } from "./level-icons";
+import type { SaveStatus } from "./use-auto-save";
+import StoreScene3D from "./store-scene-3d";
+import { STATUS_META } from "./meta";
+
+interface GameWorkbenchProps {
+  store: MerchantStore;
+  /** 关卡表单抽屉内容（由 workbench 传入，复用 LevelPage/LevelResult/BusinessResult） */
+  drawer: ReactNode;
+  saveStatus: SaveStatus;
+  saveError: string | null;
+  onOpenLevel: (level: MerchantLevelId) => void;
+  onOpenResult: () => void;
+  onCloseDrawer: () => void;
+  onBackToList: () => void;
+  onSwitchForm: () => void;
+  onWebglError: () => void;
+}
+
+function money(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return `¥${Math.round(n).toLocaleString("zh-CN")}`;
+}
+
+/** 设备信息面板数据（纯展示派生） */
+function panelInfo(store: MerchantStore, key: string): { title: string; rows: string[]; jump: FacilityJump } {
+  const scene = deriveStoreScene(store);
+  const loc = store.locations.find((l) => l.selected);
+  const products = store.products;
+  const avgCost = products.length
+    ? products.reduce((s, p) => s + (p.ingredientCost || 0), 0) / products.length
+    : 0;
+  const avgLoss = products.length
+    ? products.reduce((s, p) => s + (p.lossRate || 0), 0) / products.length
+    : 0;
+  const avgPrice = products.length ? products.reduce((s, p) => s + p.price, 0) / products.length : 0;
+  const staffCount = store.staffing.base.reduce((s, m) => s + (m.count || 0), 0);
+  const staffCost = store.staffing.base.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
+
+  switch (key) {
+    case "taskboard":
+      return { title: "任务板", rows: [], jump: "tasks" };
+    case "sign":
+      return {
+        title: "门头招牌",
+        rows: [
+          `店名：${store.profile.name || "未命名"}`,
+          `品类：${store.profile.category || "未设置"}`,
+          `城市：${store.profile.city || "未设置"}`,
+          `状态：${STATUS_META[store.status]?.label ?? "模拟中"}`,
+        ],
+        jump: 1,
+      };
+    case "map":
+      return {
+        title: "选址地图",
+        rows: [
+          `配送半径：${loc?.deliveryRadius ? `${loc.deliveryRadius} km` : "待选址"}`,
+          `年租金：${money(loc?.costs.annualRent)}`,
+          `周边竞店：${loc?.competitorList?.length ?? 0} 家`,
+        ],
+        jump: 2,
+      };
+    case "fridge":
+      return {
+        title: "冰箱",
+        rows: [
+          `在售商品：${products.length} 个`,
+          `平均食材成本：${money(avgCost)}/份`,
+          `平均损耗率：${(avgLoss * 100).toFixed(1)}%`,
+        ],
+        jump: 4,
+      };
+    case "fryer":
+      return {
+        title: "炸炉",
+        rows: [
+          `制作商品：${products.length} 个`,
+          `平均客单价：${money(avgPrice)}`,
+          scene.caps.riders > 0 ? `高峰骑手：约 ${scene.caps.riders} 人` : "订单量待预测",
+        ],
+        jump: 4,
+      };
+    case "stove":
+      return {
+        title: "灶台",
+        rows: [`设备投入：${money(store.costs.oneTime.equipment)}`],
+        jump: 3,
+      };
+    case "schedule":
+      return {
+        title: "排班板",
+        rows: [`基础人员：${staffCount} 人`, `月人工成本：${money(staffCost)}`],
+        jump: 3,
+      };
+    case "sink":
+      return {
+        title: "洗菜池",
+        rows: [`平均损耗率：${(avgLoss * 100).toFixed(1)}%`, "保持食材新鲜，损耗越低利润越稳"],
+        jump: "none",
+      };
+    case "menu":
+      return {
+        title: "菜单台",
+        rows: [
+          `在售商品：${products.length} 个`,
+          `平均客单价：${money(avgPrice)}`,
+          `典型购物篮：${store.baskets.length} 个`,
+        ],
+        jump: 4,
+      };
+    case "terminal":
+      return {
+        title: "接单终端",
+        rows: [
+          `平台扣点：${store.platformRules.commissionRate != null ? `${(store.platformRules.commissionRate * 100).toFixed(1)}%` : "待确认"}`,
+          `活动方案：${store.activities.list.length} 个`,
+          store.platformRules.confirmed ? "规则已确认" : "规则未确认",
+        ],
+        jump: 5,
+      };
+    case "shelf":
+      return {
+        title: "取餐架",
+        rows: [
+          `高峰骑手：${scene.caps.riders} 人`,
+          `月均订单：${store.sales.length ? Math.round(store.sales.reduce((s, p) => s + p.naturalOrders + p.promotionOrders, 0) / store.sales.length) : "待预测"}`,
+        ],
+        jump: 6,
+      };
+    case "lamp":
+      return { title: "吊灯", rows: [], jump: "none" };
+    default:
+      return { title: "设施", rows: [], jump: "none" };
+  }
+}
+
+export default function GameWorkbench({
+  store,
+  drawer,
+  saveStatus,
+  saveError,
+  onOpenLevel,
+  onOpenResult,
+  onCloseDrawer,
+  onBackToList,
+  onSwitchForm,
+  onWebglError,
+}: GameWorkbenchProps) {
+  const [panelKey, setPanelKey] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const scene = deriveStoreScene(store);
+  const drawerOpen = drawer !== null;
+
+  const handleFacility = (key: string) => {
+    if (key === "screen") {
+      onOpenResult();
+      return;
+    }
+    setPanelKey(key);
+  };
+
+  const info = panelKey ? panelInfo(store, panelKey) : null;
+  const saveChip =
+    saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
+
+  return (
+    <div className="relative h-full overflow-hidden">
+      {/* 3D 场景 */}
+      <StoreScene3D
+        store={store}
+        interactive={!drawerOpen && !panelKey}
+        onOpenFacility={handleFacility}
+        onHover={setHover}
+        onWebglError={onWebglError}
+      />
+
+      {/* 顶部 HUD */}
+      <div className="absolute top-0 inset-x-0 z-20 flex items-start justify-between gap-2 p-3 pointer-events-none">
+        <div className="brutal bg-card px-3 py-1.5 pointer-events-auto flex items-center gap-2 max-w-[50%]">
+          <Gamepad2 className="w-4 h-4 shrink-0" />
+          <span className="text-sm font-black font-heading truncate">{store.profile.name || "我的外卖店"}</span>
+          <span className="text-[11px] font-mono text-muted-foreground shrink-0">任务 {scene.growthStage}/6</span>
+          {saveChip && (
+            <span
+              className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${
+                saveStatus === "error" ? "bg-orange-soft" : "bg-lime-soft"
+              }`}
+            >
+              {saveChip}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+          <button onClick={onSwitchForm} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card" title="切换到表单数据模式">
+            <ClipboardList className="w-3.5 h-3.5" /> 表单模式
+          </button>
+          <button onClick={onBackToList} className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card" title="返回店铺列表">
+            <ArrowLeft className="w-3.5 h-3.5" /> 列表
+          </button>
+        </div>
+      </div>
+
+      {/* 悬停设施名 */}
+      {hover && !drawerOpen && !panelKey && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 brutal-chip px-2.5 py-1 text-xs bg-background/90 pointer-events-none">
+          {hover}
+        </div>
+      )}
+
+      {/* 设备信息面板 */}
+      {panelKey && info && (
+        <div className="absolute inset-0 z-30 flex justify-end bg-black/20" onClick={() => setPanelKey(null)}>
+          <div
+            className="brutal bg-card w-full sm:max-w-sm h-full sm:h-auto sm:mt-16 sm:mr-4 p-4 overflow-auto pointer-events-auto sm:max-h-[70vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-base font-black font-heading">{info.title}</h3>
+              <button onClick={() => setPanelKey(null)} className="brutal-btn p-1 bg-card" aria-label="关闭">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* 任务板 = 任务列表 */}
+            {panelKey === "taskboard" ? (
+              <div className="space-y-2">
+                {scene.levels.map((lv) => {
+                  const Icon = LEVEL_ICONS[getLevelMeta(lv.level).icon];
+                  return (
+                    <button
+                      key={lv.level}
+                      onClick={() => {
+                        setPanelKey(null);
+                        onOpenLevel(lv.level);
+                      }}
+                      className="brutal w-full bg-card p-2.5 text-left cursor-pointer flex items-center gap-2.5 hover:bg-muted"
+                    >
+                      <div className={`w-8 h-8 border-2 border-border flex items-center justify-center shrink-0 ${lv.completed ? "bg-lime" : "bg-muted"}`}>
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-mono text-muted-foreground">0{lv.level}</span>
+                          <span className="text-sm font-bold truncate">{lv.name}</span>
+                          {lv.completed && <span className="brutal-chip px-1 py-0 text-[9px] bg-lime-soft">已通关</span>}
+                          {!lv.completed && lv.ready && <span className="brutal-chip px-1 py-0 text-[9px] bg-yellow-soft">可通关</span>}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">{lv.goal}</div>
+                        <div className="text-[10px] font-mono text-muted-foreground">{lv.completedTasks}/{lv.totalTasks} 任务</div>
+                      </div>
+                    </button>
+                  );
+                })}
+                <button
+                  onClick={() => {
+                    setPanelKey(null);
+                    onOpenResult();
+                  }}
+                  disabled={scene.growthStage < 6}
+                  className="brutal-btn w-full px-3 py-2 text-sm font-black bg-foreground text-background disabled:opacity-50"
+                >
+                  经营结算
+                </button>
+              </div>
+            ) : (
+              <>
+                <ul className="space-y-1.5 mb-4">
+                  {info.rows.map((r) => (
+                    <li key={r} className="text-sm text-foreground/90">{r}</li>
+                  ))}
+                </ul>
+                {info.jump !== "none" && info.jump !== "tasks" && (
+                  <button
+                    onClick={() => {
+                      const target = info.jump as MerchantLevelId;
+                      setPanelKey(null);
+                      onOpenLevel(target);
+                    }}
+                    className="brutal-btn w-full px-3 py-2 text-sm font-black bg-primary text-primary-foreground"
+                  >
+                    打开「{getLevelMeta(info.jump as MerchantLevelId).name}」表单
+                  </button>
+                )}
+                {panelKey === "lamp" && (
+                  <div className="text-sm text-muted-foreground flex items-center gap-2">
+                    <Lightbulb className="w-4 h-4" /> 点击吊灯已切换店内灯光
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 关卡表单抽屉（复用现有 LevelPage / BusinessResult） */}
+      {drawer && (
+        <div className="absolute inset-0 z-40 flex justify-end bg-black/30" onClick={onCloseDrawer}>
+          <div
+            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(560px,92vw)] h-full overflow-auto pointer-events-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 bg-card border-b-2 border-border px-3 py-2 flex items-center justify-between">
+              <span className="text-xs font-mono text-muted-foreground">3D 店铺 · 表单</span>
+              <button onClick={onCloseDrawer} className="brutal-btn p-1 bg-card" aria-label="关闭表单，返回店铺">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-1">{drawer}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

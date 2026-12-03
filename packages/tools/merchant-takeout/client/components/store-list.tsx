@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Trash2, Store, MapPin, LineChart } from "lucide-react";
+import { ArrowRight, Trash2, Store, MapPin, LineChart, Gamepad2 } from "lucide-react";
 import type { MerchantStore } from "../../lib/types";
 import { getEffectiveCompletedLevels, LEVELS } from "../../lib/game";
 import { STATUS_META } from "./meta";
@@ -8,6 +8,7 @@ import { STATUS_META } from "./meta";
 interface StoreListProps {
   stores: MerchantStore[];
   onOpen: (id: string) => void;
+  onOpenGame: (id: string) => void;
   onDelete: (id: string) => void;
   onCreate: () => void;
 }
@@ -26,7 +27,7 @@ const STEPS = [
   { icon: LineChart, label: "利润沙盘" },
 ] as const;
 
-export default function StoreList({ stores, onOpen, onDelete, onCreate }: StoreListProps) {
+export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCreate }: StoreListProps) {
   if (stores.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full py-10">
@@ -118,10 +119,16 @@ export default function StoreList({ stores, onOpen, onDelete, onCreate }: StoreL
                   <span className="text-[10px] text-muted-foreground/70 font-mono">下一关：{next}</span>
                 </div>
                 <button
+                  onClick={() => onOpenGame(store.id)}
+                  className="brutal-btn bg-primary text-primary-foreground px-2.5 py-0.5 text-xs font-black inline-flex items-center gap-1"
+                >
+                  <Gamepad2 className="w-3 h-3" /> 3D 经营
+                </button>
+                <button
                   onClick={() => onOpen(store.id)}
                   className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
                 >
-                  进入闯关地图 <ArrowRight className="w-3 h-3" />
+                  表单模式 <ArrowRight className="w-3 h-3" />
                 </button>
                 <button
                   onClick={() => onDelete(store.id)}

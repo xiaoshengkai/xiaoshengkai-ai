@@ -89,6 +89,7 @@ export default function MerchantTakeoutPage() {
           <StoreList
             stores={stores}
             onOpen={(id) => router.push(`/tools/merchant-takeout/${id}`)}
+            onOpenGame={(id) => router.push(`/tools/merchant-takeout/${id}?view=game`)}
             onDelete={setDeleteId}
             onCreate={() => setCreateOpen(true)}
           />

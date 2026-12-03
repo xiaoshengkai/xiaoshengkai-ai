@@ -7,6 +7,10 @@ import {
   ALL_OBSTACLES,
   WALLS,
   SPAWN,
+  DOOR_TOILET,
+  DOOR_WAREHOUSE,
+  doorEndpoint,
+  doorYaw,
   RIDER_STOOLS,
   RIDER_STAND,
   RIDER_ROUTE,
@@ -282,4 +286,40 @@ test("点击目标钳制到可行走边界", () => {
   assert.ok(t.x <= 4.4 && t.z >= -8.9, `钳制后 (${t.x},${t.z}) 应在边界内`);
   const t2 = clampWalkTarget({ x: 0, z: 5 });
   assert.deepEqual(t2, { x: 0, z: 5 }, "界内目标不变");
+});
+
+
+/* ── 门几何 v5 ── */
+
+test("厕所门几何：闭合覆盖门洞，打开进厕所内部", () => {
+  const closed = doorEndpoint(DOOR_TOILET, false);
+  assert.ok(Math.abs(closed.x - (-0.3)) < 1e-9 && Math.abs(closed.z - (-6.4)) < 1e-9, "闭合末端应到洞右缘 -0.3");
+  const opened = doorEndpoint(DOOR_TOILET, true);
+  assert.ok(Math.abs(opened.x - (-1.7)) < 1e-9 && Math.abs(opened.z - (-7.8)) < 1e-9, "打开末端应进厕所内部 z-7.8");
+});
+
+test("仓库门几何：闭合覆盖门洞，打开进仓库内部", () => {
+  const closed = doorEndpoint(DOOR_WAREHOUSE, false);
+  assert.ok(Math.abs(closed.x - 1.9) < 1e-9 && Math.abs(closed.z - 2.9) < 1e-9, "闭合末端应到洞后缘 z2.9");
+  const opened = doorEndpoint(DOOR_WAREHOUSE, true);
+  assert.ok(Math.abs(opened.x - 3.3) < 1e-9 && Math.abs(opened.z - 4.3) < 1e-9, "打开末端应进仓库内部 x3.3");
+});
+
+test("门闭合障碍正确覆盖门洞（关门时不可穿）", () => {
+  const blocked = buildBlockedCells([DOOR_TOILET.closedBlock, DOOR_WAREHOUSE.closedBlock]);
+  const tCell = worldToCell({ x: -1.0, z: -6.4 }); // 厕所门洞中点
+  assert.ok(blocked.has(tCell.cx + "," + tCell.cz), "厕所门洞应被关闭门板阻挡");
+  const wCell = worldToCell({ x: 1.9, z: 3.6 }); // 仓库门洞中点
+  assert.ok(blocked.has(wCell.cx + "," + wCell.cz), "仓库门洞应被关闭门板阻挡");
+});
+
+test("门 yaw：闭合方向向量与 openDir 相差 90°", () => {
+  const tc = doorYaw(DOOR_TOILET, false);
+  const to = doorYaw(DOOR_TOILET, true);
+  const diff = Math.abs(((to - tc) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+  assert.ok(Math.abs(diff - Math.PI / 2) < 1e-9, "厕所门开合方向应相差 90°");
+  const wc = doorYaw(DOOR_WAREHOUSE, false);
+  const wo = doorYaw(DOOR_WAREHOUSE, true);
+  const diff2 = Math.abs(((wo - wc) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+  assert.ok(Math.abs(diff2 - Math.PI / 2) < 1e-9, "仓库门开合方向应相差 90°");
 });

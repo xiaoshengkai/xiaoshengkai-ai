@@ -25,7 +25,7 @@ export type FacilityJump = MerchantLevelId | "result" | "tasks" | "none";
 /** 场景内直接交互（不弹面板）：浇水/喂猫/落座/擦桌/开关灯/开关门 */
 export type FacilityAction = "water" | "feed" | "sit" | "wipe" | "toggle-light" | "toggle-door";
 
-/** 可开关门定义（铰链位置 + 闭合障碍矩形 + 玩家操作锚点） */
+/** 可开关门定义（方向向量驱动，杜绝轴推导歧义） */
 export interface DoorDef {
   key: string;
   label: string;
@@ -33,37 +33,53 @@ export interface DoorDef {
   hinge: Vec2;
   /** 门板宽（沿门洞方向） */
   width: number;
-  /** 闭合时门板沿洞向的轴："x" = 沿 x / "z" = 沿 z */
-  axis: "x" | "z";
+  /** 闭合方向单位向量：闭合时门板从铰链指向此方向 */
+  closedDir: Vec2;
+  /** 打开方向单位向量：开门后门板从铰链指向此方向（= closedDir 旋转 ±90°，指向房间内部） */
+  openDir: Vec2;
   /** 关闭状态寻路障碍矩形 */
   closedBlock: RectObstacle;
   /** 点击门走到此站位 */
   anchor: Vec2;
 }
 
-/** 厕所门（洞 x -1.7..-0.3，z=-6.4，沿 x 开合） */
+/** 厕所门（洞 x -1.7..-0.3，z=-6.4）：闭合向 +x 覆盖洞，打开向 -z 进厕所内部 */
 export const DOOR_TOILET: DoorDef = {
   key: "toilet-door",
   label: "厕所门",
   hinge: { x: -1.7, z: -6.4 },
   width: 1.4,
-  axis: "x",
+  closedDir: { x: 1, z: 0 },
+  openDir: { x: 0, z: -1 },
   closedBlock: { x: -1.0, z: -6.4, w: 1.4, d: 0.24 },
   anchor: { x: -1.0, z: -5.9 },
 };
 
-/** 仓库门（洞 z 2.9..4.3，x=1.9，沿 z 开合） */
+/** 仓库门（洞 z 2.9..4.3，x=1.9）：铰链前端 z=4.3，闭合向 -z 覆盖洞，打开向 +x 进仓库内部 */
 export const DOOR_WAREHOUSE: DoorDef = {
   key: "warehouse-door",
   label: "仓库门",
   hinge: { x: 1.9, z: 4.3 },
   width: 1.4,
-  axis: "z",
+  closedDir: { x: 0, z: -1 },
+  openDir: { x: 1, z: 0 },
   closedBlock: { x: 1.9, z: 3.6, w: 0.24, d: 1.4 },
   anchor: { x: 1.4, z: 3.6 },
 };
 
 export const DOORS: DoorDef[] = [DOOR_TOILET, DOOR_WAREHOUSE];
+
+/** 门板末端点（闭合/打开状态） */
+export function doorEndpoint(def: DoorDef, open: boolean): Vec2 {
+  const dir = open ? def.openDir : def.closedDir;
+  return { x: def.hinge.x + dir.x * def.width, z: def.hinge.z + dir.z * def.width };
+}
+
+/** 门板基础 yaw（three.js Y 轴旋转：本地 +X → (cosθ,0,-sinθ)；对准 dir 即 atan2(-dz,dx)） */
+export function doorYaw(def: DoorDef, open: boolean): number {
+  const dir = open ? def.openDir : def.closedDir;
+  return Math.atan2(-dir.z, dir.x);
+}
 
 export interface FacilityDef {
   key: string;

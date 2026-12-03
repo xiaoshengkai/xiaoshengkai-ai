@@ -7,6 +7,7 @@ import {
   ALL_OBSTACLES,
   COOK_STATIONS,
   DOORS,
+  doorYaw,
   EXPEDITOR_WPS,
   FACILITIES,
   HALL_PASS,
@@ -138,8 +139,10 @@ interface DoorState {
   open: boolean;
   /** 手动固定状态（点击后保持），null = 回到自动模式 */
   pinned: boolean | null;
-  /** 当前角度（0=关，π/2=开） */
-  angle: number;
+  /** 当前开合旋转量（0=闭合 …1=全开，乘 π/2） */
+  t: number;
+  /** 开门旋转符号（+1 / -1，由 closedDir→openDir 的旋转方向决定） */
+  swingSign: number;
 }
 
 interface Engine {
@@ -497,14 +500,20 @@ export default function StoreScene3D({
     registerStatic("window", windowHit);
     registerStatic("parking", parkingHit);
 
-    // 铰链门（厕所 / 仓库）：默认闭合
+    const engine_staticDoorClickables: THREE.Object3D[] = [];
+    // 铰链门（厕所 / 仓库）：默认闭合；baseYaw 对准闭合方向
     const doorStates: DoorState[] = [];
     for (const def of DOORS) {
-      const { group, pivot } = P.buildHingedDoor(def.width, def.axis);
+      // closedDir → openDir 的 pivot 旋转符号（叉积；Y 轴旋转右手系下与直觉相反）
+      const cross = def.closedDir.x * def.openDir.z - def.closedDir.z * def.openDir.x;
+      const swingSign = cross < 0 ? -1 : 1;
+      const baseYaw = doorYaw(def, false);
+      const { group, pivot } = P.buildHingedDoor(def.width, baseYaw);
       group.position.set(def.hinge.x, 0, def.hinge.z);
       scene.add(group);
       registerStatic(def.key, group);
-      doorStates.push({ def, pivot, open: false, pinned: null, angle: 0 });
+      doorStates.push({ def, pivot, open: false, pinned: null, t: 0, swingSign });
+      engine_staticDoorClickables.push(group);
     }
 
     // 玩家
@@ -539,6 +548,7 @@ export default function StoreScene3D({
         toiletGroup, warehouseGroup, dining.group, ...stools,
         ...plants.map((pl) => pl.group), cat.group,
         ...lampGroups, windowHit, parkingHit,
+        ...engine_staticDoorClickables,
       ],
       blockers: [wallGroup, roof],
       dynamics,
@@ -585,9 +595,9 @@ export default function StoreScene3D({
       stats: { making: 0, packing: 0, waitingPickup: 0, riders: 0 },
       dynSig: null,
       staffCount: -1,
-      fullBlocked: buildBlockedCells(),
-      hallBlocked: buildBlockedCells([KITCHEN_DOOR_SEAL]),
-      kitchenBlocked: buildBlockedCells([KITCHEN_DOOR_SEAL]),
+      fullBlocked: buildBlockedCells(DOORS.map((d) => d.closedBlock)),
+      hallBlocked: buildBlockedCells([...DOORS.map((d) => d.closedBlock), KITCHEN_DOOR_SEAL]),
+      kitchenBlocked: buildBlockedCells([...DOORS.map((d) => d.closedBlock), KITCHEN_DOOR_SEAL]),
       doors: doorStates,
     };
     engine.clickables = [...engine.staticClickables];
@@ -620,16 +630,24 @@ export default function StoreScene3D({
     };
 
     /* ── 门：开关 + 寻路障碍联动（setDoor 存 engine 供 onArrive 调用） ── */
+    /** 角色是否站在门板扫掠区内（铰链→末端线段附近 0.35） */
     const doorBlockedByActor = (def: (typeof DOORS)[number]): boolean => {
-      const p = controllerRef.current.pos;
-      const b = def.closedBlock;
-      const near = Math.abs(p.x - b.x) <= b.w / 2 + 0.4 && Math.abs(p.z - b.z) <= b.d / 2 + 0.4;
-      if (near) return true;
-      for (const n of engine.staffs) {
-        if (Math.abs(n.pos.x - b.x) <= b.w / 2 + 0.4 && Math.abs(n.pos.z - b.z) <= b.d / 2 + 0.4) return true;
-      }
-      for (const r of engine.riders) {
-        if (Math.abs(r.pos.x - b.x) <= b.w / 2 + 0.4 && Math.abs(r.pos.z - b.z) <= b.d / 2 + 0.4) return true;
+      const R = 0.35;
+      const pts: Vec2[] = [controllerRef.current.pos];
+      for (const n of engine.staffs) pts.push(n.pos);
+      for (const r of engine.riders) pts.push(r.pos);
+      for (const p of pts) {
+        // 点到铰链→末端（闭合线段）距离
+        const ex = def.hinge.x + def.closedDir.x * def.width;
+        const ez = def.hinge.z + def.closedDir.z * def.width;
+        const vx = ex - def.hinge.x;
+        const vz = ez - def.hinge.z;
+        const len2 = vx * vx + vz * vz || 1e-6;
+        let tt = ((p.x - def.hinge.x) * vx + (p.z - def.hinge.z) * vz) / len2;
+        tt = Math.max(0, Math.min(1, tt));
+        const cx = def.hinge.x + vx * tt;
+        const cz = def.hinge.z + vz * tt;
+        if (Math.hypot(p.x - cx, p.z - cz) <= R) return true;
       }
       return false;
     };
@@ -639,6 +657,7 @@ export default function StoreScene3D({
       engine.hallBlocked = buildBlockedCells([...closed, KITCHEN_DOOR_SEAL]);
       engine.kitchenBlocked = buildBlockedCells([...closed, KITCHEN_DOOR_SEAL]);
     };
+    void rebuildBlockedMaps;
     const setDoor = (door: DoorState, open: boolean): boolean => {
       if (open === door.open) return true;
       if (!open && doorBlockedByActor(door.def)) return false; // 有人站在门洞内，禁止关门
@@ -659,12 +678,12 @@ export default function StoreScene3D({
           const want = autoNear(d.def);
           if (want !== d.open) setDoor(d, want);
         }
-        // 动画插值
-        const target = d.open ? Math.PI / 2 : 0;
+        // 动画插值（t: 0=闭合 …1=全开）
+        const target = d.open ? 1 : 0;
         const speed = engine.reduced ? 1 : Math.min(1, dt * 9);
-        d.angle += (target - d.angle) * speed;
-        if (Math.abs(target - d.angle) < 0.01) d.angle = target;
-        d.pivot.rotation.y = -d.angle;
+        d.t += (target - d.t) * speed;
+        if (Math.abs(target - d.t) < 0.01) d.t = target;
+        d.pivot.rotation.y = -d.swingSign * d.t * (Math.PI / 2);
       }
     };
     const mapFor = (m: NpcMap): Set<string> =>
@@ -1375,21 +1394,13 @@ export default function StoreScene3D({
         return;
       }
       if (pending === "toggle-door") {
-        const pos = controllerRef.current.pos;
-        let best: DoorState | null = null;
-        let bestD = Infinity;
+        const setDoorFn = (eng as unknown as { setDoor?: (door: DoorState, open: boolean) => boolean }).setDoor;
+        if (!setDoorFn) return;
+        // 点击意图：pinned 相反状态（点关门=固定关；点开门=固定开）
         for (const d of eng.doors) {
-          const dist = Math.hypot(d.def.anchor.x - pos.x, d.def.anchor.z - pos.z);
-          if (dist < bestD) {
-            bestD = dist;
-            best = d;
-          }
-        }
-        if (best) {
-          const setDoorFn = (eng as unknown as { setDoor?: (door: DoorState, open: boolean) => boolean }).setDoor;
-          const want = !best.open;
-          if (setDoorFn && setDoorFn(best, want)) {
-            best.pinned = want;
+          const want = d.pinned === null ? !d.open : !d.pinned;
+          if (setDoorFn(d, want)) {
+            d.pinned = want;
           }
         }
         return;

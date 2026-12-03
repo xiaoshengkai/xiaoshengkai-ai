@@ -638,23 +638,20 @@ export function buildSign(name: string): { group: THREE.Group; faceMat: THREE.Me
 
 /* ── 房间 ── */
 
-/** 铰链门（门框 + hingePivot + 门板；默认闭合，doorPivot.rotation.y 控制开合） */
-export function buildHingedDoor(width: number, axis: "x" | "z"): { group: THREE.Group; pivot: THREE.Group } {
+/**
+ * 铰链门：门板沿本地 +X 展开（铰链在原点），厚度沿 z。
+ * group.rotation.y = baseYaw 对准闭合方向；pivot.rotation.y = swing 控制开合。
+ * 门把手放在铰链远端。
+ */
+export function buildHingedDoor(width: number, baseYaw: number): { group: THREE.Group; pivot: THREE.Group } {
   const g = new THREE.Group();
   const pivot = new THREE.Group();
-  // 门板：沿洞向 width 宽、2.15 高、0.09 厚；局部朝 z 轴，铰链在原点
-  const panel = box(0.09, 2.15, width, lam(PALETTE.woodDark), 0, 1.08, width / 2);
+  const panel = box(width, 2.15, 0.09, lam(PALETTE.woodDark), width / 2, 1.08, 0);
   pivot.add(panel);
-  // 门把手（正面外侧）
-  pivot.add(box(0.05, 0.28, 0.05, lam(PALETTE.brand), 0.08, 1.05, width - 0.22));
+  // 把手：铰链远端、正面（z+ 侧）
+  pivot.add(box(0.05, 0.28, 0.05, lam(PALETTE.brand), width - 0.15, 1.05, 0.09));
   g.add(pivot);
-  if (axis === "z") {
-    // 洞沿 z：门板展开在 z 向（默认已正确），铰链 x 朝向不变
-    g.rotation.y = 0;
-  } else {
-    // 洞沿 x：整组旋转 90°，让门板展开方向对准 x
-    g.rotation.y = -Math.PI / 2;
-  }
+  g.rotation.y = baseYaw;
   return { group: g, pivot };
 }
 

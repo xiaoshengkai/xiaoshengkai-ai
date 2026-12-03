@@ -179,7 +179,7 @@ interface Engine {
   nextOrderId: number;
   hemi: THREE.HemisphereLight;
   sun: THREE.DirectionalLight;
-  interior: THREE.PointLight;
+  interiorLights: THREE.PointLight[];
   lampMats: THREE.MeshLambertMaterial[];
   streetLampMats: THREE.MeshLambertMaterial[];
   shopWindowMats: THREE.MeshLambertMaterial[];
@@ -399,9 +399,13 @@ export default function StoreScene3D({
     sun.shadow.bias = -0.0004;
     sun.position.set(8, 20, 8);
     scene.add(sun);
-    const interiorLight = new THREE.PointLight(0xffd9a0, 0, 16, 1.8);
-    interiorLight.position.set(0, 3, 2.5);
-    scene.add(interiorLight);
+    // 两盏吊灯各自的点光源（位置跟随灯泡世界坐标，不用中心单光源）
+    const kitchenLampLight = new THREE.PointLight(0xfff3d6, 0, 8, 1.6);
+    kitchenLampLight.position.set(0, P.WALL_H - 1.1, -2.5);
+    scene.add(kitchenLampLight);
+    const hallLampLight = new THREE.PointLight(0xffd9a0, 0, 8, 1.6);
+    hallLampLight.position.set(0, P.WALL_H - 1.1, 6.5);
+    scene.add(hallLampLight);
 
     // 地面 / 墙体 / 屋顶
     const { floorHall, floorKitchen, street, outside } = P.buildFloors();
@@ -605,7 +609,7 @@ export default function StoreScene3D({
       nextOrderId: 1,
       hemi,
       sun,
-      interior: interiorLight,
+      interiorLights: [kitchenLampLight, hallLampLight],
       lampMats,
       streetLampMats,
       shopWindowMats,
@@ -767,9 +771,9 @@ export default function StoreScene3D({
           if (!engine.cat.active) return null;
           const catName = storeRef.current.sceneProgress?.cat?.name;
           const name = typeof catName === "string" && catName ? catName : "流浪猫";
-          if (engine.cat.state === "eat") return `\${name} · 正在吃饭`;
-          if (engine.cat.state === "lie") return `\${name} · 在休息`;
-          return `\${name} · 点击喂食`;
+          if (engine.cat.state === "eat") return `${name} · 正在吃饭`;
+          if (engine.cat.state === "lie") return `${name} · 在休息`;
+          return `${name} · 点击喂食`;
         }
         case "plant":
         case "plant2": {
@@ -1651,7 +1655,8 @@ export default function StoreScene3D({
             }));
           }
         } else if (eng.cat.active) {
-          onHoverRef.current?.(eng.cat.state === "eat" ? "猫正在吃饭…" : "猫在休息，稍后再喂");
+          const cname = typeof storeRef.current.sceneProgress?.cat?.name === "string" ? storeRef.current.sceneProgress.cat.name : "";
+          onHoverRef.current?.(eng.cat.state === "eat" ? `${cname || "猫"}正在吃饭…` : `${cname || "猫"}在休息，稍后再喂`);
         } else {
           onHoverRef.current?.("猫不在附近");
         }
@@ -1830,7 +1835,7 @@ export default function StoreScene3D({
       eng.sun.position.copy(d.sunPos);
       const lampOn = eng.lightsOverride ?? (isOpen && d.glow > 0.45);
       const nightLampOn = d.glow > 0.45;
-      eng.interior.intensity = lampOn ? 20 : 0;
+      for (const l of eng.interiorLights) l.intensity = lampOn ? 14 : 0;
       for (const m of eng.lampMats) m.emissiveIntensity = lampOn ? 1.1 : 0;
       // 打烊时门头保留弱光（非全灭）
       if (eng.signMat) eng.signMat.emissiveIntensity = isOpen ? 0.55 + d.glow * 1.35 : 0.25 + d.glow * 0.5;

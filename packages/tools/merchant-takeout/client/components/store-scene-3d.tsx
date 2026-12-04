@@ -917,8 +917,9 @@ export default function StoreScene3D({
         } else if (npcRole) {
           label = npcRole;
         } else if (shop) {
-          const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "餐饮";
-          label = `${shop.name}（${shortCat}）· 约 ${shop.distanceM} 米`;
+          const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "商铺";
+          const addr = shop.address ? ` · ${shop.address.slice(0, 24)}` : "";
+          label = `${shop.name}（${shortCat}）${addr} · 约 ${shop.distanceM} 米`;
         }
       }
       renderer.domElement.style.cursor = label ? "pointer" : "default";

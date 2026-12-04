@@ -9,6 +9,8 @@
 import * as THREE from "three";
 import type { RectObstacle } from "../../lib/store-scene";
 import type { AudienceBucket } from "../../lib/types";
+import type { NeighborhoodKind, NeighborhoodShop } from "../../lib/neighborhood";
+import { NEIGHBORHOOD_KIND_LABELS } from "../../lib/neighborhood";
 
 export const WALL_H = 3.4;
 
@@ -1161,14 +1163,74 @@ export function buildNeighborhoodGround(): THREE.Mesh {
 
 const NEIGHBORHOOD_BODY_COLORS = [0xd9c3a5, 0xc98d6b, 0xa8b5c2, 0xb5c9a8, 0xd4b483, 0xcab8d0];
 
-/** 附近真实餐饮店铺：低多边形小店 + 真实店名招牌（视觉截断，完整信息悬停可见），前脸朝向店铺中心 */
-export function buildNeighborhoodShop(shop: {
-  name: string;
-  category: string;
-  distanceM: number;
-  sceneX: number;
-  sceneZ: number;
-}): { group: THREE.Group; windowMat: THREE.MeshLambertMaterial } {
+/** 商铺类型视觉：雨棚色 + 门头文字色 */
+const KIND_ACCENT: Record<NeighborhoodKind, { awning: number; signColor: string }> = {
+  food: { awning: 0xe07a4a, signColor: "#ffd34d" },
+  retail: { awning: 0x2f6fd4, signColor: "#ffe27a" },
+  beauty: { awning: 0xc96a68, signColor: "#ff9db0" },
+  health: { awning: 0x2f8b5a, signColor: "#9de8bd" },
+  service: { awning: 0x2f8b9e, signColor: "#a3e6f0" },
+  "pet-flower-stationery": { awning: 0x5aa85a, signColor: "#c8f0b0" },
+  finance: { awning: 0x1c2f5a, signColor: "#a3c0f0" },
+};
+
+/** 自适应门头贴图：真实店名单行优先 → 两行 → 缩字号 → 极端长名截断；第二行小字显示类型 */
+function makeStorefrontSignTex(shop: NeighborhoodShop): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = "#241c12";
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const name = (shop.name || "商铺").trim() || "商铺";
+  const font = (px: number) => `900 ${px}px "Plus Jakarta Sans", "PingFang SC", sans-serif`;
+
+  // 单行优先
+  let lines: string[] = [name];
+  let fontPx = 84;
+  ctx.font = font(fontPx);
+  if (ctx.measureText(name).width > w * 0.86 && name.length > 1) {
+    // 两行：从中间断开
+    const mid = Math.ceil(name.length / 2);
+    lines = [name.slice(0, mid), name.slice(mid)];
+    fontPx = 56;
+    ctx.font = font(fontPx);
+    let guard = 0;
+    while (guard++ < 24 && lines.some((l) => ctx.measureText(l).width > w * 0.86) && fontPx > 24) {
+      fontPx -= 4;
+      ctx.font = font(fontPx);
+    }
+    // 两行仍放不下：极端长名单行截断
+    if (lines.some((l) => ctx.measureText(l).width > w * 0.86)) {
+      lines = [name.length > 20 ? `${name.slice(0, 20)}…` : name];
+      fontPx = 44;
+      ctx.font = font(fontPx);
+    }
+  }
+
+  ctx.fillStyle = KIND_ACCENT[shop.kind]?.signColor ?? "#ffd34d";
+  const areaTop = 14;
+  const areaH = lines.length === 1 ? 128 : 168;
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, areaTop + (areaH / (lines.length + 1)) * (i + 1)));
+
+  // 第二行小字：类型 · 细分类
+  const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "";
+  const typeLine = `${NEIGHBORHOOD_KIND_LABELS[shop.kind] ?? "商铺"}${shortCat ? ` · ${shortCat}` : ""}`.slice(0, 24);
+  ctx.fillStyle = "#c9b98a";
+  ctx.font = '700 30px "JetBrains Mono", "PingFang SC", monospace';
+  ctx.fillText(typeLine, w / 2, h - 32);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** 附近真实临街商铺：低多边形小店 + 真实店名自适应门头 + 类型视觉标识；前脸朝向店铺中心 */
+export function buildNeighborhoodShop(shop: NeighborhoodShop): { group: THREE.Group; windowMat: THREE.MeshLambertMaterial } {
   const group = new THREE.Group();
   const hash = [...shop.name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) & 0xffff, 7);
   const bodyColor = NEIGHBORHOOD_BODY_COLORS[hash % NEIGHBORHOOD_BODY_COLORS.length];
@@ -1181,18 +1243,50 @@ export function buildNeighborhoodShop(shop: {
     group.add(win);
   }
   group.add(box(1.0, 1.8, 0.08, lam(0x5b4a33), 1.6, 0.9, -2.03)); // 门
-  // 立柱招牌：店名（>10 字截断）+ 距离与品类
-  const displayName = shop.name.length > 10 ? `${shop.name.slice(0, 10)}…` : shop.name;
-  const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "餐饮";
-  const tex = makeTextTexture({ bg: "#241c12", color: "#ffe9b8", lines: [displayName, `${shop.distanceM}m · ${shortCat.slice(0, 8)}`] });
+  // 类型雨棚（前脸）
+  const accent = KIND_ACCENT[shop.kind] ?? KIND_ACCENT.food;
+  group.add(box(4.6, 0.18, 0.9, lam(accent.awning), 0, 2.5, -2.5));
+
+  // 类型专属标识（纯视觉，不虚构经营数据）
+  if (shop.kind === "beauty") {
+    // 理发转灯：白柱 + 红蓝条纹
+    const pole = cyl(0.14, 1.0, lam(PALETTE.white), 2.5, 2.2, -2.3);
+    pole.castShadow = false;
+    group.add(pole);
+    group.add(box(0.3, 0.14, 0.3, lam(0xd94a4a), 2.5, 2.4, -2.3));
+    group.add(box(0.3, 0.14, 0.3, lam(0x2f6fd4), 2.5, 2.1, -2.3));
+  } else if (shop.kind === "health") {
+    // 绿色十字
+    group.add(box(0.72, 0.2, 0.06, lam(0x2f8b5a), -0.7, 2.5, -2.92));
+    group.add(box(0.2, 0.72, 0.06, lam(0x2f8b5a), -0.7, 2.5, -2.92));
+  } else if (shop.kind === "finance") {
+    // ATM 小牌（青色发光窗）
+    const atmMat = lam(0x9fd8f2, { emissive: 0x5ab8e8, emissiveIntensity: 0.8 });
+    const atm = box(0.5, 0.4, 0.06, atmMat, 2.5, 1.6, -2.92);
+    atm.castShadow = false;
+    group.add(atm);
+  } else if (shop.kind === "pet-flower-stationery") {
+    // 门口小花（红/黄小球 + 茎）
+    for (const [fx, color] of [[-0.5, 0xe05a5a], [0.1, 0xf0c04a], [0.7, 0xe07ab0]] as Array<[number, number]>) {
+      const stem = cyl(0.03, 0.5, lam(0x4e9e5a), fx + 0.9, 0.25, -2.4);
+      stem.castShadow = false;
+      group.add(stem);
+      const flower = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), lam(color));
+      flower.position.set(fx + 0.9, 0.55, -2.4);
+      group.add(flower);
+    }
+  }
+
+  // 立柱招牌：自适应真实店名 + 类型小字（距离/地址在悬停里）
+  const tex = makeStorefrontSignTex(shop);
   const faceMat = lam(0xf0e6d0, { map: tex, emissive: 0xffc870, emissiveMap: tex, emissiveIntensity: 0.3 });
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.05), faceMat);
-  face.position.set(0, 3.7, -2.31);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.6), faceMat);
+  face.position.set(0, 3.85, -2.31);
   face.castShadow = false;
   group.add(face);
-  group.add(box(4.5, 1.2, 0.12, lam(0x241c12), 0, 3.7, -2.25)); // 招牌底板
-  group.add(box(0.12, 0.6, 0.12, lam(0x1c1917), -1.8, 3.4, -2.25));
-  group.add(box(0.12, 0.6, 0.12, lam(0x1c1917), 1.8, 3.4, -2.25));
+  group.add(box(4.5, 1.85, 0.12, lam(0x241c12), 0, 3.85, -2.25)); // 招牌底板
+  group.add(box(0.12, 1.0, 0.12, lam(0x1c1917), -1.8, 3.35, -2.25));
+  group.add(box(0.12, 1.0, 0.12, lam(0x1c1917), 1.8, 3.35, -2.25));
   group.position.set(shop.sceneX, 0, shop.sceneZ);
   group.rotation.y = Math.atan2(shop.sceneX, shop.sceneZ);
   return { group, windowMat };

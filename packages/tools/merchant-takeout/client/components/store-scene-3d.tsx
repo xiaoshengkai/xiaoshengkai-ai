@@ -129,16 +129,19 @@ interface RiderNpc {
   parkedScooter: THREE.Group | null;
 }
 
-/** 街区路人（沿 SIDEWALK_ROUTES 往返；被点击/聊天时暂停） */
+/** 街区路人（走完一条人行道直接消失，随机路线/方向再次出现；被点击/聊天时暂停） */
 interface WalkerNpcState {
   npc: StreetNpc;
   parts: P.CharacterParts;
   pos: Vec2;
+  /** 本次行走的路线（可为反转副本，重生时随机重选） */
+  route: Vec2[];
   /** 当前目标路点下标 */
   wpIdx: number;
-  /** 往返方向（1=正向，-1=反向） */
-  dir: 1 | -1;
   speed: number;
+  /** walking → gone（走完直接消失，等待重生）→ walking */
+  phase: "walking" | "gone";
+  nextSpawnAt: number;
 }
 
 interface PlantState {
@@ -238,6 +241,8 @@ interface Engine {
   neighborhood: THREE.Group;
   neighborhoodGround: THREE.Mesh;
   defaultFarShops: THREE.Object3D[];
+  /** 仅真实街区加载时显示的远景（挂街区大地面，降级时悬空故隐藏） */
+  neighborhoodOnlyScenery: THREE.Object3D[];
   neighborhoodSig: string | null;
   neighborhoodGlowMats: THREE.MeshLambertMaterial[];
   /** 街区路人（组 + 状态列表；签名驱动按需重建） */
@@ -341,9 +346,9 @@ function walkStep(pos: Vec2, target: Vec2, speed: number, dt: number): { pos: Ve
   return { pos: { x: pos.x + (dx / d) * step, z: pos.z + (dz / d) * step }, arrived: step >= d };
 }
 
-/** 按 phase（0..1）落位到路线某点，返回位置与下一步目标（路人初始相位） */
-function poseOnRoute(route: Vec2[], phase: number): { pos: Vec2; wpIdx: number; dir: 1 | -1 } {
-  if (route.length < 2) return { pos: { ...(route[0] ?? { x: 0, z: 10.5 }) }, wpIdx: 0, dir: 1 };
+/** 按 phase（0..1）落位到路线某点，返回位置与下一目标路点（路人初始相位） */
+function poseOnRoute(route: Vec2[], phase: number): { pos: Vec2; wpIdx: number } {
+  if (route.length < 2) return { pos: { ...(route[0] ?? { x: 0, z: 10.5 }) }, wpIdx: 0 };
   let total = 0;
   const segs: number[] = [];
   for (let i = 1; i < route.length; i++) {
@@ -358,12 +363,11 @@ function poseOnRoute(route: Vec2[], phase: number): { pos: Vec2; wpIdx: number; 
       return {
         pos: { x: route[i].x + (route[i + 1].x - route[i].x) * t, z: route[i].z + (route[i + 1].z - route[i].z) * t },
         wpIdx: i + 1,
-        dir: 1,
       };
     }
     dist -= segs[i];
   }
-  return { pos: { ...route[route.length - 1] }, wpIdx: route.length - 1, dir: -1 };
+  return { pos: { ...route[route.length - 1] }, wpIdx: route.length - 1 };
 }
 
 export default function StoreScene3D({
@@ -457,13 +461,13 @@ export default function StoreScene3D({
     const sun = new THREE.DirectionalLight(0xfff4e0, 1.1);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    // 覆盖压缩街区环带（半径 ≤34 + 建筑进深）
-    sun.shadow.camera.left = -40;
-    sun.shadow.camera.right = 40;
-    sun.shadow.camera.top = 44;
-    sun.shadow.camera.bottom = -44;
+    // 覆盖压缩街区环带（半径 ≤48 + 建筑进深）
+    sun.shadow.camera.left = -56;
+    sun.shadow.camera.right = 56;
+    sun.shadow.camera.top = 60;
+    sun.shadow.camera.bottom = -60;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 100;
+    sun.shadow.camera.far = 110;
     sun.shadow.bias = -0.0004;
     sun.position.set(8, 20, 8);
     scene.add(sun);
@@ -484,6 +488,10 @@ export default function StoreScene3D({
     const defaultFarShops: THREE.Object3D[] = [];
     outside.children.forEach((o) => {
       if (o.userData?.defaultFarShop) defaultFarShops.push(o);
+    });
+    const neighborhoodOnlyScenery: THREE.Object3D[] = [];
+    outside.children.forEach((o) => {
+      if (o.userData?.neighborhoodOnly) neighborhoodOnlyScenery.push(o);
     });
     const neighborhoodGround = P.buildNeighborhoodGround();
     neighborhoodGround.visible = false;
@@ -722,6 +730,7 @@ export default function StoreScene3D({
       neighborhood: neighborhoodGroup,
       neighborhoodGround,
       defaultFarShops,
+      neighborhoodOnlyScenery,
       neighborhoodSig: null,
       neighborhoodGlowMats: [],
       walkersGroup,
@@ -960,8 +969,8 @@ export default function StoreScene3D({
     const applyZoom = (factor: number) => {
       if (engine.viewMode === "exterior") {
         const o = engine.extOrbit;
-        // 上限 44：外观模式可拉远看完整压缩街区（环带半径 ≤34）
-        o.radius = Math.min(44, Math.max(10, o.radius * factor));
+        // 上限 58：外观模式可拉远看完整压缩街区（环带半径 ≤48）
+        o.radius = Math.min(58, Math.max(10, o.radius * factor));
       } else {
         const o = engine.orbit;
         o.radius = Math.min(24, Math.max(7, o.radius * factor));
@@ -1626,14 +1635,30 @@ export default function StoreScene3D({
           animateArms(w.parts, eng.simNow);
           continue;
         }
-        const route = SIDEWALK_ROUTES[w.npc.routeIndex % SIDEWALK_ROUTES.length];
-        const target = route[Math.min(w.wpIdx, route.length - 1)];
+        if (w.phase === "gone") {
+          if (eng.simNow >= w.nextSpawnAt) {
+            // 重生：直接出现（随机路线 + 50% 反向，从另一侧来）
+            const idx = Math.floor(Math.random() * SIDEWALK_ROUTES.length);
+            w.route = Math.random() > 0.5 ? [...SIDEWALK_ROUTES[idx]].reverse() : SIDEWALK_ROUTES[idx];
+            w.pos = { ...w.route[0] };
+            w.wpIdx = w.route.length > 1 ? 1 : 0;
+            w.parts.group.position.set(w.pos.x, 0, w.pos.z);
+            w.parts.group.visible = true;
+            w.phase = "walking";
+          }
+          continue;
+        }
+        // walking：走向下一路点，走完整条直接消失
+        const target = w.route[Math.min(w.wpIdx, w.route.length - 1)];
         const res = walkStep(w.pos, target, w.speed, dt);
         w.pos = res.pos;
         if (res.arrived) {
-          if (w.wpIdx >= route.length - 1) w.dir = -1;
-          else if (w.wpIdx <= 0) w.dir = 1;
-          w.wpIdx = Math.max(0, Math.min(route.length - 1, w.wpIdx + w.dir));
+          w.wpIdx++;
+          if (w.wpIdx >= w.route.length) {
+            w.parts.group.visible = false;
+            w.phase = "gone";
+            w.nextSpawnAt = eng.simNow + 2500 + Math.random() * 4500;
+          }
         } else {
           const dx = target.x - w.pos.x;
           const dz = target.z - w.pos.z;
@@ -2260,9 +2285,10 @@ export default function StoreScene3D({
     engine.neighborhood.clear();
     engine.neighborhoodGlowMats = [];
     const has = neighborhood.length > 0;
-    // 真实街区就绪：铺开大地面、隐藏默认远景小店；降级/清空时复原
+    // 真实街区就绪：铺开大地面、隐藏默认远景小店、显示远景行道树；降级/清空时复原
     engine.neighborhoodGround.visible = has;
     for (const s of engine.defaultFarShops) s.visible = !has;
+    for (const s of engine.neighborhoodOnlyScenery) s.visible = has;
     for (const shop of neighborhood) {
       const { group, windowMat } = P.buildNeighborhoodShop(shop);
       group.traverse((o) => {
@@ -2287,13 +2313,13 @@ export default function StoreScene3D({
     for (const npc of streetNpcs) {
       const parts = P.buildStreetNpc(npc.audience);
       const route = SIDEWALK_ROUTES[npc.routeIndex % SIDEWALK_ROUTES.length];
-      const { pos, wpIdx, dir } = poseOnRoute(route, npc.phase);
+      const { pos, wpIdx } = poseOnRoute(route, npc.phase);
       parts.group.position.set(pos.x, 0, pos.z);
       parts.group.userData.streetNpcId = npc.id;
       parts.group.userData.npcRole = `${npc.label} · 点击聊聊`;
       engine.walkersGroup.add(parts.group);
       const seq = Number(npc.id.split("-")[1]) || 0;
-      engine.walkers.push({ npc, parts, pos, wpIdx, dir, speed: 1.0 + (seq % 5) * 0.12 });
+      engine.walkers.push({ npc, parts, pos, wpIdx, route, speed: 1.0 + (seq % 5) * 0.12, phase: "walking", nextSpawnAt: 0 });
     }
   }, [streetNpcs]);
 

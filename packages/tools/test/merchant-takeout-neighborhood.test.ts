@@ -102,10 +102,21 @@ test("buildNeighborhood 所有建筑落在场景边界内且距离按坐标重�
   }
   const shops = buildNeighborhood(CENTER, pois);
   for (const s of shops) {
-    assert.ok(Math.abs(s.sceneX) <= 40, `sceneX 越界: ${s.sceneX}`);
-    assert.ok(Math.abs(s.sceneZ) <= 40, `sceneZ 越界: ${s.sceneZ}`);
+    assert.ok(Math.abs(s.sceneX) <= 54, `sceneX 越界: ${s.sceneX}`);
+    assert.ok(Math.abs(s.sceneZ) <= 54, `sceneZ 越界: ${s.sceneZ}`);
     assert.ok(Math.abs(s.distanceM - 450) < 5, `distanceM 应按坐标重算: ${s.distanceM}`);
   }
+});
+
+test("buildNeighborhood 店后河流走廊不落建筑", () => {
+  const near = buildNeighborhood(CENTER, [poi("ne", "东北近店", 100, 60)]);
+  for (const s of near) {
+    assert.ok(!(s.sceneZ < -9.2 && s.sceneZ > -21.6), `建筑落在河带: ${s.sceneZ}`);
+  }
+  // 正北远店跨河安置
+  const far = buildNeighborhood(CENTER, [poi("n", "正北远店", 0, 400)]);
+  assert.equal(far.length, 1);
+  assert.ok(far[0].sceneZ <= -21.6, "正北远店应跨河（z ≤ -21.6）");
 });
 
 test("buildNeighborhood 同位置建筑避让最小间距", () => {

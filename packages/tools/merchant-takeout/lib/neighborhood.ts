@@ -41,11 +41,13 @@ export const NEARBY_MIN_SPACING = 4.5;
 export const NPC_MAX_MESSAGE_LEN = 500;
 export const NPC_MAX_TURNS = 12;
 export const NPC_MAX_NEARBY = 12;
-/** 压缩环带半径：14（贴现有街区）.. 34（可望不可即的远端） */
-const RING_MIN = 14;
-const RING_MAX = 34;
+/** 压缩环带半径：22（贴加长街区）.. 48（远端），店铺与街区互不拥挤 */
+const RING_MIN = 22;
+const RING_MAX = 48;
 /** 场景边界（钳制用） */
-const SCENE_LIMIT = 40;
+const SCENE_LIMIT = 54;
+/** 店后河流走廊（z -21.6..-9.2）：建筑落位避开（近北 POI 跳过，远北跨河安置） */
+const RIVER_BAND = { minZ: -21.6, maxZ: -9.2 };
 
 const M_PER_DEG_LAT = 110540;
 const M_PER_DEG_LNG_EQUATOR = 111320;
@@ -78,12 +80,15 @@ function mulberry32(seed: number): () => number {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** 是否落在店后河流走廊（水/草坡带上，建筑不可占） */
+const inRiverBand = (z: number) => z > RIVER_BAND.minZ && z < RIVER_BAND.maxZ;
+
 /**
  * 构建附近街区：
  * 1. 过滤无名称/非法坐标/店址自身/超 500 米，按 id（缺省 name@坐标）去重。
  * 2. 经纬度差 × 纬度余弦近似本地平面米，保留真实方位。
  * 3. 距离非线性压缩到环带 [RING_MIN, RING_MAX]（sqrt 保序：近的仍更近）。
- * 4. 顺序角度避让保证最小间距；距离按坐标重算，不信任入参 distanceM。
+ * 4. 落位避开店后河流走廊与既有建筑（顺序角度避让保证最小间距）；距离按坐标重算，不信任入参 distanceM。
  */
 export function buildNeighborhood(center: { lng: number; lat: number }, pois: NearbyPoi[]): NeighborhoodShop[] {
   if (!Number.isFinite(center?.lng) || !Number.isFinite(center?.lat)) return [];
@@ -112,13 +117,18 @@ export function buildNeighborhood(center: { lng: number; lat: number }, pois: Ne
     let angle = Math.atan2(item.north, item.east);
     let x = radius * Math.cos(angle);
     let z = -radius * Math.sin(angle);
-    // 顺序角度避让：同位置/过近建筑逐步旋转直至满足最小间距
+    // 顺序角度避让：同位置/过近/落河带建筑逐步旋转直至满足间距且避开河流走廊
+    let ok = false;
     for (let attempt = 0; attempt < 60; attempt++) {
-      if (placed.every((s) => Math.hypot(s.sceneX - x, s.sceneZ - z) >= NEARBY_MIN_SPACING)) break;
+      if (!inRiverBand(z) && placed.every((s) => Math.hypot(s.sceneX - x, s.sceneZ - z) >= NEARBY_MIN_SPACING)) {
+        ok = true;
+        break;
+      }
       angle += 0.12;
       x = radius * Math.cos(angle);
       z = -radius * Math.sin(angle);
     }
+    if (!ok) continue; // 旋转一周仍无合法位置（密集河带边缘）：放弃该家
     placed.push({
       ...item.poi,
       name: item.poi.name.trim(),

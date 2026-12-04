@@ -139,7 +139,56 @@ function makeKitchenTileTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 店内地板（前厅棋盘格 + 后厨防滑砖）+ 店外街道 */
+/** 店外地平面（铺在场景上，y 略高于下方地面） */
+function flatGround(w: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lam(color));
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x, y, z);
+  m.receiveShadow = true;
+  return m;
+}
+
+/** 行道树（圆柱树干 + 双球树冠；纯装饰不进寻路） */
+function buildTree(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(cyl(0.12, 1.3, lam(0x6b4f35), 0, 0.65, 0));
+  const f1 = new THREE.Mesh(new THREE.SphereGeometry(0.85, 10, 8), lam(0x4e9e5a));
+  f1.position.set(0, 1.8, 0);
+  f1.castShadow = true;
+  g.add(f1);
+  const f2 = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), lam(0x5aad66));
+  f2.position.set(0.35, 2.2, 0.15);
+  f2.castShadow = true;
+  g.add(f2);
+  return g;
+}
+
+/** 灌木（双小球；纯装饰） */
+function buildBush(): THREE.Group {
+  const g = new THREE.Group();
+  const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), lam(0x5aad66));
+  b1.position.set(0, 0.28, 0);
+  b1.castShadow = true;
+  g.add(b1);
+  const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), lam(0x6bbd75));
+  b2.position.set(0.26, 0.4, 0.1);
+  g.add(b2);
+  return g;
+}
+
+/** 门口花箱（木箱 + 三色花球） */
+function buildPlanter(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(box(1.1, 0.38, 0.5, lam(PALETTE.wood), 0, 0.19, 0));
+  for (const [fx, color] of [[-0.3, 0xe05a5a], [0, 0xf0c04a], [0.3, 0xe07ab0]] as Array<[number, number]>) {
+    const f = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), lam(color));
+    f.position.set(fx, 0.48, 0);
+    g.add(f);
+  }
+  return g;
+}
+
+/** 店内地板（前厅棋盘格 + 后厨防滑砖）+ 店外街道（加长加宽马路 + 北面河流走廊 + 绿化） */
 export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh; street: THREE.Mesh; outside: THREE.Group } {
   const floorHall = new THREE.Mesh(
     new THREE.PlaneGeometry(7.4, 7.6),
@@ -158,25 +207,59 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
   floorKitchen.receiveShadow = true;
 
   const outside = new THREE.Group();
-  const street = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 8),
-    new THREE.MeshLambertMaterial({ color: 0x8e959e }),
-  );
-  street.rotation.x = -Math.PI / 2;
-  street.position.set(0, -0.05, 13.8);
-  street.receiveShadow = true;
+  // 马路：更长更宽（44×10），双黄中线
+  const street = flatGround(44, 10, 0x8e959e, 0, -0.05, 14.3);
   outside.add(street);
+  for (const dz of [-0.28, 0.28]) {
+    const line = box(44, 0.012, 0.14, lam(0xd9b23a), 0, -0.03, 14.3 + dz);
+    line.castShadow = false;
+    line.receiveShadow = false;
+    outside.add(line);
+  }
 
-  const sidewalk = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 3.2),
-    new THREE.MeshLambertMaterial({ color: 0xb9beca }),
-  );
-  sidewalk.rotation.x = -Math.PI / 2;
-  sidewalk.position.set(0, -0.02, 10.7);
-  sidewalk.receiveShadow = true;
-  outside.add(sidewalk);
-
+  // 人行道（可走带 z 9.1..12.3 不变，仅视觉加长）
+  outside.add(flatGround(44, 3.2, 0xb9beca, 0, -0.02, 10.7));
   outside.add(box(1.6, 0.05, 0.8, lam(PALETTE.brand), 0, 0.02, 8.6)); // 门口地垫
+
+  // 北面河流走廊：常驻地条（降级模式也不悬空）→ 草坡 → 河水 → 对岸草坡
+  outside.add(flatGround(130, 15, 0xb0b6bd, 0, -0.058, -16.8)); // 店后地条 z -9.3..-24.3
+  outside.add(flatGround(120, 2.6, 0x8fbf6f, 0, -0.04, -10.6)); // 店后草坡 z -9.3..-11.9
+  outside.add(flatGround(120, 7, 0x5b9bd5, 0, -0.045, -15.5)); // 河水 z -12..-19
+  outside.add(flatGround(120, 1.4, 0x7db8e8, 0, -0.043, -15.5)); // 水面浅色高光
+  outside.add(flatGround(120, 2.6, 0x86b56a, 0, -0.04, -20.2)); // 对岸草坡 z -18.9..-21.5
+
+  // 绿化：人行道行道树（避开骑手停车/进出动线 x ±5）
+  for (const sx of [-15, -11, -7, 7, 11, 15]) {
+    const tree = buildTree();
+    tree.position.set(sx, 0, 12.0);
+    outside.add(tree);
+  }
+  // 店后草坡 + 对岸树
+  for (const [tx, tz] of [[-10, -11], [-5, -11], [0, -11.2], [5, -11], [10, -11], [-12, -20.4], [12, -20.4]] as Array<[number, number]>) {
+    const tree = buildTree();
+    tree.position.set(tx, 0, tz);
+    outside.add(tree);
+  }
+  // 远处行道树：挂在街区大地面上，仅真实街区加载时显示（降级时无地面会悬空）
+  const farTrees = new THREE.Group();
+  farTrees.userData.neighborhoodOnly = true;
+  for (const [tx, tz] of [[-58, 18], [58, 18], [-58, -2], [58, -2], [-25, 60], [25, 60], [-25, -58], [25, -58]] as Array<[number, number]>) {
+    const tree = buildTree();
+    tree.position.set(tx, 0, tz);
+    farTrees.add(tree);
+  }
+  outside.add(farTrees);
+  // 店面灌木 + 花箱
+  for (const bx of [-3.9, 3.9]) {
+    const bush = buildBush();
+    bush.position.set(bx, 0, 9.55);
+    outside.add(bush);
+  }
+  for (const px of [-2.6, 2.6]) {
+    const planter = buildPlanter();
+    planter.position.set(px, 0, 9.75);
+    outside.add(planter);
+  }
 
   // 远景：街对面两间低矮暖色小店（不做高体块，不抢主店铺视觉）
   const shopWindowMats: THREE.MeshLambertMaterial[] = [];
@@ -192,7 +275,7 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
     shopWindowMats.push(wm);
   }
   shopA.add(box(4.5, 0.7, 0.15, lam(0xe07a4a), 0, 2.6, 1.6)); // 遮阳棚
-  shopA.position.set(-4.5, 0, 20.5);
+  shopA.position.set(-7, 0, 27);
   shopA.userData.defaultFarShop = true; // 真实街区加载后隐藏，避免与真实 POI 混淆
   outside.add(shopA);
 
@@ -208,13 +291,13 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
     shopWindowMats.push(wm2);
   }
   shopB.add(box(3.8, 0.6, 0.14, lam(0x2f5d46), 0, 2.15, 1.6));
-  shopB.position.set(3.8, 0, 21.5);
+  shopB.position.set(5, 0, 28);
   shopB.userData.defaultFarShop = true;
   outside.add(shopB);
 
-  // 路灯（夜间点亮）
+  // 路灯（夜间点亮；沿加长马路排布）
   const lampHeadMats: THREE.MeshLambertMaterial[] = [];
-  for (const sx of [-5.5, 5.5]) {
+  for (const sx of [-17.5, -11.5, -5.5, 5.5, 11.5, 17.5]) {
     const pole = cyl(0.08, 3.8, lam(PALETTE.metalDark), sx, 1.7, 12.5);
     pole.castShadow = false;
     outside.add(pole);

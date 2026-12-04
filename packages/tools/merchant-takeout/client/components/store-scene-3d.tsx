@@ -1406,7 +1406,7 @@ export default function StoreScene3D({
       const dx = wp.x - n.pos.x;
       const dz = wp.z - n.pos.z;
       if (Math.hypot(dx, dz) > 0.1) {
-        n.parts.group.rotation.y = lerpAngle(n.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+        n.parts.group.rotation.y = lerpAngle(n.parts.group.rotation.y, Math.atan2(-dx, -dz), Math.min(1, dt * 10));
       }
       animateWalk(n.parts, eng.simNow);
       return false;
@@ -1543,7 +1543,7 @@ export default function StoreScene3D({
           } else {
             const dx = target.x - r.pos.x;
             const dz = target.z - r.pos.z;
-            r.root.rotation.y = lerpAngle(r.root.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 8));
+            r.root.rotation.y = lerpAngle(r.root.rotation.y, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
           }
           r.root.position.set(r.pos.x, 0, r.pos.z);
           continue;
@@ -1603,7 +1603,7 @@ export default function StoreScene3D({
         } else {
           const dx = wp.x - r.pos.x;
           const dz = wp.z - r.pos.z;
-          r.root.rotation.y = lerpAngle(r.root.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 8));
+          r.root.rotation.y = lerpAngle(r.root.rotation.y, Math.atan2(-dx, -dz), Math.min(1, dt * 8));
           animateWalk(r.parts, eng.simNow);
         }
         r.root.position.set(r.pos.x, 0, r.pos.z);
@@ -1654,7 +1654,7 @@ export default function StoreScene3D({
           const dx = target.x - w.pos.x;
           const dz = target.z - w.pos.z;
           if (Math.hypot(dx, dz) > 0.1) {
-            w.parts.group.rotation.y = lerpAngle(w.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+            w.parts.group.rotation.y = lerpAngle(w.parts.group.rotation.y, Math.atan2(-dx, -dz), Math.min(1, dt * 10));
           }
           if (!eng.reduced) animateWalk(w.parts, eng.simNow);
         }
@@ -1691,7 +1691,7 @@ export default function StoreScene3D({
           z: raw.z * Math.cos(o.theta) - raw.x * Math.sin(o.theta),
         };
         c.pos = nextPosition(c.pos, world, PLAYER_SPEED, dt, ALL_OBSTACLES);
-        c.facing = lerpAngle(c.facing, Math.atan2(world.x, -world.z), Math.min(1, dt * 14));
+        c.facing = lerpAngle(c.facing, Math.atan2(-world.x, -world.z), Math.min(1, dt * 14));
         moving = true;
       } else if (eng.playerAction) {
         if (eng.simNow >= eng.playerActionUntil) {
@@ -1716,7 +1716,7 @@ export default function StoreScene3D({
         } else {
           const step = Math.min(dt, 0.05) * PLAYER_SPEED;
           c.pos = { x: c.pos.x + (dx / d) * step, z: c.pos.z + (dz / d) * step };
-          c.facing = lerpAngle(c.facing, Math.atan2(dx, -dz), Math.min(1, dt * 12));
+          c.facing = lerpAngle(c.facing, Math.atan2(-dx, -dz), Math.min(1, dt * 12));
           moving = true;
         }
       } else if (!eng.playerSitting && !eng.reduced) {

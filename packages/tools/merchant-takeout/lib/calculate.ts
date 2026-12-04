@@ -6,6 +6,7 @@
 
 import type {
   MerchantStore,
+  StoreMaterial,
   StoreProduct,
   StoreBasket,
   PlatformRules,
@@ -19,13 +20,17 @@ import type {
   RentPaymentMonths,
 } from "./types";
 import { merchantDeliveryServiceFee } from "./delivery";
+import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
 export interface BasketResult {
   grossProduct: number;
+  discountedProduct: number; // 活动后商品金额
   packagingIncome: number;
   deliveryIncome: number;
   totalDiscount: number;
+  customerPayment: number; // 顾客实付 = discountedProduct + packagingIncome + deliveryIncome
   merchantDiscountCost: number;
+  platformSubsidy: number; // 平台承担的优惠 = totalDiscount - merchantDiscountCost
   commissionBase: number;
   commission: number;
   platformFee: number;
@@ -107,6 +112,7 @@ export interface SimulationResult {
 export function calculateBasket(
   basket: StoreBasket,
   products: StoreProduct[],
+  materials: StoreMaterial[],
   rules: PlatformRules,
   activities: StoreActivities,
 ): BasketResult {
@@ -120,12 +126,18 @@ export function calculateBasket(
   for (const item of basket.items) {
     const p = map.get(item.productId);
     if (!p) throw new Error(`购物篮引用了不存在的商品: ${item.productId}`);
+    // 配方完整度门禁：缺配方不产生零成本利润（调用方负责先渲染占位）
+    const validation = validateProductRecipe(p, materials);
+    if (!validation.valid) {
+      throw new Error(`商品「${p.name || "未命名商品"}」配方不完整`);
+    }
     const q = item.quantity;
     grossProduct += p.price * q;
     packagingIncome += p.packagingFee * q;
-    foodCost += p.ingredientCost * q;
-    lossCost += p.ingredientCost * p.lossRate * q;
-    packagingCost += p.packagingCost * q;
+    const cost = calculateProductCost(p, materials);
+    foodCost += cost.foodCost * q;
+    lossCost += cost.lossCost * q;
+    packagingCost += cost.packagingCost * q;
   }
 
   const deliveryIncome = rules.customerDeliveryFee ?? 0;
@@ -188,12 +200,20 @@ export function calculateBasket(
 
   const contribution = settlement - foodCost - lossCost - packagingCost;
 
+  // 顾客/平台资金流显式拆分（与上面 settlement 代数等价）
+  const discountedProduct = grossProduct - totalDiscount;
+  const customerPayment = discountedProduct + packagingIncome + deliveryIncome;
+  const platformSubsidy = totalDiscount - merchantDiscountCost;
+
   return {
     grossProduct,
+    discountedProduct,
     packagingIncome,
     deliveryIncome,
     totalDiscount,
+    customerPayment,
     merchantDiscountCost,
+    platformSubsidy,
     commissionBase,
     commission,
     platformFee,
@@ -380,7 +400,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   const totalOrders = input.naturalOrders + input.promotionOrders;
 
   const results = store.baskets.map((b) =>
-    calculateBasket(b, store.products, store.platformRules, input.activities),
+    calculateBasket(b, store.products, store.materials, store.platformRules, input.activities),
   );
   const totalShare = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
 
@@ -591,6 +611,7 @@ export function getReportReadiness(store: MerchantStore): string[] {
 
   if (!store.locations.some((l) => l.selected)) missing.push("未选定经营地址");
   if (store.products.length === 0) missing.push("未录入商品/套餐");
+  if (!hasCompleteMenu(store)) missing.push("菜单配方不完整");
   if (store.baskets.length === 0) missing.push("未录入典型购物篮");
   const shareSum = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
   if (store.baskets.length > 0 && Math.abs(shareSum - 100) > EPS) {

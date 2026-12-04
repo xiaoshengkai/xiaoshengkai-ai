@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
+import { simpleProduct } from "./fixtures";
 import {
   describeEvidenceTarget,
   getEvidenceReviewItems,
@@ -18,7 +19,7 @@ function baseStore(): MerchantStore {
     },
   ];
   store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 0 }], tiers: [] };
-  store.products = [{ id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.05, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.05, 1, 1)];
   store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0.1, confirmed: true };
   store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, calendarMonth: `2026-${String(i + 1).padStart(2, "0")}`, naturalOrders: 500, promotionBudget: 0, promotionOrders: 0 }));
@@ -37,10 +38,6 @@ test("describeEvidenceTarget 映射关卡/实体/字段/格式", () => {
   const staff = describeEvidenceTarget(store, "staff:s1:monthlySalary");
   assert.equal(staff.levelId, 3);
   assert.equal(staff.entityLabel, "老板");
-
-  const loss = describeEvidenceTarget(store, "product:p1:lossRate");
-  assert.equal(loss.fieldLabel, "损耗率");
-  assert.equal(loss.format, "percent");
 
   const orders = describeEvidenceTarget(store, "sales:9:naturalOrders");
   assert.equal(orders.levelId, 6);
@@ -79,9 +76,6 @@ test("AI 证据标记后复核项 status=ai", () => {
 
 test("删除商品后复核清单不出现孤儿项", () => {
   const store = baseStore();
-  store.fieldEvidence = {
-    "product:p1:lossRate": { source: "ai", status: "confirmed", appliedValue: 0.05, confirmedAt: Date.now() },
-  };
   store.products = [];
   const items = getEvidenceReviewItems(store);
   assert.ok(!items.some((i) => i.target.startsWith("product:")));

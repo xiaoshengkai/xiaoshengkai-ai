@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -93,7 +94,7 @@ test("validate：身份标签由服务端派生（客户端标签不采纳）", 
 test("prompt：含反编造约束 + 店铺与街区上下文", () => {
   const store = createStore("提示词店");
   store.profile = { ...store.profile, name: "香香饭铺", category: "快餐便当", city: "杭州", businessHours: ["lunch", "dinner"] };
-  store.products = [{ id: "p1", name: "招牌鸡腿饭", price: 28, ingredientCost: 9, lossRate: 0.05, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "招牌鸡腿饭", 28, 9, 0.05, 1, 1)];
   const v = validateNpcChatRequest(okBody());
   assert.equal(v.ok, true);
   if (!v.ok) return;

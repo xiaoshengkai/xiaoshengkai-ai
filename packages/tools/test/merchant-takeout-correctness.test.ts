@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
@@ -36,10 +37,10 @@ test("不可退押金计入不可回收成本", () => {
 
 test("红包金额不超过剩余金额", () => {
   const s = store();
-  s.products = [{ id: "p1", name: "饭", price: 10, ingredientCost: 5, lossRate: 0, packagingCost: 1, packagingFee: 0 }];
+  s.products = [simpleProduct(s, "p1", "饭", 10, 5, 0, 1, 0)];
   s.platformRules = { ...s.platformRules, commissionRate: 0, commissionBase: { includeProduct: false, includePackagingFee: false, includeDeliveryFee: false }, merchantDeliveryFee: 0, customerDeliveryFee: 0, fixedServiceFee: 0 };
   const basket = { id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 };
-  const r = calculateBasket(basket, s.products, s.platformRules, {
+  const r = calculateBasket(basket, s.products, s.materials, s.platformRules, {
     list: [{ id: "rp", type: "redPacket", amount: 20, merchantShare: 1 }],
     stackOrder: ["rp"],
   });

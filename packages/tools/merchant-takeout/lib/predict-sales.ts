@@ -4,6 +4,7 @@
  * 年度 12 个月预测逻辑见 annual-forecast.ts。
  */
 import type { Competitor, MerchantStore } from "./types";
+import { hasCompleteMenu } from "./materials";
 
 /** 返回 monthlyOrders 中位数；空数组返回 0；忽略 monthlyOrders<=0 的项 */
 export function competitorMedian(competitors: Competitor[]): number {
@@ -49,7 +50,7 @@ export function computeConfidence(store: MerchantStore, hasSources: boolean): Co
   const comps = (loc?.competitorList ?? []).filter((c) => c.monthlyOrders > 0);
   add(25, comps.length >= 3, "至少录入 3 家竞店的月售");
   add(10, comps.length > 0 && comps.every((c) => c.avgTicket > 0 && c.rating > 0), "补全竞店客单价与评分");
-  add(15, store.products.length > 0 && store.baskets.length > 0, "录入商品与典型购物篮");
+  add(15, hasCompleteMenu(store) && store.baskets.length > 0, "补齐食材库、菜单配方与典型购物篮");
   add(10, store.platformRules.confirmed, "确认淘宝闪购规则");
   add(5, store.profile.promotionBudgetCap > 0, "设置月推广预算上限");
   add(5, hasSources, "获取可靠公开资料来源");

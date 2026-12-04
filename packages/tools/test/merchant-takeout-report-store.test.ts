@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -18,7 +19,7 @@ test.after(() => {
 function makeStore(): MerchantStore {
   const store = createEmptyStore("报告店");
   store.profile = { ...store.profile, city: "杭州", category: "快餐便当", availableCapital: 60000 };
-  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0.1, confirmed: true };
   store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 3000 }], tiers: [] };

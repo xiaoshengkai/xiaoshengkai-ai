@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import type { MerchantStore, StoreLocation, FieldEvidence } from "../merchant-takeout/lib/types";
+import { simpleProduct } from "./fixtures";
 import {
   inferCityTier,
   resolveReference,
@@ -54,9 +55,7 @@ function baseStore(): MerchantStore {
   const store = createEmptyStore("参考店");
   store.profile = { ...store.profile, category: "快餐便当", city: "杭州" };
   store.locations = [loc()];
-  store.products = [
-    { id: "p1", name: "招牌饭", price: 30, ingredientCost: 0, lossRate: 0, packagingCost: 1, packagingFee: 1 },
-  ];
+  store.products = [simpleProduct(store, "p1", "招牌饭", 30, 0, 0, 1, 1)];
   store.staffing = {
     base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 0 }],
     tiers: [],
@@ -96,7 +95,7 @@ test("applyReference 水电写月水电气（×面积）", () => {
   assert.equal(next.costs.monthlyFixed.utilities, 40 * 40);
 });
 
-test("applyReference 装修/设备/扣点/损耗/食材成本/工资 换算正确", () => {
+test("applyReference 装修/设备/扣点/工资 换算正确", () => {
   const store = baseStore();
   const ren = applyReference(store, "costs:oneTime:renovation", resolveReference(store, "costs:oneTime:renovation")!)!;
   assert.equal(ren.costs.oneTime.renovation, 59800); // round(1300*1.15)*40
@@ -106,12 +105,6 @@ test("applyReference 装修/设备/扣点/损耗/食材成本/工资 换算正�
 
   const com = applyReference(store, "platform:commissionRate", resolveReference(store, "platform:commissionRate")!)!;
   assert.equal(com.platformRules.commissionRate, 0.066);
-
-  const loss = applyReference(store, "product:p1:lossRate", resolveReference(store, "product:p1:lossRate")!)!;
-  assert.equal(loss.products[0].lossRate, 0.05);
-
-  const ing = applyReference(store, "product:p1:ingredientCost", resolveReference(store, "product:p1:ingredientCost")!)!;
-  assert.equal(ing.products[0].ingredientCost, 30 * 0.35);
 
   const sal = applyReference(store, "staff:s1:monthlySalary", resolveReference(store, "staff:s1:monthlySalary")!)!;
   assert.equal(sal.staffing.base[0].monthlySalary, 6325); // round(5500*1.15)
@@ -155,8 +148,7 @@ test("getActiveEvidenceTargets 动态枚举实体，忽略孤儿证据", () => {
   assert.ok(active.includes("costs:monthlyFixed:utilities"));
   assert.ok(active.includes("location:loc-1:annualRent"));
   assert.ok(active.includes("staff:s1:monthlySalary"));
-  assert.ok(active.includes("product:p1:ingredientCost"));
-  assert.ok(active.includes("product:p1:lossRate"));
+  assert.ok(!active.some((t) => t.startsWith("product:")), "商品成本不再有证据目标");
 });
 
 test("getEvidenceSummary 可信度分级：空=低，全预设=中，全实填=高", () => {

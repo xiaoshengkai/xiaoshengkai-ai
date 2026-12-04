@@ -4,6 +4,7 @@
  * 「已通关」只代表用户主动点击过通关且当前资料仍满足最低条件，不构成经营成功暗示。
  */
 import type { MerchantStore, MerchantLevelId } from "./types";
+import { hasCompleteMenu } from "./materials";
 import {
   getReportReadiness,
   calculateBasket,
@@ -88,6 +89,8 @@ export const LEVELS: LevelMeta[] = [
     accent: "bg-pink-soft",
     checks: [
       { label: "至少一个商品/套餐", test: (s) => s.products.length > 0 },
+      { label: "食材与耗材库", test: (s) => s.materials.length > 0 },
+      { label: "所有菜单配方完整", test: hasCompleteMenu },
       { label: "至少一个典型购物篮", test: (s) => s.baskets.length > 0 },
       {
         label: "购物篮订单占比合计 100%",
@@ -164,14 +167,14 @@ export interface LevelMetric {
   format: MetricFormat;
 }
 
-/** 按购物篮订单占比加权平均某个单笔指标（客单价/贡献利润等） */
+/** 按购物篮订单占比加权平均某个单笔指标（客单价/贡献利润等）；配方不完整时返回 null */
 function basketWeighted(store: MerchantStore, pick: (r: ReturnType<typeof calculateBasket>) => number): number | null {
   if (store.baskets.length === 0) return null;
   const total = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
   if (total <= 0) return null;
   let sum = 0;
   for (const b of store.baskets) {
-    const r = calculateBasket(b, store.products, store.platformRules, store.activities);
+    const r = calculateBasket(b, store.products, store.materials, store.platformRules, store.activities);
     sum += pick(r) * ((b.orderShare || 0) / total);
   }
   return sum;

@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
@@ -28,7 +29,7 @@ function completeStore(): MerchantStore {
   ];
   store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
   store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
-  store.products = [{ id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [{ id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -81,12 +82,18 @@ test("第 3 关就绪条件：人员有效且工资已确认", () => {
   assert.equal(getLevelReadiness(store, 3).ready, true);
 });
 
-test("第 4 关就绪条件：商品+购物篮+占比 100%", () => {
+test("第 4 关就绪条件：物料+配方+商品+购物篮+占比 100%", () => {
   const store = baseStore();
   assert.equal(getLevelReadiness(store, 4).ready, false);
-  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
-  store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 50 }];
+  // 有商品但无配方（迁移后状态）：物料与配方条件拦截
+  store.products = [{ id: "p1", type: "single", name: "饭", price: 30, packagingFee: 1, recipe: [] }];
+  store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   assert.equal(getLevelReadiness(store, 4).ready, false);
+  const ready = getLevelReadiness(store, 4);
+  assert.ok(ready.missing.includes("食材与耗材库"));
+  assert.ok(ready.missing.includes("所有菜单配方完整"));
+  // 补齐配方（simpleProduct 会写入物料）后通关
+  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0, 1, 1)];
   store.baskets[0].orderShare = 100;
   assert.equal(getLevelReadiness(store, 4).ready, true);
 });

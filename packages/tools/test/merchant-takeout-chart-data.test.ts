@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
@@ -13,9 +14,7 @@ import {
 function makeStore(): MerchantStore {
   const store = createEmptyStore("图表店");
   store.profile = { ...store.profile, city: "杭州", category: "快餐便当", availableCapital: 50000 };
-  store.products = [
-    { id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 },
-  ];
+  store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [
     { id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 },
   ];
@@ -82,12 +81,27 @@ test("buildCashFlowSeries 最低点与 payback 标记一致", () => {
 test("buildBasketWaterfall 最终值等于 calculateBasket contribution", async () => {
   const { calculateBasket } = await import("../merchant-takeout/lib/calculate");
   const store = makeStore();
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   const steps = buildBasketWaterfall(store, "b1");
   assert.ok(steps.length > 0);
   const totalStep = steps[steps.length - 1];
   assert.equal(totalStep.kind, "total");
   assert.ok(Math.abs(totalStep.end - r.contribution) < 1e-6);
+});
+
+test("buildBasketWaterfall 从顾客实付开始，含平台补贴与商家结算", () => {
+  const steps = buildBasketWaterfall(makeStore(), "b1");
+  assert.equal(steps[0].key, "customerPayment");
+  assert.equal(steps[0].label, "顾客实付");
+  assert.ok(steps.some((s) => s.key === "platformSubsidy"));
+  assert.ok(steps.some((s) => s.key === "settlement"));
+  assert.equal(steps.at(-1)?.key, "contribution");
+});
+
+test("buildBasketWaterfall 配方不完整返回空（不显示零成本利润）", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", type: "single", name: "饭", price: 30, packagingFee: 1, recipe: [] }];
+  assert.deepEqual(buildBasketWaterfall(store, "b1"), []);
 });
 
 test("空商品/空购物篮/空销量返回空数组", () => {

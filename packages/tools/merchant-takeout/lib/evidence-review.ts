@@ -47,7 +47,7 @@ function levelName(id: MerchantLevelId): string {
   return LEVELS.find((l) => l.id === id)?.name ?? `第${id}关`;
 }
 
-function locationId(target: EvidenceTarget, prefix: "location" | "staff" | "product"): string | null {
+function locationId(target: EvidenceTarget, prefix: "location" | "staff"): string | null {
   if (target.startsWith(`${prefix}:`)) {
     const rest = target.slice(prefix.length + 1);
     const idx = rest.lastIndexOf(":");
@@ -87,16 +87,6 @@ export function describeEvidenceTarget(store: MerchantStore, target: EvidenceTar
     const all = [...store.staffing.base, ...store.staffing.tiers.flatMap((t) => t.members)];
     entityLabel = all.find((m) => m.id === id)?.role || "员工";
     fieldLabel = "月工资";
-  } else if (target.startsWith("product:")) {
-    levelId = 4;
-    const id = locationId(target, "product") ?? "";
-    entityLabel = store.products.find((p) => p.id === id)?.name || "商品";
-    if (target.endsWith(":lossRate")) {
-      fieldLabel = "损耗率";
-      format = "percent";
-    } else {
-      fieldLabel = "食材成本";
-    }
   } else if (target.startsWith("sales:")) {
     levelId = 6;
     const m = salesMonth(target);

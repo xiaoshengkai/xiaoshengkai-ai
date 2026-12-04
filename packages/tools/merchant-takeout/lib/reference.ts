@@ -105,21 +105,13 @@ export function resolveReference(store: MerchantStore, target: EvidenceTarget): 
   if (target.startsWith("staff:")) {
     return range(4000 * coef, 5500 * coef, 7000 * coef, "元/月", "参考同城同类岗位薪资", store);
   }
-  if (target.endsWith(":ingredientCost")) {
-    const [l, m, h] = group === "drink" ? [18, 25, 32] : group === "bbq" ? [32, 40, 48] : [28, 35, 42];
-    return range(l, m, h, "%", `参考${store.profile.category || "同类"}食材成本率`, store);
-  }
-  if (target.endsWith(":lossRate")) {
-    const [l, m, h] = group === "bbq" ? [5, 8, 12] : [3, 5, 8];
-    return range(l, m, h, "%", `参考${store.profile.category || "同类"}损耗率`, store);
-  }
   if (target.startsWith("sales:") && target.endsWith(":promotionCostPerOrder")) {
     return range(2, 5, 10, "元/新增订单", "参考同城外卖获客成本", store);
   }
   return null; // naturalOrders / promotionBudget 由 AI 预测提供，不提供本地预设
 }
 
-function locationId(target: EvidenceTarget, prefix: "location" | "staff" | "product"): string | null {
+function locationId(target: EvidenceTarget, prefix: "location" | "staff"): string | null {
   if (target.startsWith(`${prefix}:`)) {
     const rest = target.slice(prefix.length + 1);
     const idx = rest.lastIndexOf(":");
@@ -131,10 +123,6 @@ function locationId(target: EvidenceTarget, prefix: "location" | "staff" | "prod
 function salesMonth(target: EvidenceTarget): number | null {
   const m = target.match(/^sales:([1-4]):/);
   return m ? Number(m[1]) : null;
-}
-
-function productById(store: MerchantStore, id: string) {
-  return store.products.find((p) => p.id === id) ?? null;
 }
 
 function setStaffSalary(store: MerchantStore, id: string, value: number): MerchantStore {
@@ -172,14 +160,6 @@ export function setBusinessValue(store: MerchantStore, target: EvidenceTarget, v
   }
   const staffId = locationId(target, "staff");
   if (staffId) return setStaffSalary(store, staffId, value);
-  const prodId = locationId(target, "product");
-  if (prodId) {
-    const field = target.endsWith(":lossRate") ? "lossRate" : "ingredientCost";
-    return {
-      ...store,
-      products: store.products.map((p) => (p.id === prodId ? { ...p, [field]: value } : p)),
-    };
-  }
   const month = salesMonth(target);
   if (month) {
     const field = target.endsWith(":naturalOrders") ? "naturalOrders" : target.endsWith(":promotionBudget") ? "promotionBudget" : null;
@@ -207,12 +187,6 @@ export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): 
     const all = [...store.staffing.base, ...store.staffing.tiers.flatMap((t) => t.members)];
     return all.find((m) => m.id === staffId)?.monthlySalary ?? null;
   }
-  const prodId = locationId(target, "product");
-  if (prodId) {
-    const p = productById(store, prodId);
-    if (!p) return null;
-    return target.endsWith(":lossRate") ? p.lossRate : p.ingredientCost;
-  }
   const month = salesMonth(target);
   if (month) {
     const s = store.sales.find((x) => x.monthIndex === month);
@@ -227,16 +201,10 @@ export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): 
 /** 参考档位：低 / 常见（中位）/ 高 */
 export type ReferenceBand = "low" | "mid" | "high";
 
-/** 依据参考区间和店铺上下文换算成实际业务值；上下文不足（如无面积/商品价）返回 null */
+/** 依据参考区间和店铺上下文换算成实际业务值；上下文不足（如无面积）返回 null */
 export function computeAppliedValue(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, band: ReferenceBand = "mid"): number | null {
   const v = ref[band];
-  if (target === "platform:commissionRate" || target.endsWith(":lossRate")) return v / 100;
-  if (target.endsWith(":ingredientCost")) {
-    const id = locationId(target, "product");
-    const p = id ? productById(store, id) : null;
-    if (!p) return null;
-    return r2(p.price * (v / 100));
-  }
+  if (target === "platform:commissionRate") return v / 100;
   if (target.startsWith("location:")) {
     const area = storeArea(store);
     if (area <= 0) return null;
@@ -320,9 +288,6 @@ export function getActiveEvidenceTargets(store: MerchantStore): EvidenceTarget[]
   for (const l of store.locations) targets.push(`location:${l.id}:annualRent`);
   for (const m of store.staffing.base) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);
   for (const t of store.staffing.tiers) for (const m of t.members) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);
-  for (const p of store.products) {
-    targets.push(`product:${p.id}:ingredientCost`, `product:${p.id}:lossRate`);
-  }
   for (const s of store.sales) {
     const m = s.monthIndex;
     if (m >= 1 && m <= 12) {

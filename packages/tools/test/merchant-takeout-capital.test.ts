@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
@@ -33,7 +34,7 @@ function baseStore(): MerchantStore {
     agencyFee: 0, license: 0, initialInventory: 2000, openingPromotion: 1000,
   };
   store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 22000 / 12 };
-  store.products = [{ id: "p1", name: "饭", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "饭", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0, confirmed: true };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };

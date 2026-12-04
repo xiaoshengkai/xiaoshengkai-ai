@@ -5,6 +5,7 @@
  */
 import type { MerchantStore } from "./types";
 import { calculateSimulation, buildPhases, calculateMonth, calculateBasket, calculateAnnualSummary, venueMonthlyCosts } from "./calculate";
+import { hasCompleteMenu } from "./materials";
 
 function computable(store: MerchantStore): boolean {
   return store.baskets.length > 0 && store.products.length > 0;
@@ -136,25 +137,26 @@ export interface WaterfallStep {
   kind: "income" | "cost" | "total";
 }
 
-/** 单笔订单利润瀑布：收入项累加、成本项递减，末项为贡献利润 */
+/** 单笔订单利润瀑布：顾客实付 → 商家结算 → 贡献利润；配方不完整返回空（不显示零成本利润） */
 export function buildBasketWaterfall(store: MerchantStore, basketId: string): WaterfallStep[] {
   const basket = store.baskets.find((b) => b.id === basketId);
   if (!basket) return [];
-  const r = calculateBasket(basket, store.products, store.platformRules, store.activities);
+  if (!hasCompleteMenu(store)) return [];
+  const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities);
   const merchantDelivery = r.merchantDeliveryCost;
 
   const income = [
-    { key: "grossProduct", label: "商品收入", value: r.grossProduct },
-    { key: "packagingIncome", label: "包装费", value: r.packagingIncome },
-    { key: "deliveryIncome", label: "顾客配送费", value: r.deliveryIncome },
+    { key: "customerPayment", label: "顾客实付", value: r.customerPayment },
+    { key: "platformSubsidy", label: "平台补贴", value: r.platformSubsidy },
   ];
-  const cost = [
-    { key: "merchantDiscount", label: "商家优惠", value: r.merchantDiscountCost },
+  const costs = [
     { key: "platformFee", label: "平台扣点与服务费", value: r.platformFee },
     { key: "merchantDelivery", label: "商家配送费", value: merchantDelivery },
+  ];
+  const foodCosts = [
     { key: "foodCost", label: "食材", value: r.foodCost },
     { key: "lossCost", label: "食材损耗", value: r.lossCost },
-    { key: "packagingCost", label: "包装", value: r.packagingCost },
+    { key: "packagingCost", label: "包装耗材", value: r.packagingCost },
   ];
 
   const steps: WaterfallStep[] = [];
@@ -164,11 +166,18 @@ export function buildBasketWaterfall(store: MerchantStore, basketId: string): Wa
     running += it.value;
     steps.push({ key: it.key, label: it.label, value: it.value, start, end: running, kind: "income" });
   }
-  for (const it of cost) {
+  for (const it of costs) {
     const start = running;
     running -= it.value;
     steps.push({ key: it.key, label: it.label, value: -it.value, start, end: running, kind: "cost" });
   }
-  steps.push({ key: "total", label: "单笔贡献利润", value: running, start: 0, end: running, kind: "total" });
+  const settlement = running;
+  steps.push({ key: "settlement", label: "商家结算", value: settlement, start: 0, end: settlement, kind: "total" });
+  for (const it of foodCosts) {
+    const start = running;
+    running -= it.value;
+    steps.push({ key: it.key, label: it.label, value: -it.value, start, end: running, kind: "cost" });
+  }
+  steps.push({ key: "contribution", label: "单笔贡献利润", value: running, start: 0, end: running, kind: "total" });
   return steps;
 }

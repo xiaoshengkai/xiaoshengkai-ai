@@ -1,3 +1,4 @@
+import { simpleProduct } from "./fixtures";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
@@ -20,9 +21,7 @@ function approx(actual: number, expected: number, eps = 1e-9) {
 // 默认店铺：与锚点一致的单商品、单购物篮，规则/活动/损失/税费均为零态
 function makeStore(): MerchantStore {
   const store = createEmptyStore("测试店");
-  store.products = [
-    { id: "p1", name: "招牌饭", price: 30, ingredientCost: 8, lossRate: 0.1, packagingCost: 1, packagingFee: 1 },
-  ];
+  store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [
     { id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 },
   ];
@@ -50,7 +49,7 @@ test("锚点：满减手算一致", () => {
     list: [{ id: "fr1", type: "fullReduction", threshold: 30, reduction: 8, merchantShare: 0.5 }],
     stackOrder: ["fr1"],
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.grossProduct, 30);
   assert.equal(r.totalDiscount, 8);
   assert.equal(r.merchantDiscountCost, 4);
@@ -64,7 +63,7 @@ test("锚点：满减手算一致", () => {
 
 test("无活动基础订单手算一致", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "饭", price: 20, ingredientCost: 5, lossRate: 0, packagingCost: 1, packagingFee: 2 }];
+  store.products = [simpleProduct(store, "p1", "饭", 20, 5, 0, 1, 2)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 2 }], orderShare: 100 }];
   store.platformRules = {
     platform: "taobao-flash",
@@ -77,7 +76,7 @@ test("无活动基础订单手算一致", () => {
     confirmed: true,
     source: {},
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.grossProduct, 40);
   assert.equal(r.packagingIncome, 4);
   assert.equal(r.deliveryIncome, 3);
@@ -94,14 +93,14 @@ test("无活动基础订单手算一致", () => {
 
 test("食材损耗与包装计入贡献", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 15, ingredientCost: 6, lossRate: 0.25, packagingCost: 2, packagingFee: 2 }];
+  store.products = [simpleProduct(store, "p1", "x", 15, 6, 0.25, 2, 2)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 4 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
     commissionRate: 0,
     commissionBase: { includeProduct: false, includePackagingFee: false, includeDeliveryFee: false },
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.grossProduct, 60);
   assert.equal(r.packagingIncome, 8);
   assert.equal(r.foodCost, 24);
@@ -113,10 +112,7 @@ test("食材损耗与包装计入贡献", () => {
 
 test("两购物篮 60/40 加权平均贡献", () => {
   const store = makeStore();
-  store.products = [
-    { id: "p1", name: "a", price: 10, ingredientCost: 4, lossRate: 0, packagingCost: 1, packagingFee: 1 },
-    { id: "p2", name: "b", price: 20, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 },
-  ];
+  store.products = [simpleProduct(store, "p1", "a", 10, 4, 0, 1, 1), simpleProduct(store, "p2", "b", 20, 8, 0, 1, 1)];
   store.baskets = [
     { id: "b1", name: "A", items: [{ productId: "p1", quantity: 1 }], orderShare: 60 },
     { id: "b2", name: "B", items: [{ productId: "p2", quantity: 1 }], orderShare: 40 },
@@ -134,7 +130,7 @@ test("两购物篮 60/40 加权平均贡献", () => {
 
 test("扣点基数按勾选项计入", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 100, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 5 }];
+  store.products = [simpleProduct(store, "p1", "x", 100, 0, 0, 0, 5)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   const base = {
     ...store.platformRules,
@@ -145,6 +141,7 @@ test("扣点基数按勾选项计入", () => {
   const onlyProduct = calculateBasket(
     store.baskets[0],
     store.products,
+    store.materials,
     { ...base, commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false } },
     store.activities,
   );
@@ -154,6 +151,7 @@ test("扣点基数按勾选项计入", () => {
   const allOn = calculateBasket(
     store.baskets[0],
     store.products,
+    store.materials,
     { ...base, commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: true } },
     store.activities,
   );
@@ -163,6 +161,7 @@ test("扣点基数按勾选项计入", () => {
   const onlyPackaging = calculateBasket(
     store.baskets[0],
     store.products,
+    store.materials,
     { ...base, commissionBase: { includeProduct: false, includePackagingFee: true, includeDeliveryFee: false } },
     store.activities,
   );
@@ -172,7 +171,7 @@ test("扣点基数按勾选项计入", () => {
 
 test("满减与红包按定义顺序叠加", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 30, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 30, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -186,7 +185,7 @@ test("满减与红包按定义顺序叠加", () => {
     ],
     stackOrder: ["fr", "rp"],
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.totalDiscount, 12);
   assert.equal(r.merchantDiscountCost, 8);
   assert.equal(r.settlement, 22);
@@ -195,21 +194,21 @@ test("满减与红包按定义顺序叠加", () => {
 
 test("折扣与满减叠加顺序影响结果", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 30, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 30, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
     commissionRate: 0,
     commissionBase: { includeProduct: false, includePackagingFee: false, includeDeliveryFee: false },
   };
-  const discountFirst = calculateBasket(store.baskets[0], store.products, store.platformRules, {
+  const discountFirst = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, {
     list: [
       { id: "dc", type: "discount", rate: 0.5, merchantShare: 1 },
       { id: "fr", type: "fullReduction", threshold: 20, reduction: 5, merchantShare: 1 },
     ],
     stackOrder: ["dc", "fr"],
   });
-  const frFirst = calculateBasket(store.baskets[0], store.products, store.platformRules, {
+  const frFirst = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, {
     list: [
       { id: "dc", type: "discount", rate: 0.5, merchantShare: 1 },
       { id: "fr", type: "fullReduction", threshold: 20, reduction: 5, merchantShare: 1 },
@@ -235,7 +234,7 @@ test("月售跨 1000/2000 单阶梯人工切换", () => {
       },
     ],
   };
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -255,7 +254,7 @@ test("月售跨 1000/2000 单阶梯人工切换", () => {
 
 test("推广新增订单边际利润", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -271,7 +270,7 @@ test("推广新增订单边际利润", () => {
 
 test("订单损失与税费各扣一次", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 100, ingredientCost: 10, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "x", 100, 10, 0, 1, 1)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.loss = { orderLossRate: 0.05, lossAmountPerOrder: 10, confirmed: false };
   store.tax = { rate: 0.2, base: "preTaxProfit", confirmed: false };
@@ -288,7 +287,7 @@ test("订单损失与税费各扣一次", () => {
 
 test("一次性投入只进现金流与回本，不进月利润", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -330,7 +329,7 @@ test("一次性投入只进现金流与回本，不进月利润", () => {
 
 test("一次性投入超四个月回本则 payback 为 null", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -363,7 +362,7 @@ test("一次性投入超四个月回本则 payback 为 null", () => {
 
 test("保本单量计入订单损失的手算锚点", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 0, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -385,7 +384,7 @@ test("保本单量计入订单损失的手算锚点", () => {
 
 test("单均贡献 ≤ 0 时保本单量为 null", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "x", price: 10, ingredientCost: 10, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "x", 10, 10, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
     ...store.platformRules,
@@ -482,13 +481,13 @@ test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真�
 
 test("超级吃货卡 base：券面 5 元平台承担、佣金按券前原价", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "饭", price: 25.9, ingredientCost: 10, lossRate: 0, packagingCost: 1, packagingFee: 2 }];
+  store.products = [simpleProduct(store, "p1", "饭", 25.9, 10, 0, 1, 2)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
     list: [{ id: "fc", type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 }],
     stackOrder: ["fc"],
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.totalDiscount, 5);
   assert.equal(r.merchantDiscountCost, 0);
   assert.equal(r.commissionBase, 25.9);
@@ -497,35 +496,82 @@ test("超级吃货卡 base：券面 5 元平台承担、佣金按券前原价", 
 
 test("超级吃货卡 boost：商家自担加码额", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0, 1, 1)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
     list: [{ id: "fc", type: "superFoodieCard", mode: "boost", boostAmount: 3, faceValue: 8 }],
     stackOrder: ["fc"],
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.totalDiscount, 8);
   assert.equal(r.merchantDiscountCost, 3);
 });
 
 test("超级吃货卡 expand：商家保底 5 元", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "饭", price: 30, ingredientCost: 8, lossRate: 0, packagingCost: 1, packagingFee: 1 }];
+  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0, 1, 1)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
     list: [{ id: "fc", type: "superFoodieCard", mode: "expand", boostAmount: 0, faceValue: 12 }],
     stackOrder: ["fc"],
   };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.totalDiscount, 12);
   assert.equal(r.merchantDiscountCost, 5);
 });
 
 test("佣金保底：commission 不低于 minCommission", () => {
   const store = makeStore();
-  store.products = [{ id: "p1", name: "饭", price: 10, ingredientCost: 3, lossRate: 0, packagingCost: 0, packagingFee: 0 }];
+  store.products = [simpleProduct(store, "p1", "饭", 10, 3, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0.05, minCommission: 1.49 };
-  const r = calculateBasket(store.baskets[0], store.products, store.platformRules, store.activities);
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
   assert.equal(r.commission, 1.49);
+});
+
+test("顾客实付与平台补贴口径", () => {
+  const store = makeStore();
+  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0.1, 1, 1)];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.platformRules = {
+    ...store.platformRules,
+    customerDeliveryFee: 3,
+  };
+  store.activities = {
+    list: [{ id: "fr1", type: "fullReduction", threshold: 30, reduction: 8, merchantShare: 0.5 }],
+    stackOrder: ["fr1"],
+  };
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
+  // 商品 30 - 优惠 8 = 22；顾客 = 22 + 包装费 1 + 配送费 3 = 26
+  assert.equal(r.discountedProduct, 22);
+  assert.equal(r.customerPayment, 26);
+  // 平台补贴 = 优惠 8 - 商家承担 4
+  assert.equal(r.platformSubsidy, 4);
+  // 结算 = 顾客实付 + 平台补贴 - 平台费(3) - 商家配送费(0) = 27（与旧口径一致）
+  assert.equal(r.settlement, 27);
+});
+
+test("商品缺配方时 calculateBasket 抛错（不产生零成本利润）", () => {
+  const store = makeStore();
+  store.products = [{ id: "p1", type: "single", name: "饭", price: 30, packagingFee: 1, recipe: [] }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  assert.throws(
+    () => calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities),
+    /配方不完整/,
+  );
+});
+
+test("配方完整度门禁进报告就绪", () => {
+  const store = makeStore();
+  store.locations = [{ id: "l1", name: "x", address: "", lng: 0, lat: 0, deliveryRadius: 0, poi: [], competitors: "", selected: true }];
+  store.profile = { ...store.profile, availableCapital: 100000 };
+  store.loss = { orderLossRate: 0.05, lossAmountPerOrder: 10, confirmed: true };
+  store.tax = { rate: 0.2, base: "preTaxProfit", confirmed: true };
+  store.staffing = { base: [{ role: "老板", count: 1, monthlySalary: 5000 }], tiers: [] };
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
+  // 商品存在但配方为空
+  store.products = [{ id: "p1", type: "single", name: "饭", price: 30, packagingFee: 1, recipe: [] }];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  const missing = getReportReadiness(store);
+  assert.ok(missing.includes("菜单配方不完整"));
 });

@@ -5,12 +5,10 @@
  * 身份标签服务端派生；回复是自由文本市场反馈，不落盘、不修改店铺数据。
  */
 import type { AudienceBucket, MerchantStore } from "./types";
-import { NPC_LABELS } from "./neighborhood";
+import { NPC_LABELS, NPC_MAX_MESSAGE_LEN, NPC_MAX_TURNS, NPC_MAX_NEARBY } from "./neighborhood";
 import type { GetWorkflowModel } from "./model";
 
-export const NPC_MAX_MESSAGE_LEN = 500;
-export const NPC_MAX_TURNS = 12;
-export const NPC_MAX_NEARBY = 12;
+export { NPC_MAX_MESSAGE_LEN, NPC_MAX_TURNS, NPC_MAX_NEARBY };
 
 const VALID_AUDIENCES: AudienceBucket[] = ["students", "workers", "residents", "shoppers", "other"];
 

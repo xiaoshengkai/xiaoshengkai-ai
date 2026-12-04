@@ -1,13 +1,18 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, X, Gamepad2, ClipboardList, RotateCcw, Store, Zap, Lightbulb } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
+import { BASE } from "../../../client/base";
 import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
+import { buildStreetNpcs, resolveNpcAudience, NPC_MAX_TURNS, type StreetNpc } from "../../lib/neighborhood";
 import type { SceneProgress } from "../../lib/types";
 import { getLevelMeta } from "../../lib/game";
 import { LEVEL_ICONS } from "./level-icons";
 import type { SaveStatus } from "./use-auto-save";
+import { useMerchantApi } from "./api";
+import { useNeighborhood } from "./use-neighborhood";
+import NpcChatPanel, { NPC_GREETINGS, type NpcChatMsg } from "./npc-chat-panel";
 import StoreScene3D, { type OrderStats } from "./store-scene-3d";
 import { STATUS_META } from "./meta";
 
@@ -206,8 +211,83 @@ export default function GameWorkbench({
   const [showHint, setShowHint] = useState(true);
   const [exterior, setExterior] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
+  const api = useMerchantApi();
+  const nb = useNeighborhood(store);
   const scene = deriveStoreScene(store);
   const drawerOpen = drawer !== null;
+
+  /* ── 街区路人（身份 = 已确认客群优先，否则 POI 推断；仅当前会话内存态） ── */
+  const location = store.locations.find((l) => l.selected);
+  const locSig = location ? `${location.id}:${location.lng}:${location.lat}` : "";
+  const audienceSig = JSON.stringify(store.profile.audience ?? null);
+  // ponytail: poi/poiStats 微调不重建路人（身份分布粗粒度即可），选址或客群确认才重算
+  const streetNpcs = useMemo(
+    () => buildStreetNpcs(resolveNpcAudience(store, location)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locSig, audienceSig],
+  );
+
+  /* ── 路人聊天（按 NPC ID 保留当前页面会话，不持久化、不改经营数据） ── */
+  const [activeNpc, setActiveNpc] = useState<StreetNpc | null>(null);
+  const [chats, setChats] = useState<Record<string, NpcChatMsg[]>>({});
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const postReply = async (npc: StreetNpc, msgs: NpcChatMsg[]) => {
+    setChatSending(true);
+    setChatError(null);
+    try {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/npc-chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storeId: store.id,
+          npc: { audience: npc.audience },
+          messages: msgs.slice(-NPC_MAX_TURNS),
+          nearby: nb.shops.map((s) => ({ name: s.name, category: s.category, distanceM: s.distanceM })),
+        }),
+      });
+      const data = await res.json().catch(() => ({ ok: false }));
+      if (res.ok && data.ok) {
+        setChats((prev) => ({
+          ...prev,
+          [npc.id]: [...(prev[npc.id] ?? []), { role: "assistant", content: String(data.reply) }],
+        }));
+      } else {
+        setChatError(String(data.error ?? "路人暂时没听清，请重试"));
+      }
+    } catch {
+      setChatError("网络异常，请重试");
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const openNpc = (npc: StreetNpc) => {
+    setPanelKey(null);
+    setActiveNpc(npc);
+    setChatError(null);
+    setChats((prev) =>
+      prev[npc.id] ? prev : { ...prev, [npc.id]: [{ role: "assistant", content: NPC_GREETINGS[npc.audience] }] },
+    );
+  };
+
+  const closeNpc = () => setActiveNpc(null);
+
+  const sendNpcMessage = (text: string) => {
+    if (!activeNpc || chatSending) return;
+    const trimmed = text.trim().slice(0, 500);
+    if (!trimmed) return;
+    const npc = activeNpc;
+    const next = [...(chats[npc.id] ?? []), { role: "user" as const, content: trimmed }];
+    setChats((prev) => ({ ...prev, [npc.id]: next }));
+    void postReply(npc, next);
+  };
+
+  const retryNpcMessage = () => {
+    if (!activeNpc || chatSending) return;
+    void postReply(activeNpc, chats[activeNpc.id] ?? []);
+  };
 
   const simulateOrder = () => {
     window.dispatchEvent(new Event("mt-simulate-order"));
@@ -252,13 +332,17 @@ export default function GameWorkbench({
       {/* 3D 场景 */}
       <StoreScene3D
         store={store}
-        interactive={!drawerOpen && !panelKey}
+        interactive={!drawerOpen && !panelKey && !activeNpc}
         onOpenFacility={handleFacility}
         onHover={setHover}
         onWebglError={onWebglError}
         onOrderStats={setOrderStats}
         onFirstInteract={() => setShowHint(false)}
         onSceneProgress={onSceneProgress}
+        neighborhood={nb.shops}
+        streetNpcs={streetNpcs}
+        onOpenNpc={openNpc}
+        activeNpcId={activeNpc?.id ?? null}
       />
 
       {/* 顶部 HUD */}
@@ -312,10 +396,30 @@ export default function GameWorkbench({
       </div>
 
       {/* 首次操作提示 */}
-      {showHint && !drawerOpen && !panelKey && (
+      {showHint && !drawerOpen && !panelKey && !activeNpc && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 brutal-chip px-3 py-1.5 text-xs bg-background/95 pointer-events-none">
-          点击移动 · 拖动旋转 · 滚轮缩放 · 绿植/猫/凳子/餐桌/吊灯均可点击互动
+          点击移动 · 拖动旋转 · 滚轮缩放 · 点击附近路人聊聊消费偏好 · 绿植/猫/凳子/吊灯可互动
         </div>
+      )}
+
+      {/* 附近街区加载/降级提示 */}
+      {(nb.status === "loading" || (nb.status === "fallback" && nb.message)) && !activeNpc && (
+        <div className="absolute top-16 left-3 z-20 brutal-chip px-2.5 py-1 text-[11px] bg-background/90 pointer-events-none max-w-[60vw]">
+          {nb.status === "loading" ? "正在加载附近街区…" : nb.message}
+        </div>
+      )}
+
+      {/* 路人聊天侧栏（关闭后该 NPC 恢复行走；会话保留到刷新页面） */}
+      {activeNpc && (
+        <NpcChatPanel
+          npc={activeNpc}
+          messages={chats[activeNpc.id] ?? []}
+          sending={chatSending}
+          error={chatError}
+          onClose={closeNpc}
+          onSend={sendNpcMessage}
+          onRetry={retryNpcMessage}
+        />
       )}
 
       {/* 猫命名面板（首次投喂后，仅一次） */}
@@ -345,7 +449,7 @@ export default function GameWorkbench({
       )}
 
       {/* 悬停设施名 */}
-      {hover && !drawerOpen && !panelKey && (
+      {hover && !drawerOpen && !panelKey && !activeNpc && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 brutal-chip px-2.5 py-1 text-xs bg-background/90 pointer-events-none">
           {hover}
         </div>

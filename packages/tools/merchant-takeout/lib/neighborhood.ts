@@ -37,6 +37,10 @@ export const NEARBY_MAX = 12;
 export const NEARBY_RADIUS_M = 500;
 /** 建筑最小间距（3D 世界单位，1 单位 = 0.5m） */
 export const NEARBY_MIN_SPACING = 4.5;
+/** 路人聊天约束（客户端/服务端共用；放这里保证客户端 import 不带进 ai SDK） */
+export const NPC_MAX_MESSAGE_LEN = 500;
+export const NPC_MAX_TURNS = 12;
+export const NPC_MAX_NEARBY = 12;
 /** 压缩环带半径：14（贴现有街区）.. 34（可望不可即的远端） */
 const RING_MIN = 14;
 const RING_MAX = 34;

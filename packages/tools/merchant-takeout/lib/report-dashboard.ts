@@ -20,6 +20,111 @@ export interface DashboardMetric {
   tone?: "positive" | "negative" | "neutral";
 }
 
+/** 年度损益摘要（含/无活动对照） */
+export interface AnnualPLSummary {
+  totalOrders: number;
+  grossRevenue: number;
+  packagingIncome: number;
+  customerPayment: number;
+  platformFee: number;
+  deliveryCost: number;
+  merchantDiscount: number;
+  settlement: number;
+  foodCost: number;
+  lossCost: number;
+  packagingCost: number;
+  contribution: number;
+  laborCost: number;
+  fixedCost: number;
+  netProfit: number;
+  perOrderContribution: number;
+  perOrderNet: number;
+  netMargin: number;
+  // 无活动基线
+  baselineContribution: number;
+  baselineNet: number;
+  activityImpact: number;
+  // 活动保本增量
+  breakevenIncrementalOrders: number | null;
+  incrementalPercentage: number | null;
+}
+
+/** 计算年度损益摘要 + 无活动基线对照 */
+export function buildAnnualPLSummary(store: MerchantStore): AnnualPLSummary | null {
+  const annual = calculateAnnualSummary(store);
+  if (!annual) return null;
+  const sim = calculateSimulation(store, buildPhases(store));
+  const m = sim.months.reduce((acc, mo) => {
+    const r = mo.result;
+    return {
+      orders: (acc.orders || 0) + r.totalOrders,
+      gross: (acc.gross || 0) + r.grossRevenue,
+      pack: (acc.pack || 0) + r.packagingIncome,
+      customerPay: (acc.customerPay || 0) + r.customerPaymentRevenue,
+      platformFee: (acc.platformFee || 0) + r.commissionCost + r.fixedServiceFeeCost,
+      delivery: (acc.delivery || 0) + r.deliveryCost,
+      discount: (acc.discount || 0) + r.merchantDiscountCost,
+      settle: (acc.settle || 0) + r.settlementRevenue,
+      food: (acc.food || 0) + r.foodCost,
+      loss: (acc.loss || 0) + r.lossCost,
+      packCost: (acc.packCost || 0) + r.packagingCost,
+      contrib: (acc.contrib || 0) + r.grossContribution,
+      labor: (acc.labor || 0) + r.laborCost,
+      fixed: (acc.fixed || 0) + r.fixedCost,
+      net: (acc.net || 0) + r.netProfit,
+    };
+  }, {} as Record<string, number>);
+
+  // 无活动基线：清空活动重新模拟
+  const noActivityStore: MerchantStore = { ...store, activities: { list: [], stackOrder: [] } };
+  const noSim = calculateSimulation(noActivityStore, buildPhases(noActivityStore));
+  const baselineNet = noSim.months.reduce((s, mo) => s + mo.result.netProfit, 0);
+  const baselineContribution = noSim.months.reduce((s, mo) => s + mo.result.grossContribution, 0);
+
+  const totalOrders = m.orders || 0;
+  const perOrderContribution = totalOrders > 0 ? (m.contrib || 0) / totalOrders : 0;
+  const perOrderNet = totalOrders > 0 ? (m.net || 0) / totalOrders : 0;
+  const netMargin = (m.gross || 0) > 0 ? (m.net || 0) / (m.gross || 1) : 0;
+  const activityImpact = (m.net || 0) - baselineNet;
+  const hasActivity = store.activities.list.length > 0;
+
+  // 保本增量：活动利润影响 ÷ 当前单笔贡献利润
+  const breakevenIncrementalOrders =
+    hasActivity && perOrderContribution > 0 && activityImpact < 0
+      ? Math.ceil(Math.abs(activityImpact) / perOrderContribution)
+      : null;
+  const incrementalPercentage =
+    breakevenIncrementalOrders !== null && totalOrders > 0
+      ? (breakevenIncrementalOrders / totalOrders) * 100
+      : null;
+
+  return {
+    totalOrders,
+    grossRevenue: m.gross || 0,
+    packagingIncome: m.pack || 0,
+    customerPayment: m.customerPay || 0,
+    platformFee: m.platformFee || 0,
+    deliveryCost: m.delivery || 0,
+    merchantDiscount: m.discount || 0,
+    settlement: m.settle || 0,
+    foodCost: m.food || 0,
+    lossCost: m.loss || 0,
+    packagingCost: m.packCost || 0,
+    contribution: m.contrib || 0,
+    laborCost: m.labor || 0,
+    fixedCost: m.fixed || 0,
+    netProfit: m.net || 0,
+    perOrderContribution,
+    perOrderNet,
+    netMargin,
+    baselineContribution,
+    baselineNet,
+    activityImpact,
+    breakevenIncrementalOrders,
+    incrementalPercentage,
+  };
+}
+
 export interface DashboardDimension {
   id: ReportDimensionId;
   title: string;
@@ -167,7 +272,7 @@ function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
     status,
     metrics: [
       { label: "平均商品原价", value: `${formatMoney(avgGross)}/单` },
-      { label: "单均贡献利润", value: `${formatMoney(contrib)}/单`, tone: contrib >= 0 ? "positive" : "negative" },
+      { label: "单笔贡献利润（未扣人工和固定成本）", value: `${formatMoney(contrib)}/单`, tone: contrib >= 0 ? "positive" : "negative" },
       { label: "食材成本率", value: rate(food) },
       { label: "平台服务成本率", value: rate(platformService), tone: "neutral" },
       { label: "商家活动承担率", value: rate(discount), tone: "neutral" },
@@ -175,7 +280,7 @@ function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
       { label: "推广成本率", value: rate(promotion), tone: "neutral" },
       { label: "综合平台履约成本率", value: rate(related), tone: related / (revenue || 1) > 0.25 ? "negative" : "neutral" },
       { label: "单均平台综合成本", value: perOrder(related) },
-      { label: "人工成本率", value: rate(labor) },
+      { label: "全年平均分摊人工", value: perOrder(labor) },
     ],
   };
 }

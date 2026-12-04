@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import type { AiReport, MerchantStore, ReportStatus, ReportDimension, StoredAiReport } from "../../lib/types";
 import { getEvidenceSummary } from "../../lib/reference";
-import { buildDecisionDashboard, type DashboardMetric, type DashboardDimension } from "../../lib/report-dashboard";
+import { buildDecisionDashboard, buildAnnualPLSummary, type DashboardMetric, type DashboardDimension, type AnnualPLSummary } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
 import { formatMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
@@ -35,6 +35,123 @@ function TopMetric({ m }: { m: DashboardMetric }) {
     <div className="brutal bg-card p-3">
       <div className="text-xs text-muted-foreground">{m.label}</div>
       <div className={`text-lg font-black font-mono mt-1 ${m.tone === "negative" ? "text-orange" : "text-foreground"}`}>{m.value}</div>
+    </div>
+  );
+}
+
+/** 彩色 Hero 卡：按类型区分视觉层级 */
+function HeroMetric({ label, value, sub, kind }: { label: string; value: string; sub?: string; kind: "revenue" | "profit" | "cost" | "cash" | "orders" }) {
+  const bg = kind === "revenue" ? "bg-blue-soft" : kind === "profit" ? "bg-lime-soft" : kind === "cost" ? "bg-orange-soft" : kind === "cash" ? "bg-yellow-soft" : "bg-purple-soft";
+  return (
+    <div className={`brutal ${bg} p-3`}>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-xl font-black font-mono mt-1 text-foreground">{value}</div>
+      {sub && <div className="text-[10px] text-muted-foreground mt-0.5">{sub}</div>}
+    </div>
+  );
+}
+
+/** 年度资金桥行 */
+function BridgeRow({ label, value, kind, bold, indent }: { label: string; value: string; kind: "income" | "cost" | "total"; bold?: boolean; indent?: boolean }) {
+  const color = kind === "income" ? "text-blue" : kind === "cost" ? "text-orange" : "text-foreground";
+  return (
+    <div className={`flex items-baseline justify-between gap-2 ${indent ? "pl-3" : ""} ${bold ? "font-black" : ""}`}>
+      <span className={`text-xs ${indent ? "text-muted-foreground" : "text-foreground"} ${bold ? "font-bold" : ""}`}>{label}</span>
+      <span className={`text-sm font-mono ${color} ${bold ? "font-black" : ""}`}>{value}</span>
+    </div>
+  );
+}
+
+/** 年度损益摘要卡 */
+function AnnualPLCard({ pl }: { pl: AnnualPLSummary }) {
+  const hasActivity = pl.activityImpact !== 0;
+  return (
+    <div className="brutal bg-card p-4 space-y-3">
+      <div className="text-sm font-black font-heading text-foreground">年度损益摘要</div>
+
+      {/* Hero 指标 */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <HeroMetric label="年度订单" value={pl.totalOrders.toLocaleString("zh-CN")} kind="orders" />
+        <HeroMetric label="年度商品销售额" value={money(pl.grossRevenue)} kind="revenue" />
+        <HeroMetric label="首年税后净利润" value={money(pl.netProfit)} sub={`净利润率 ${(pl.netMargin * 100).toFixed(1)}%`} kind="profit" />
+        <HeroMetric label="单笔贡献利润" value={`${money(pl.perOrderContribution)}/单`} sub={`单均最终净利 ${money(pl.perOrderNet)}/单`} kind="cash" />
+      </div>
+
+      {/* 资金桥 */}
+      <div className="brutal bg-muted/20 p-3 space-y-1">
+        <div className="text-[11px] font-bold text-muted-foreground mb-1.5">资金去向（从销售额到净利润）</div>
+        <BridgeRow label="商品销售额" value={money(pl.grossRevenue)} kind="income" bold />
+        <BridgeRow label="+ 顾客包装费" value={money(pl.packagingIncome)} kind="income" indent />
+        <BridgeRow label="= 顾客实付" value={money(pl.customerPayment)} kind="income" bold />
+        <BridgeRow label="- 平台服务费" value={`-${money(pl.platformFee)}`} kind="cost" indent />
+        <BridgeRow label="- 商家配送费" value={`-${money(pl.deliveryCost)}`} kind="cost" indent />
+        {hasActivity && <BridgeRow label="- 商家活动承担（吃货卡等）" value={`-${money(pl.merchantDiscount)}`} kind="cost" indent />}
+        <BridgeRow label="= 商家结算收入" value={money(pl.settlement)} kind="total" bold />
+        <BridgeRow label="- 食材" value={`-${money(pl.foodCost)}`} kind="cost" indent />
+        <BridgeRow label="- 食材损耗" value={`-${money(pl.lossCost)}`} kind="cost" indent />
+        <BridgeRow label="- 包装耗材" value={`-${money(pl.packagingCost)}`} kind="cost" indent />
+        <BridgeRow label="= 贡献利润（未扣人工和固定成本）" value={money(pl.contribution)} kind="total" bold />
+        <BridgeRow label="- 阶梯人工" value={`-${money(pl.laborCost)}`} kind="cost" indent />
+        <BridgeRow label="- 月固定成本（房租/水电气/网络）" value={`-${money(pl.fixedCost)}`} kind="cost" indent />
+        <BridgeRow label="= 首年税后净利润" value={money(pl.netProfit)} kind="total" bold />
+      </div>
+
+      {/* 活动效果分析 */}
+      {hasActivity && (
+        <div className="brutal bg-yellow-soft/50 p-3 space-y-1.5">
+          <div className="text-[11px] font-bold text-foreground">活动效果分析</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
+            <div>
+              <div className="text-[10px] text-muted-foreground">含活动净利润</div>
+              <div className="font-bold text-foreground">{money(pl.netProfit)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-muted-foreground">无活动基线净利润</div>
+              <div className="font-bold text-foreground">{money(pl.baselineNet)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-muted-foreground">活动利润影响</div>
+              <div className={`font-bold ${pl.activityImpact < 0 ? "text-orange" : "text-lime"}`}>
+                {pl.activityImpact >= 0 ? "+" : ""}{money(pl.activityImpact)}
+              </div>
+            </div>
+            {pl.breakevenIncrementalOrders !== null && (
+              <>
+                <div>
+                  <div className="text-[10px] text-muted-foreground">保本需新增订单</div>
+                  <div className="font-bold text-orange">{pl.breakevenIncrementalOrders.toLocaleString("zh-CN")} 单/年</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground">需要销量增幅</div>
+                  <div className="font-bold text-orange">
+                    {pl.incrementalPercentage !== null ? `+${pl.incrementalPercentage.toFixed(1)}%` : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground">无活动单笔贡献</div>
+                  <div className="font-bold text-foreground">{money(pl.baselineContribution / pl.totalOrders)}/单</div>
+                </div>
+              </>
+            )}
+          </div>
+          {pl.breakevenIncrementalOrders !== null && (
+            <div className="text-[10px] text-muted-foreground leading-relaxed">
+              当前活动使商家每单平均多承担成本，需要额外订单才能覆盖。若预测订单量增幅低于此值，参加活动反而降低全年利润。
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 固定成本明细 */}
+      <details className="brutal bg-muted/20 p-2">
+        <summary className="cursor-pointer text-[11px] font-bold text-muted-foreground">月固定成本明细</summary>
+        <div className="text-xs font-mono mt-1.5 space-y-0.5 text-muted-foreground">
+          <div className="flex justify-between"><span>房租</span><span>{money(pl.fixedCost / 12 * 0.74)}</span></div>
+          <div className="flex justify-between"><span>水电气</span><span>{money(pl.fixedCost / 12 * 0.24)}</span></div>
+          <div className="flex justify-between"><span>其他（网络等）</span><span>{money(pl.fixedCost / 12 * 0.02)}</span></div>
+          <div className="flex justify-between font-bold text-foreground"><span>月合计</span><span>{money(pl.fixedCost / 12)}</span></div>
+        </div>
+      </details>
     </div>
   );
 }
@@ -92,6 +209,7 @@ export default function ReportView({
   const api = useMerchantApi();
 
   const dashboard = useMemo(() => buildDecisionDashboard(store), [store]);
+  const annualPL = useMemo(() => buildAnnualPLSummary(store), [store]);
 
   useEffect(() => {
     let cancelled = false;
@@ -189,6 +307,9 @@ export default function ReportView({
           </div>
         </details>
       )}
+
+      {/* 年度损益摘要（含资金桥和活动效果分析） */}
+      {annualPL && <AnnualPLCard pl={annualPL} />}
 
       {/* 顶部核心指标 */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

@@ -1278,13 +1278,14 @@ export function buildNeighborhoodShop(shop: NeighborhoodShop): { group: THREE.Gr
   }
 
   // 立柱招牌：自适应真实店名 + 类型小字（距离/地址在悬停里）
+  // 先底板后文字面片；面片比底板前表面（z=-2.31）再外移 0.02——共面会深度冲突导致门头无字
   const tex = makeStorefrontSignTex(shop);
   const faceMat = lam(0xf0e6d0, { map: tex, emissive: 0xffc870, emissiveMap: tex, emissiveIntensity: 0.3 });
   const face = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.6), faceMat);
-  face.position.set(0, 3.85, -2.31);
+  face.position.set(0, 3.85, -2.33);
   face.castShadow = false;
+  group.add(box(4.5, 1.85, 0.12, lam(0x241c12), 0, 3.85, -2.25)); // 招牌底板（前表面 -2.31）
   group.add(face);
-  group.add(box(4.5, 1.85, 0.12, lam(0x241c12), 0, 3.85, -2.25)); // 招牌底板
   group.add(box(0.12, 1.0, 0.12, lam(0x1c1917), -1.8, 3.35, -2.25));
   group.add(box(0.12, 1.0, 0.12, lam(0x1c1917), 1.8, 3.35, -2.25));
   group.position.set(shop.sceneX, 0, shop.sceneZ);

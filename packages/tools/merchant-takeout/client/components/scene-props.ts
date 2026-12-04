@@ -1278,17 +1278,19 @@ export function buildNeighborhoodShop(shop: NeighborhoodShop): { group: THREE.Gr
   }
 
   // 立柱招牌：自适应真实店名 + 类型小字（距离/地址在悬停里）
-  // 面片默认法线 +z，而商铺前脸（局部 -z）朝向中心观察者——必须 DoubleSide 否则被背面剔除只见空底板
+  // 面片绕 Y 旋转 π：法线（本地 +z）翻转到 -z 朝向中心观察者（正面可见），
+  // 且从观察者视角文字左右方向同时翻正（原先背面视角是镜像的）——不需要 UV 翻转
   const tex = makeStorefrontSignTex(shop);
   const faceMat = lam(0xf0e6d0, {
     map: tex,
     emissive: 0xffc870,
     emissiveMap: tex,
     emissiveIntensity: 0.3,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const face = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.6), faceMat);
   face.position.set(0, 3.85, -2.33);
+  face.rotation.y = Math.PI;
   face.castShadow = false;
   group.add(box(4.5, 1.85, 0.12, lam(0x241c12), 0, 3.85, -2.25)); // 招牌底板（前表面 -2.31，面片再外移 0.02 防共面深度冲突）
   group.add(face);

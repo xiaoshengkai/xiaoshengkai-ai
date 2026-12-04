@@ -75,6 +75,16 @@ export interface MonthResult {
   deliveryCost: number; // 商家配送费总额
   merchantDiscountCost: number;
   activityIncrementalOrders: number | null;
+  // 资金流完整性字段（推演表对账用）
+  avgCustomerPayment: number; // 顾客实付（单均）
+  avgPlatformSubsidy: number; // 平台补贴（单均）
+  customerPaymentRevenue: number; // 顾客实付总额（含包装配送）
+  platformSubsidyRevenue: number; // 平台补贴总额（吃货卡/平台活动）
+  packagingIncome: number; // 顾客包装费收入
+  deliveryIncome: number; // 顾客配送费收入
+  grossContribution: number; // 贡献利润总额 = monthContribution + promotionBudget
+  fixedCost: number; // 月固定成本（房租水电气物业网络垃圾其他）
+  promotionCost: number; // 推广预算
 }
 
 export interface SimulationPhase extends MonthInput {
@@ -270,7 +280,7 @@ function laborCost(store: MerchantStore, totalOrders: number): number {
   return top ? base + staffCostTotal(top.members) : base;
 }
 
-/** 不可回收开办成本：优先选址成本，缺省回退 oneTime（旧数据兼容） */
+/** 不可回收开办成本：优先选址成本，缺省回退 oneTime（旧数据兼容）；首批原料计入（开业前一次性采购） */
 export function nonRecoverableCosts(store: MerchantStore): number {
   const c = store.costs.oneTime;
   const loc = selectedLocation(store);
@@ -281,6 +291,7 @@ export function nonRecoverableCosts(store: MerchantStore): number {
     (loc?.transferFee || c.transferFee) +
     (loc?.agencyFee || c.agencyFee) +
     c.license +
+    c.initialInventory +
     c.openingPromotion
   );
 }
@@ -412,6 +423,10 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   let avgCommission = 0;
   let avgMerchantDiscountCost = 0;
   let avgMerchantDeliveryCost = 0;
+  let avgCustomerPayment = 0;
+  let avgPlatformSubsidy = 0;
+  let avgPackagingIncome = 0;
+  let avgDeliveryIncome = 0;
   results.forEach((r, i) => {
     const w = totalShare > 0 ? (store.baskets[i].orderShare || 0) / totalShare : 0;
     avgContribution += r.contribution * w;
@@ -423,6 +438,10 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
     avgCommission += r.commission * w;
     avgMerchantDiscountCost += r.merchantDiscountCost * w;
     avgMerchantDeliveryCost += r.merchantDeliveryCost * w;
+    avgCustomerPayment += r.customerPayment * w;
+    avgPlatformSubsidy += r.platformSubsidy * w;
+    avgPackagingIncome += r.packagingIncome * w;
+    avgDeliveryIncome += r.deliveryIncome * w;
   });
 
   const grossRevenue = totalOrders * avgGrossProduct;
@@ -505,6 +524,15 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
     deliveryCost,
     merchantDiscountCost,
     activityIncrementalOrders,
+    avgCustomerPayment,
+    avgPlatformSubsidy,
+    customerPaymentRevenue: totalOrders * avgCustomerPayment,
+    platformSubsidyRevenue: totalOrders * avgPlatformSubsidy,
+    packagingIncome: totalOrders * avgPackagingIncome,
+    deliveryIncome: totalOrders * avgDeliveryIncome,
+    grossContribution: monthContribution + input.promotionBudget,
+    fixedCost: fixed,
+    promotionCost: input.promotionBudget,
   };
 }
 

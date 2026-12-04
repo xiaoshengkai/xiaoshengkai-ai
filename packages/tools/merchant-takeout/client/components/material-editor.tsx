@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, X, Database } from "lucide-react";
 import type { StoreMaterial, StoreProduct } from "../../lib/types";
 import { productsUsingMaterial } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
@@ -29,8 +29,8 @@ interface MaterialEditorProps {
   onChange: (materials: StoreMaterial[]) => void;
 }
 
-/** 食材与耗材库：每家店独立维护；被菜单引用的物料禁止删除 */
-export default function MaterialEditor({ materials, products, onChange }: MaterialEditorProps) {
+/** 物料列表（抽屉内部复用） */
+function MaterialList({ materials, products, onChange }: MaterialEditorProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const patch = (id: string, m: Partial<StoreMaterial>) =>
@@ -53,12 +53,9 @@ export default function MaterialEditor({ materials, products, onChange }: Materi
   };
 
   return (
-    <div className="brutal bg-card p-4 space-y-3">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-bold text-foreground">食材与耗材库</h3>
-          <p className="text-[11px] text-muted-foreground mt-0.5">录入每种食材/耗材的单位成本与损耗，菜单配方按此计算</p>
-        </div>
+        <p className="text-[11px] text-muted-foreground">录入每种食材/耗材的单位成本与损耗，菜单配方按此计算</p>
         <button
           type="button"
           onClick={add}
@@ -128,7 +125,7 @@ export default function MaterialEditor({ materials, products, onChange }: Materi
                   </div>
                   <div className="min-w-0 flex items-end">
                     <div className="text-xs font-mono text-muted-foreground w-full pb-1.5">
-                      含损耗成本 <span className="text-foreground font-bold">{formatMoney(withLoss)}</span>/{m.unit || "个"}
+                      含损耗 <span className="text-foreground font-bold">{formatMoney(withLoss)}</span>/{m.unit || "个"}
                     </div>
                   </div>
                 </div>
@@ -153,5 +150,54 @@ export default function MaterialEditor({ materials, products, onChange }: Materi
         className="w-full px-2 py-1.5 text-xs border-2 border-border bg-card"
       />
     </div>
+  );
+}
+
+/** 食材与耗材库：主页面只显示摘要入口，点击打开右侧抽屉编辑 */
+export default function MaterialEditor({ materials, products, onChange }: MaterialEditorProps) {
+  const [open, setOpen] = useState(false);
+  const ingredientCount = materials.filter((m) => m.kind === "ingredient").length;
+  const packagingCount = materials.filter((m) => m.kind === "packaging").length;
+
+  return (
+    <>
+      <div className="brutal bg-card p-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 border-2 border-border flex items-center justify-center shrink-0 bg-yellow-soft">
+            <Database className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-foreground">食材与耗材库</div>
+            <div className="text-[11px] text-muted-foreground">
+              {materials.length > 0 ? `${materials.length} 项（${ingredientCount} 食材 / ${packagingCount} 耗材）` : "尚未配置物料"}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="brutal-btn px-3 py-1.5 text-xs font-bold bg-card shrink-0"
+        >
+          管理
+        </button>
+      </div>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => setOpen(false)}>
+          <div
+            className="brutal bg-card border-l-[3px] border-border w-full sm:w-[min(680px,94vw)] h-full overflow-auto pointer-events-auto p-4 @container"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-3 sticky top-0 bg-card z-10 pb-2 border-b-2 border-border">
+              <h3 className="text-base font-black font-heading">食材与耗材库</h3>
+              <button onClick={() => setOpen(false)} className="brutal-btn p-1 bg-card" aria-label="关闭物料库">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <MaterialList materials={materials} products={products} onChange={onChange} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

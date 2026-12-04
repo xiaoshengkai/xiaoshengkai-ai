@@ -34,12 +34,12 @@ test("buildDecisionDashboard 恰好 5 个维度", () => {
   assert.equal(d.topMetrics.length, 4);
 });
 
-test("buildDecisionDashboard 资金维度含开业前现金需求 35,000", () => {
+test("buildDecisionDashboard 资金维度含开业前现金需求 37,000（含首批原料）", () => {
   const d = buildDecisionDashboard(makeStore());
   const capital = d.dimensions.find((x) => x.id === "capital")!;
   const need = capital.metrics.find((m) => m.label === "开业前现金需求");
   assert.ok(need, "应有开业前现金需求");
-  assert.equal(need.value, "¥ 35,000.00");
+  assert.equal(need.value, "¥ 37,000.00");
 });
 
 test("parseReportJson 补全 5 维度并截断行动到 3 条", () => {

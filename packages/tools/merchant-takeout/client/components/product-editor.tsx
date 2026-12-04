@@ -203,22 +203,19 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                   </div>
                 )}
 
-                <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">食材成本</span>
+                <div className="border-t-2 border-border pt-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono">
+                    <span className="text-muted-foreground">食材</span>
                     <span>{formatMoney(cost.foodCost)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">食材损耗</span>
+                    <span className="text-muted-foreground mx-0.5">｜</span>
+                    <span className="text-muted-foreground">损耗</span>
                     <span>{formatMoney(cost.lossCost)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">包装耗材</span>
+                    <span className="text-muted-foreground mx-0.5">｜</span>
+                    <span className="text-muted-foreground">包装</span>
                     <span>{formatMoney(cost.packagingCost)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold">
-                    <span>商品总成本</span>
-                    <span>{formatMoney(cost.totalCost)}</span>
+                    <span className="text-muted-foreground mx-0.5">｜</span>
+                    <span className="font-bold text-foreground">总计</span>
+                    <span className="font-bold text-foreground">{formatMoney(cost.totalCost)}</span>
                   </div>
                 </div>
               </li>

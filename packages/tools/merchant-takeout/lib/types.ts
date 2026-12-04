@@ -153,15 +153,36 @@ export interface StoreStaffing {
   tiers: StaffingTier[]; // 增员档位
 }
 
-/** 商品/套餐（不做原料配方，直接填单份食材总成本 + 损耗率 + 包装） */
-export interface StoreProduct {
+/** 物料类型：食材 / 包装耗材（计算口径不同：食材损耗单列，包装损耗并入包装成本） */
+export type MaterialKind = "ingredient" | "packaging";
+
+/** 菜单商品类型：单品 / 套餐（计算同构，仅展示分组与标签） */
+export type ProductKind = "single" | "combo";
+
+/** 店铺级物料（食材与包装耗材同库，每家店独立维护） */
+export interface StoreMaterial {
   id: string;
   name: string;
+  kind: MaterialKind;
+  unit: string; // 个/块/份/克/包…，允许自定义
+  unitCost: number; // 元/单位（使用单位，非采购规格）
+  lossRate: number; // 损耗率 0~1（包装通常 0）
+}
+
+/** 菜单配方行：物料引用 + 数量（>0，最多 3 位小数） */
+export interface ProductRecipeItem {
+  materialId: string;
+  quantity: number;
+}
+
+/** 菜单商品/套餐（成本由配方派生，不做原料嵌套；不允许商品引用商品） */
+export interface StoreProduct {
+  id: string;
+  type: ProductKind;
+  name: string;
   price: number; // 售价
-  ingredientCost: number; // 单份食材总成本
-  lossRate: number; // 损耗率（0~1）
-  packagingCost: number; // 包装成本
-  packagingFee: number; // 包装收费
+  packagingFee: number; // 顾客支付包装费（按商品数量累加）
+  recipe: ProductRecipeItem[];
 }
 
 /** 典型购物篮（商品组合 + 订单占比，占比合计 100%） */
@@ -435,7 +456,7 @@ export type EvidenceSource = "user" | "preset" | "web" | "ai";
 /** 证据状态：suggested=仅展示参考、confirmed=已确认写入 */
 export type EvidenceStatus = "suggested" | "confirmed";
 
-/** 证据目标键：稳定定位某个具体字段（商品/人员/地址/阶段用 id 区分） */
+/** 证据目标键：稳定定位某个具体字段（人员/地址/阶段用 id 区分；商品成本来自物料配方，不再有商品级证据） */
 export type EvidenceTarget =
   | "costs:monthlyFixed:utilities"
   | "costs:oneTime:renovation"
@@ -444,8 +465,6 @@ export type EvidenceTarget =
   | "platform:merchantDeliveryFee"
   | `location:${string}:annualRent`
   | `staff:${string}:monthlySalary`
-  | `product:${string}:ingredientCost`
-  | `product:${string}:lossRate`
   | `sales:${MonthIndex}:naturalOrders`
   | `sales:${MonthIndex}:promotionBudget`
   | `sales:${MonthIndex}:promotionCostPerOrder`;
@@ -484,6 +503,7 @@ export interface MerchantStore {
   locations: StoreLocation[];
   costs: StoreCosts;
   staffing: StoreStaffing;
+  materials: StoreMaterial[];
   products: StoreProduct[];
   baskets: StoreBasket[];
   platformRules: PlatformRules;

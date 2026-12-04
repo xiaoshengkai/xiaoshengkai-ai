@@ -6,6 +6,7 @@ import type { BasketItem, PlatformRules, StoreActivities, StoreBasket, StoreMate
 import { calculateBasket } from "../../lib/calculate";
 import { hasCompleteMenu } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -113,13 +114,11 @@ export default function BasketEditor({ baskets, products, materials, platformRul
                     className="flex-1 px-2 py-1.5 text-sm font-bold border-2 border-border bg-card"
                   />
                   <label htmlFor={`basket-share-${b.id}`} className="text-[11px] text-muted-foreground shrink-0">占比</label>
-                  <input
+                  <NumberField
                     id={`basket-share-${b.id}`}
-                    type="number"
-                    min={0}
                     value={b.orderShare}
-                    onChange={(e) => patch(b.id, { orderShare: e.target.value === "" ? 0 : Number(e.target.value) })}
-                    className="w-20 px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                    onChange={(v) => patch(b.id, { orderShare: v })}
+                    className="w-20"
                   />
                   <span className="text-xs text-muted-foreground shrink-0">%</span>
                   <button onClick={() => remove(b.id)} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除购物篮">
@@ -148,19 +147,14 @@ export default function BasketEditor({ baskets, products, materials, platformRul
                           </option>
                         ))}
                       </select>
-                      <input
-                        type="number"
-                        min={0}
-                        aria-label="数量"
+                      <NumberField
                         value={item.quantity}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           patch(b.id, {
-                            items: b.items.map((x, i) =>
-                              i === ii ? { ...x, quantity: e.target.value === "" ? 0 : Number(e.target.value) } : x,
-                            ),
+                            items: b.items.map((x, i) => (i === ii ? { ...x, quantity: v } : x)),
                           })
                         }
-                        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                        ariaLabel="数量"
                       />
                       <button
                         onClick={() =>

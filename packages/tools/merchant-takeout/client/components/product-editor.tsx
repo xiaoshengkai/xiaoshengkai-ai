@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Plus, Trash2, AlertTriangle } from "lucide-react";
 import type { ProductRecipeItem, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
 import { basketsUsingProduct, calculateProductCost, validateProductRecipe } from "../../lib/materials";
-import { roundMoney, formatMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -19,10 +20,6 @@ const emptyProduct = (type: StoreProduct["type"]): StoreProduct => ({
   packagingFee: 0,
   recipe: [],
 });
-
-function toNum(v: string): number {
-  return v === "" ? 0 : Number(v);
-}
 
 interface ProductEditorProps {
   materials: StoreMaterial[];
@@ -126,29 +123,11 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                 <div className="grid grid-cols-2 gap-2 @xl:grid-cols-2">
                   <div className="min-w-0">
                     <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
-                    <input
-                      id={`product-price-${p.id}`}
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={p.price}
-                      onChange={(e) => patch(p.id, { price: toNum(e.target.value) })}
-                      onBlur={(e) => patch(p.id, { price: roundMoney(toNum(e.target.value)) })}
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                    />
+                    <NumberField id={`product-price-${p.id}`} value={p.price} onChange={(v) => patch(p.id, { price: v })} money />
                   </div>
                   <div className="min-w-0">
                     <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客包装费（元/份）</label>
-                    <input
-                      id={`product-packfee-${p.id}`}
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={p.packagingFee}
-                      onChange={(e) => patch(p.id, { packagingFee: toNum(e.target.value) })}
-                      onBlur={(e) => patch(p.id, { packagingFee: roundMoney(toNum(e.target.value)) })}
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                    />
+                    <NumberField id={`product-packfee-${p.id}`} value={p.packagingFee} onChange={(v) => patch(p.id, { packagingFee: v })} money />
                   </div>
                 </div>
 
@@ -182,21 +161,16 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                           ))}
                           {m === undefined && <option value={item.materialId}>⚠ 失效物料</option>}
                         </select>
-                        <input
-                          type="number"
-                          min={0}
-                          step={0.001}
-                          aria-label="数量"
+                        <NumberField
                           value={item.quantity}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             patchRecipe(
                               p.id,
-                              p.recipe.map((x, i) =>
-                                i === ri ? { ...x, quantity: e.target.value === "" ? 0 : Number(e.target.value) } : x,
-                              ),
+                              p.recipe.map((x, i) => (i === ri ? { ...x, quantity: v } : x)),
                             )
                           }
-                          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                          step={0.001}
+                          ariaLabel="数量"
                         />
                         <button
                           onClick={() => patchRecipe(p.id, p.recipe.filter((_, i) => i !== ri))}

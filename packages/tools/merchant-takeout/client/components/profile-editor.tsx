@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { StoreProfile } from "../../lib/types";
 import { CATEGORIES } from "./meta";
-import { roundMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 function MoneyField({
   label,
@@ -18,17 +18,7 @@ function MoneyField({
   return (
     <div>
       <label htmlFor={id} className="text-xs text-muted-foreground block mb-1">{label}（元）</label>
-      <input
-        id={id}
-        type="number"
-        min={0}
-        step={0.01}
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
-        onBlur={(e) => onChange(roundMoney(e.target.value === "" ? 0 : Number(e.target.value)))}
-        placeholder="0"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-      />
+      <NumberField id={id} value={value} onChange={onChange} money />
     </div>
   );
 }

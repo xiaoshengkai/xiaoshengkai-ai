@@ -2,8 +2,9 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { StaffMember, StaffingTier, StoreStaffing } from "../../lib/types";
-import { formatMoney, roundMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
 import ReferenceField from "./reference-field";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -34,28 +35,21 @@ function MemberRow({
         aria-label="岗位"
         className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
       />
-      <input
-        type="number"
-        min={0}
+      <NumberField
         value={member.count}
-        onChange={(e) => onChange({ ...member, count: e.target.value === "" ? 0 : Number(e.target.value) })}
+        onChange={(v) => onChange({ ...member, count: v })}
         placeholder="人数"
-        aria-label="人数"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+        ariaLabel="人数"
       />
       {member.id ? (
         <ReferenceField target={`staff:${member.id}:monthlySalary`} label="月薪/人" money compact />
       ) : (
-        <input
-          type="number"
-          min={0}
-          step={0.01}
+        <NumberField
           value={member.monthlySalary}
-          onChange={(e) => onChange({ ...member, monthlySalary: e.target.value === "" ? 0 : Number(e.target.value) })}
-          onBlur={(e) => onChange({ ...member, monthlySalary: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
+          onChange={(v) => onChange({ ...member, monthlySalary: v })}
+          money
           placeholder="月薪/人"
-          aria-label="月薪（每人）"
-          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+          ariaLabel="月薪（每人）"
         />
       )}
       <button onClick={onRemove} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除人员">
@@ -149,19 +143,16 @@ export default function StaffEditor({ staffing, onChange }: StaffEditorProps) {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <label htmlFor={`tier-orders-${ti}`} className="text-xs text-muted-foreground">触发月订单量 ≥</label>
-                      <input
+                      <NumberField
                         id={`tier-orders-${ti}`}
-                        type="number"
-                        min={0}
                         value={tier.minMonthlyOrders}
-                        onChange={(e) => {
-                          const v = e.target.value === "" ? 0 : Number(e.target.value);
+                        onChange={(v) => {
                           const next = tiers
                             .map((t, i) => (i === ti ? { ...t, minMonthlyOrders: v } : t))
                             .sort((a, b) => a.minMonthlyOrders - b.minMonthlyOrders);
                           setTiers(next);
                         }}
-                        className="w-24 px-2 py-1 text-sm font-mono border-2 border-border bg-card"
+                        className="w-24"
                       />
                       <span className="text-xs text-muted-foreground">单</span>
                     </div>

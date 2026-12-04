@@ -2,10 +2,11 @@
 
 import { useId } from "react";
 import type { LocationCosts, StoreLocation } from "../../lib/types";
-import { formatMoney, roundMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
 import { calculateLocationMonthlyCosts } from "../../lib/calculate";
 import CompetitorEditor from "./competitor-editor";
 import ReferenceField from "./reference-field";
+import NumberField from "./number-field";
 
 /** 零值 LocationCosts，新增候选地址时使用 */
 export function defaultLocationCosts(): LocationCosts {
@@ -50,24 +51,13 @@ function NumField({
   money?: boolean;
 }) {
   const id = useId();
-  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
     <div>
       <label htmlFor={id} className="text-xs text-muted-foreground block mb-1">
         {label}
         {unit ? <span className="text-muted-foreground/60">（{unit}）</span> : null}
       </label>
-      <input
-        id={id}
-        type="number"
-        min={0}
-        step={money ? 0.01 : undefined}
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(toNum(e.target.value))}
-        onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
-        placeholder="0"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-      />
+      <NumberField id={id} value={value} onChange={onChange} money={money} />
     </div>
   );
 }

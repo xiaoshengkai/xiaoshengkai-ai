@@ -2,7 +2,7 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { Competitor } from "../../lib/types";
-import { roundMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -39,20 +39,8 @@ function NumInput({
   max?: number;
   money?: boolean;
 }) {
-  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
-    <input
-      id={id}
-      type="number"
-      min={min ?? 0}
-      max={max}
-      step={money ? 0.01 : step}
-      value={Number.isFinite(value) ? value : 0}
-      onChange={(e) => onChange(toNum(e.target.value))}
-      onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
-      placeholder="0"
-      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-    />
+    <NumberField id={id} value={value} onChange={onChange} step={step} min={min} max={max} money={money} />
   );
 }
 

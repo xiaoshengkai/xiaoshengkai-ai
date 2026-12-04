@@ -9,6 +9,7 @@ import { COMMISSION_BASE_LABELS, describeRuleSource, PLATFORM_LABELS, deliveryBa
 import { roundMoney } from "../../lib/numbers";
 import { useMerchantApi } from "./api";
 import ReferenceField from "./reference-field";
+import NumberField from "./number-field";
 import { useReference } from "./reference-context";
 
 const fmtPct = (v?: number) => (Number.isFinite(v) ? (v as number) * 100 : 0);
@@ -37,20 +38,9 @@ function NumInput({
   money?: boolean;
   step?: number;
 }) {
-  const toNum = (v: string) => (v === "" ? 0 : Number(v));
   return (
     <div className="flex items-center gap-1.5">
-      <input
-        id={id}
-        type="number"
-        min={0}
-        step={step ?? (money ? 0.01 : undefined)}
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(toNum(e.target.value))}
-        onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
-        placeholder="0"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-      />
+      <NumberField id={id} value={value} onChange={onChange} step={step} money={money} />
       {suffix && <span className="text-xs text-muted-foreground shrink-0">{suffix}</span>}
     </div>
   );

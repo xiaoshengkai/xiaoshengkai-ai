@@ -4,9 +4,10 @@ import { useId } from "react";
 import { MapPin } from "lucide-react";
 import type { OneTimeCosts, MonthlyFixedCosts, StoreCosts, StoreLocation } from "../../lib/types";
 import type { EvidenceTarget } from "../../lib/types";
-import { formatMoney, roundMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
 import { calculateLocationMonthlyCosts } from "../../lib/calculate";
 import ReferenceField from "./reference-field";
+import NumberField from "./number-field";
 
 function NumField({
   label,
@@ -21,17 +22,7 @@ function NumField({
   return (
     <div>
       <label htmlFor={id} className="text-xs text-muted-foreground block mb-1">{label}（元）</label>
-      <input
-        id={id}
-        type="number"
-        min={0}
-        step={0.01}
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
-        onBlur={(e) => onChange(roundMoney(e.target.value === "" ? 0 : Number(e.target.value)))}
-        placeholder="0"
-        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-      />
+      <NumberField id={id} value={value} onChange={onChange} money />
     </div>
   );
 }

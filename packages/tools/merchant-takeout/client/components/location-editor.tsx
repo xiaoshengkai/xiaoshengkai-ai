@@ -5,6 +5,7 @@ import { MapPin, Plus, Search, Trash2, Star, Loader2, Crosshair } from "lucide-r
 import type { PoiStats, StoreLocation } from "../../lib/types";
 import { loadAMap } from "./amap-loader";
 import { defaultLocationCosts } from "./location-cost-form";
+import NumberField from "./number-field";
 
 const POI_CATEGORIES = [
   { code: "120000", key: "residential", label: "住宅区" },
@@ -401,18 +402,17 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
               </div>
               <div className="flex items-center gap-2">
                 <label htmlFor={`${uid}-radius`} className="text-xs text-muted-foreground">配送半径</label>
-                <input
+                <NumberField
                   id={`${uid}-radius`}
-                  type="number"
-                  min={0.5}
-                  step={0.5}
                   value={current.deliveryRadius}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     patchLocation(current.id, {
-                      deliveryRadius: Math.max(0.5, Number(e.target.value) || 0.5),
+                      deliveryRadius: Math.max(0.5, v || 0.5),
                     })
                   }
-                  className="w-20 px-2 py-1 text-sm font-mono border-2 border-border bg-card"
+                  min={0.5}
+                  step={0.5}
+                  className="w-20"
                 />
                 <span className="text-xs text-muted-foreground">km</span>
               </div>

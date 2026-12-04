@@ -3,6 +3,7 @@
 import { AlertTriangle, CheckCircle2, Sparkles } from "lucide-react";
 import type { MerchantStore, StoreProfile, AudienceBucket } from "../../lib/types";
 import { inferAudienceMix } from "../../lib/audience";
+import NumberField from "./number-field";
 
 const BUCKETS: { key: AudienceBucket; label: string }[] = [
   { key: "students", label: "大学生" },
@@ -60,13 +61,10 @@ export default function AudienceMixEditor({
         {BUCKETS.map((b) => (
           <div key={b.key}>
             <label className="text-[11px] text-muted-foreground block mb-0.5">{b.label}（%）</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
+            <NumberField
               value={audience[b.key] || 0}
-              onChange={(e) => setBucket(b.key, e.target.value === "" ? 0 : Number(e.target.value))}
-              className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+              onChange={(v) => setBucket(b.key, v)}
+              max={100}
             />
           </div>
         ))}

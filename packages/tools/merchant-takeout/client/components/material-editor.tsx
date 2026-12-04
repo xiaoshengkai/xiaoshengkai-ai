@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { StoreMaterial, StoreProduct } from "../../lib/types";
 import { productsUsingMaterial } from "../../lib/materials";
-import { roundMoney, formatMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -21,10 +22,6 @@ const emptyMaterial = (): StoreMaterial => ({
   unitCost: 0,
   lossRate: 0,
 });
-
-function toNum(v: string): number {
-  return v === "" ? 0 : Number(v);
-}
 
 interface MaterialEditorProps {
   materials: StoreMaterial[];
@@ -123,30 +120,11 @@ export default function MaterialEditor({ materials, products, onChange }: Materi
                   </div>
                   <div className="min-w-0">
                     <label htmlFor={`mat-cost-${m.id}`} className="text-[11px] text-muted-foreground block mb-0.5">单位成本（元）</label>
-                    <input
-                      id={`mat-cost-${m.id}`}
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={m.unitCost}
-                      onChange={(e) => patch(m.id, { unitCost: toNum(e.target.value) })}
-                      onBlur={(e) => patch(m.id, { unitCost: roundMoney(toNum(e.target.value)) })}
-                      aria-label="单位成本"
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                    />
+                    <NumberField id={`mat-cost-${m.id}`} value={m.unitCost} onChange={(v) => patch(m.id, { unitCost: v })} money />
                   </div>
                   <div className="min-w-0">
                     <label htmlFor={`mat-loss-${m.id}`} className="text-[11px] text-muted-foreground block mb-0.5">损耗率（%）</label>
-                    <input
-                      id={`mat-loss-${m.id}`}
-                      type="number"
-                      min={0}
-                      step={0.1}
-                      value={m.lossRate}
-                      onChange={(e) => patch(m.id, { lossRate: toNum(e.target.value) / 100 })}
-                      aria-label="损耗率"
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                    />
+                    <NumberField id={`mat-loss-${m.id}`} value={m.lossRate} onChange={(v) => patch(m.id, { lossRate: v })} percent step={0.1} />
                   </div>
                   <div className="min-w-0 flex items-end">
                     <div className="text-xs font-mono text-muted-foreground w-full pb-1.5">

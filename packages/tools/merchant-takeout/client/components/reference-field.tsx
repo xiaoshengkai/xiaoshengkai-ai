@@ -5,7 +5,7 @@ import { Lightbulb } from "lucide-react";
 import type { EvidenceTarget, EvidenceSource } from "../../lib/types";
 import { useReference } from "./reference-context";
 import { resolveReference, getBusinessValue, isEvidenceStale } from "../../lib/reference";
-import { roundMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const SOURCE_META: Record<EvidenceSource, { label: string; cls: string }> = {
   user: { label: "用户实填", cls: "bg-lime-soft" },
@@ -35,16 +35,9 @@ export default function ReferenceField({ target, label, money, percent, step, co
   const [open, setOpen] = useState(false);
 
   const raw = getBusinessValue(store, target);
-  const displayValue = raw === null ? 0 : percent ? raw * 100 : raw;
   const evidence = getEvidence(target);
   const stale = evidence ? isEvidenceStale(store, target, evidence) : false;
   const range = resolveReference(store, target);
-
-  const onInput = (v: string) => {
-    const n = v === "" ? 0 : Number(v);
-    const value = percent ? n / 100 : n;
-    setUserValue(target, money ? roundMoney(value) : value);
-  };
 
   const badge = evidence ? SOURCE_META[evidence.source] : null;
 
@@ -85,16 +78,13 @@ export default function ReferenceField({ target, label, money, percent, step, co
   );
 
   const input = (
-    <input
-      type="number"
-      min={0}
-      step={money ? 0.01 : step}
-      value={Number.isFinite(displayValue) ? displayValue : 0}
-      onChange={(e) => onInput(e.target.value)}
-      onBlur={money ? (e) => onInput(e.target.value) : undefined}
-      placeholder="0"
-      aria-label={label}
-      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+    <NumberField
+      value={raw === null ? 0 : raw}
+      onChange={(v) => setUserValue(target, v)}
+      step={step}
+      money={money}
+      percent={percent}
+      ariaLabel={label}
     />
   );
 

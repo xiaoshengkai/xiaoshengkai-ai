@@ -2,7 +2,8 @@
 
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { StoreActivities, StoreActivity } from "../../lib/types";
-import { formatMoney, roundMoney } from "../../lib/numbers";
+import { formatMoney } from "../../lib/numbers";
+import NumberField from "./number-field";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -119,14 +120,12 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                 {a.type === "discount" && (
                   <div>
                     <label htmlFor={`act-discount-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">折扣率（%，90=打9折）</label>
-                    <input
+                    <NumberField
                       id={`act-discount-${a.id}`}
-                      type="number"
-                      min={0}
+                      value={Number.isFinite(a.rate) ? a.rate : 0}
+                      onChange={(v) => patch(a.id, { rate: v })}
+                      percent
                       max={100}
-                      value={Number.isFinite(a.rate) ? a.rate * 100 : 0}
-                      onChange={(e) => patch(a.id, { rate: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
                     />
                   </div>
                 )}
@@ -134,28 +133,20 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                   <>
                     <div>
                       <label htmlFor={`act-threshold-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">门槛（元）</label>
-                      <input
+                      <NumberField
                         id={`act-threshold-${a.id}`}
-                        type="number"
-                        min={0}
                         value={Number.isFinite(a.threshold) ? a.threshold : 0}
-                        step={0.01}
-                        onChange={(e) => patch(a.id, { threshold: e.target.value === "" ? 0 : Number(e.target.value) })}
-                        onBlur={(e) => patch(a.id, { threshold: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
-                        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                        onChange={(v) => patch(a.id, { threshold: v })}
+                        money
                       />
                     </div>
                     <div>
                       <label htmlFor={`act-reduction-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">减免（元）</label>
-                      <input
+                      <NumberField
                         id={`act-reduction-${a.id}`}
-                        type="number"
-                        min={0}
                         value={Number.isFinite(a.reduction) ? a.reduction : 0}
-                        step={0.01}
-                        onChange={(e) => patch(a.id, { reduction: e.target.value === "" ? 0 : Number(e.target.value) })}
-                        onBlur={(e) => patch(a.id, { reduction: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
-                        className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                        onChange={(v) => patch(a.id, { reduction: v })}
+                        money
                       />
                     </div>
                   </>
@@ -163,15 +154,11 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                 {a.type === "redPacket" && (
                   <div>
                     <label htmlFor={`act-amount-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">红包金额（元）</label>
-                    <input
+                    <NumberField
                       id={`act-amount-${a.id}`}
-                      type="number"
-                      min={0}
                       value={Number.isFinite(a.amount) ? a.amount : 0}
-                      step={0.01}
-                      onChange={(e) => patch(a.id, { amount: e.target.value === "" ? 0 : Number(e.target.value) })}
-                      onBlur={(e) => patch(a.id, { amount: roundMoney(e.target.value === "" ? 0 : Number(e.target.value)) })}
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                      onChange={(v) => patch(a.id, { amount: v })}
+                      money
                     />
                   </div>
                 )}
@@ -208,20 +195,18 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                         ))}
                       </div>
                     )}
-                    {a.mode === "expand" && (
-                      <div>
-                        <label htmlFor={`act-face-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">膨胀券面（元，商家保底 5 元）</label>
-                        <input
-                          id={`act-face-${a.id}`}
-                          type="number"
-                          min={5}
-                          value={Number.isFinite(a.faceValue) ? a.faceValue : 12}
-                          step={1}
-                          onChange={(e) => patch(a.id, { faceValue: e.target.value === "" ? 5 : Number(e.target.value) })}
-                          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
-                        />
-                      </div>
-                    )}
+                     {a.mode === "expand" && (
+                       <div>
+                         <label htmlFor={`act-face-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">膨胀券面（元，商家保底 5 元）</label>
+                         <NumberField
+                           id={`act-face-${a.id}`}
+                           value={Number.isFinite(a.faceValue) ? a.faceValue : 12}
+                           onChange={(v) => patch(a.id, { faceValue: v < 5 ? 5 : v })}
+                           min={5}
+                           step={1}
+                         />
+                       </div>
+                     )}
                     <div className="brutal bg-orange-soft p-2 text-[11px] text-muted-foreground leading-relaxed">
                       三层资金池：基础 5 元券由平台出（商家 0 成本，佣金仍按券前原价）；加码档商家 100% 自担；
                       膨胀档商家保底 5 元、超出部分平台补贴。务必去后台营销中心核实「超级会员红包」开关，以结算单为准。
@@ -231,14 +216,12 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                 {a.type !== "superFoodieCard" && (
                   <div>
                     <label htmlFor={`act-share-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家承担（%）</label>
-                    <input
+                    <NumberField
                       id={`act-share-${a.id}`}
-                      type="number"
-                      min={0}
+                      value={Number.isFinite(a.merchantShare) ? a.merchantShare : 1}
+                      onChange={(v) => patch(a.id, { merchantShare: v })}
+                      percent
                       max={100}
-                      value={Number.isFinite(a.merchantShare) ? a.merchantShare * 100 : 100}
-                      onChange={(e) => patch(a.id, { merchantShare: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
-                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
                     />
                   </div>
                 )}

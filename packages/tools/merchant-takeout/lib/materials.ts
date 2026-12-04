@@ -91,7 +91,7 @@ export function basketsUsingProduct(productId: string, baskets: StoreBasket[]): 
 }
 
 /** 菜单整体就绪：有商品且每个商品配方完整（利润计算与第 4 关通关的门禁） */
-export function hasCompleteMenu(store: MerchantStore): boolean {
+export function hasCompleteMenu(store: Pick<MerchantStore, "products" | "materials">): boolean {
   const products = store?.products ?? [];
   if (products.length === 0) return false;
   const materials = store?.materials ?? [];

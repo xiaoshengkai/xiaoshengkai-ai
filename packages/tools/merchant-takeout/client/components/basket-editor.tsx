@@ -1,7 +1,10 @@
 "use client";
 
-import { Plus, Trash2 } from "lucide-react";
-import type { BasketItem, StoreBasket, StoreProduct } from "../../lib/types";
+import { useState } from "react";
+import { Plus, Trash2, AlertTriangle } from "lucide-react";
+import type { BasketItem, PlatformRules, StoreActivities, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
+import { calculateBasket } from "../../lib/calculate";
+import { hasCompleteMenu } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
 
 const uid = () =>
@@ -11,15 +14,34 @@ const uid = () =>
 
 const fmt = formatMoney;
 
-const emptyBasket = (): StoreBasket => ({ id: uid(), name: "", items: [], orderShare: 0 });
-
 interface BasketEditorProps {
   baskets: StoreBasket[];
   products: StoreProduct[];
+  materials: StoreMaterial[];
+  platformRules: PlatformRules;
+  activities: StoreActivities;
   onChange: (baskets: StoreBasket[]) => void;
 }
 
-export default function BasketEditor({ baskets, products, onChange }: BasketEditorProps) {
+interface BasketSummary {
+  grossProduct: number;
+  totalDiscount: number;
+  packagingIncome: number;
+  deliveryIncome: number;
+  customerPayment: number;
+  settlement: number;
+  foodCost: number;
+  lossCost: number;
+  packagingCost: number;
+  contribution: number;
+}
+
+const emptyBasket = (): StoreBasket => ({ id: uid(), name: "", items: [], orderShare: 0 });
+
+/** 典型购物篮：一单买了哪些菜单商品；成本与实付直接复用 calculateBasket（单一真源） */
+export default function BasketEditor({ baskets, products, materials, platformRules, activities, onChange }: BasketEditorProps) {
+  const [calcError, setCalcError] = useState<string | null>(null);
+
   const patch = (id: string, b: Partial<StoreBasket>) =>
     onChange(baskets.map((x) => (x.id === id ? { ...x, ...b } : x)));
   const add = () => onChange([...baskets, emptyBasket()]);
@@ -36,22 +58,30 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
     );
   };
 
-  const summary = (b: StoreBasket) => {
-    let gross = 0;
-    let packagingIncome = 0;
-    let foodCost = 0;
-    for (const item of b.items) {
-      const p = products.find((x) => x.id === item.productId);
-      if (!p) continue;
-      const q = item.quantity;
-      gross += p.price * q;
-      packagingIncome += p.packagingFee * q;
-      foodCost += p.ingredientCost * q + p.ingredientCost * p.lossRate * q + p.packagingCost * q;
+  const summary = (b: StoreBasket): { r: BasketSummary | null; error: string | null } => {
+    try {
+      const res = calculateBasket(b, products, materials, platformRules, activities);
+      return {
+        r: {
+          grossProduct: res.grossProduct,
+          totalDiscount: res.totalDiscount,
+          packagingIncome: res.packagingIncome,
+          deliveryIncome: res.deliveryIncome,
+          customerPayment: res.customerPayment,
+          settlement: res.settlement,
+          foodCost: res.foodCost,
+          lossCost: res.lossCost,
+          packagingCost: res.packagingCost,
+          contribution: res.contribution,
+        },
+        error: null,
+      };
+    } catch (e) {
+      return { r: null, error: e instanceof Error ? e.message : "计算失败" };
     }
-    const grossProfit = packagingIncome + gross - foodCost;
-    return { gross, packagingIncome, foodCost, grossProfit };
   };
 
+  const menuReady = hasCompleteMenu({ products, materials });
   const shareSum = baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
   const shareDiff = shareSum - 100;
 
@@ -59,7 +89,7 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
     <div className="space-y-3">
       {products.length === 0 && (
         <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground">
-          请先在「商品与套餐」模块录入商品，再配置购物篮。
+          请先在「菜单商品」录入商品，再配置购物篮。
         </div>
       )}
 
@@ -114,7 +144,7 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
                       >
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name || "未命名商品"}
+                            {p.type === "combo" ? "【套餐】" : ""}{p.name || "未命名商品"}
                           </option>
                         ))}
                       </select>
@@ -146,30 +176,54 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
                   <button
                     type="button"
                     onClick={() => addItem(b.id)}
-                    className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
+                    disabled={products.length === 0}
+                    className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground disabled:opacity-50"
                   >
                     <Plus className="w-3 h-3" /> 添加商品
                   </button>
                 </div>
 
-                <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">商品金额</span>
-                    <span>{fmt(s.gross)}</span>
+                {s.error ? (
+                  <div className="brutal bg-orange-soft p-2 text-[11px] text-foreground flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{s.error}，补齐配方后显示单笔金额</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">包装收入</span>
-                    <span>{fmt(s.packagingIncome)}</span>
+                ) : s.r ? (
+                  <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">商品原价</span>
+                      <span>{fmt(s.r.grossProduct)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">活动优惠</span>
+                      <span>-{fmt(s.r.totalDiscount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">顾客包装费</span>
+                      <span>{fmt(s.r.packagingIncome)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">顾客配送费</span>
+                      <span>{fmt(s.r.deliveryIncome)}</span>
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>顾客实际支付</span>
+                      <span className="text-primary">{fmt(s.r.customerPayment)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">商家结算</span>
+                      <span>{fmt(s.r.settlement)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">成本（食材+损耗+包装）</span>
+                      <span>{fmt(s.r.foodCost + s.r.lossCost + s.r.packagingCost)}</span>
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>单笔贡献利润</span>
+                      <span>{fmt(s.r.contribution)}</span>
+                    </div>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">商品成本</span>
-                    <span>{fmt(s.foodCost)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold">
-                    <span>活动前毛利</span>
-                    <span>{fmt(s.grossProfit)}</span>
-                  </div>
-                </div>
+                ) : null}
               </li>
             );
           })}
@@ -179,7 +233,8 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
       <button
         type="button"
         onClick={add}
-        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
+        disabled={products.length === 0}
+        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white disabled:opacity-50"
       >
         <Plus className="w-3.5 h-3.5" /> 添加购物篮
       </button>
@@ -191,6 +246,11 @@ export default function BasketEditor({ baskets, products, onChange }: BasketEdit
             {shareSum.toFixed(1)}%{Math.abs(shareDiff) > 1e-9 ? `（差额 ${shareDiff > 0 ? "+" : ""}${shareDiff.toFixed(1)}%）` : " ✓"}
           </span>
         </div>
+      )}
+
+      {calcError && <div className="brutal bg-orange-soft p-2 text-xs">{calcError}</div>}
+      {!menuReady && baskets.length > 0 && (
+        <div className="text-[11px] text-muted-foreground">提示：菜单配方未完整时，月度利润与报告不生成。</div>
       )}
     </div>
   );

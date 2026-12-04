@@ -6,6 +6,7 @@ import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
 import { buildStreetNpcs, resolveNpcAudience, NPC_MAX_TURNS, type StreetNpc } from "../../lib/neighborhood";
+import { calculateProductCost } from "../../lib/materials";
 import type { SceneProgress } from "../../lib/types";
 import { getLevelMeta } from "../../lib/game";
 import { LEVEL_ICONS } from "./level-icons";
@@ -42,12 +43,11 @@ function makePanelInfo(orderStats: OrderStats) {
   const scene = deriveStoreScene(store);
   const loc = store.locations.find((l) => l.selected);
   const products = store.products;
-  const avgCost = products.length
-    ? products.reduce((s, p) => s + (p.ingredientCost || 0), 0) / products.length
-    : 0;
-  const avgLoss = products.length
-    ? products.reduce((s, p) => s + (p.lossRate || 0), 0) / products.length
-    : 0;
+  // 成本由物料配方派生（缺配方的商品按 0 展示，通关门禁另管）
+  const costs = products.map((p) => calculateProductCost(p, store.materials));
+  const avgCost = costs.length ? costs.reduce((s, c) => s + c.foodCost + c.lossCost, 0) / costs.length : 0;
+  const avgLoss = costs.length ? costs.reduce((s, c) => s + c.lossCost, 0) / costs.length : 0;
+  const avgPackaging = costs.length ? costs.reduce((s, c) => s + c.packagingCost, 0) / costs.length : 0;
   const avgPrice = products.length ? products.reduce((s, p) => s + p.price, 0) / products.length : 0;
   const staffCount = store.staffing.base.reduce((s, m) => s + (m.count || 0), 0);
   const staffCost = store.staffing.base.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
@@ -132,7 +132,7 @@ function makePanelInfo(orderStats: OrderStats) {
         rows: [
           `待打包：${orderStats.packing} 单`,
           `待骑手取餐：${orderStats.waitingPickup} 单`,
-          `月包装耗材：约 ${money(store.products.reduce((s2, p) => s2 + (p.packagingCost || 0), 0) * 30)}`,
+          `单均包装耗材：约 ${money(avgPackaging)}`,
         ],
         jump: 4,
       };
@@ -165,7 +165,7 @@ function makePanelInfo(orderStats: OrderStats) {
         title: "仓库",
         rows: [
           `首批原料：${money(store.costs.oneTime.initialInventory)}`,
-          `月包装耗材：约 ${money(store.products.reduce((s2, p) => s2 + (p.packagingCost || 0), 0))}`,
+          `单均食材+损耗：约 ${money(avgCost)}`,
         ],
         jump: 3,
       };

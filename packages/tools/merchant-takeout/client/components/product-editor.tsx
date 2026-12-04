@@ -1,125 +1,257 @@
 "use client";
 
-import { Plus, Trash2 } from "lucide-react";
-import type { StoreProduct } from "../../lib/types";
-import { roundMoney } from "../../lib/numbers";
-import ReferenceField from "./reference-field";
+import { useState } from "react";
+import { Plus, Trash2, AlertTriangle } from "lucide-react";
+import type { ProductRecipeItem, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
+import { basketsUsingProduct, calculateProductCost, validateProductRecipe } from "../../lib/materials";
+import { roundMoney, formatMoney } from "../../lib/numbers";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
 
-const emptyProduct = (): StoreProduct => ({
+const emptyProduct = (type: StoreProduct["type"]): StoreProduct => ({
   id: uid(),
+  type,
   name: "",
   price: 0,
-  ingredientCost: 0,
-  lossRate: 0,
-  packagingCost: 0,
   packagingFee: 0,
+  recipe: [],
 });
 
-function NumInput({
-  id,
-  value,
-  onChange,
-  className,
-  placeholder,
-  step,
-  money,
-}: {
-  id?: string;
-  value: number;
-  onChange: (v: number) => void;
-  className?: string;
-  placeholder?: string;
-  step?: number;
-  money?: boolean;
-}) {
-  const toNum = (v: string) => (v === "" ? 0 : Number(v));
-  return (
-    <input
-      id={id}
-      type="number"
-      min={0}
-      step={money ? 0.01 : step}
-      value={Number.isFinite(value) ? value : 0}
-      onChange={(e) => onChange(toNum(e.target.value))}
-      onBlur={money ? (e) => onChange(roundMoney(toNum(e.target.value))) : undefined}
-      placeholder={placeholder || "0"}
-      className={`w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card ${className || ""}`}
-    />
-  );
+function toNum(v: string): number {
+  return v === "" ? 0 : Number(v);
 }
 
 interface ProductEditorProps {
+  materials: StoreMaterial[];
   products: StoreProduct[];
+  baskets: StoreBasket[];
   onChange: (products: StoreProduct[]) => void;
 }
 
-export default function ProductEditor({ products, onChange }: ProductEditorProps) {
+/** 菜单商品：单品/套餐 + 物料配方（成本派生）；被购物篮引用的商品禁止删除 */
+export default function ProductEditor({ materials, products, baskets, onChange }: ProductEditorProps) {
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [newType, setNewType] = useState<StoreProduct["type"]>("single");
+
   const patch = (id: string, p: Partial<StoreProduct>) =>
     onChange(products.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
-  const add = () => onChange([...products, emptyProduct()]);
-  const remove = (id: string) => onChange(products.filter((x) => x.id !== id));
+  const add = () => {
+    setDeleteError(null);
+    onChange([...products, emptyProduct(newType)]);
+  };
+
+  const remove = (id: string) => {
+    const usedBy = basketsUsingProduct(id, baskets);
+    if (usedBy.length > 0) {
+      const names = usedBy.map((b) => `「${b.name || "未命名购物篮"}」`).join("、");
+      setDeleteError(`无法删除：正在被 ${names} 引用，请先在购物篮中移除该商品`);
+      return;
+    }
+    setDeleteError(null);
+    onChange(products.filter((x) => x.id !== id));
+  };
+
+  const patchRecipe = (productId: string, recipe: ProductRecipeItem[]) =>
+    patch(productId, { recipe });
 
   return (
-    <div className="space-y-3">
-      <div className="text-[11px] text-muted-foreground">
-        套餐与单品同模型，直接填单份食材总成本，不做原料配方
+    <div className="brutal bg-card p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-foreground">菜单商品（单品 / 套餐）</h3>
+          <p className="text-[11px] text-muted-foreground mt-0.5">成本由配方自动计算：修改物料价格，全部菜单同步更新</p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <select
+            value={newType}
+            onChange={(e) => setNewType(e.target.value as StoreProduct["type"])}
+            aria-label="新增商品类型"
+            className="px-2 py-1.5 text-xs font-bold border-2 border-border bg-card"
+          >
+            <option value="single">单品</option>
+            <option value="combo">套餐</option>
+          </select>
+          <button
+            type="button"
+            onClick={add}
+            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
+          >
+            <Plus className="w-3.5 h-3.5" /> 添加商品
+          </button>
+        </div>
       </div>
 
-      {products.length === 0 ? (
-        <div className="brutal bg-card p-3 text-xs text-muted-foreground">
-          还没有商品。点击「添加商品」录入售价与成本。
+      {deleteError && <div className="brutal bg-orange-soft p-2 text-xs text-foreground">{deleteError}</div>}
+
+      {materials.length === 0 && products.length === 0 && (
+        <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground">
+          请先在「食材与耗材库」录入物料，再配置菜单配方。
         </div>
-      ) : (
-        <ul className="space-y-2">
-          {products.map((p) => (
-            <li key={p.id} className="brutal bg-card p-2.5 space-y-2">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={p.name}
-                  onChange={(e) => patch(p.id, { name: e.target.value })}
-                  placeholder="名称（如：招牌鸡腿饭 / 双人套餐）"
-                  aria-label="商品名称"
-                  className="flex-1 px-2 py-1.5 text-sm font-bold border-2 border-border bg-card"
-                />
-                <button onClick={() => remove(p.id)} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除商品">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2 @xl:grid-cols-3 @4xl:grid-cols-5">
-                <div className="min-w-0">
-                  <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
-                  <NumInput id={`product-price-${p.id}`} value={p.price} onChange={(v) => patch(p.id, { price: v })} money />
-                </div>
-                <ReferenceField target={`product:${p.id}:ingredientCost`} label="食材总成本（元）" money />
-                <ReferenceField target={`product:${p.id}:lossRate`} label="损耗率（%）" percent step={0.1} />
-                <div className="min-w-0">
-                  <label htmlFor={`product-packcost-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">商家包装耗材成本（元/份）</label>
-                  <NumInput id={`product-packcost-${p.id}`} value={p.packagingCost} onChange={(v) => patch(p.id, { packagingCost: v })} money />
-                </div>
-                <div className="min-w-0">
-                  <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客支付包装费（元/份）</label>
-                  <NumInput id={`product-packfee-${p.id}`} value={p.packagingFee} onChange={(v) => patch(p.id, { packagingFee: v })} money />
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
       )}
 
-      <button
-        type="button"
-        onClick={add}
-        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
-      >
-        <Plus className="w-3.5 h-3.5" /> 添加商品
-      </button>
+      {products.length === 0 ? (
+        materials.length > 0 && (
+          <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground">
+            还没有商品。点击「添加商品」创建单品或套餐。
+          </div>
+        )
+      ) : (
+        <ul className="space-y-2">
+          {products.map((p) => {
+            const cost = calculateProductCost(p, materials);
+            const validation = validateProductRecipe(p, materials);
+            const matMap = new Map(materials.map((m) => [m.id, m]));
+            return (
+              <li key={p.id} className="brutal bg-card p-2.5 space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${p.type === "combo" ? "bg-blue-soft" : "bg-lime-soft"}`}>
+                    {p.type === "combo" ? "套餐" : "单品"}
+                  </span>
+                  <input
+                    type="text"
+                    value={p.name}
+                    onChange={(e) => patch(p.id, { name: e.target.value })}
+                    placeholder="名称（如：香辣炸鸡 / 主推套餐）"
+                    aria-label="商品名称"
+                    className="flex-1 min-w-0 px-2 py-1.5 text-sm font-bold border-2 border-border bg-card"
+                  />
+                  <button onClick={() => remove(p.id)} className="brutal-btn p-1.5 text-muted-foreground shrink-0" aria-label="删除商品">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2 @xl:grid-cols-2">
+                  <div className="min-w-0">
+                    <label htmlFor={`product-price-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">售价（元）</label>
+                    <input
+                      id={`product-price-${p.id}`}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={p.price}
+                      onChange={(e) => patch(p.id, { price: toNum(e.target.value) })}
+                      onBlur={(e) => patch(p.id, { price: roundMoney(toNum(e.target.value)) })}
+                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor={`product-packfee-${p.id}`} className="text-[11px] text-muted-foreground block mb-0.5">顾客包装费（元/份）</label>
+                    <input
+                      id={`product-packfee-${p.id}`}
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={p.packagingFee}
+                      onChange={(e) => patch(p.id, { packagingFee: toNum(e.target.value) })}
+                      onBlur={(e) => patch(p.id, { packagingFee: roundMoney(toNum(e.target.value)) })}
+                      className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-foreground">配方（至少 1 项食材，耗材可选）</div>
+                  {p.recipe.length === 0 && (
+                    <div className="text-[11px] text-muted-foreground px-1">
+                      {p.name ? `「${p.name}」` : "该商品"}还没有配方，从下方添加物料
+                    </div>
+                  )}
+                  {p.recipe.map((item, ri) => {
+                    const m = matMap.get(item.materialId);
+                    return (
+                      <div key={ri} className="grid grid-cols-[1fr_96px_auto] gap-2 items-center">
+                        <select
+                          value={item.materialId}
+                          aria-label="配方物料"
+                          onChange={(e) =>
+                            patchRecipe(
+                              p.id,
+                              p.recipe.map((x, i) => (i === ri ? { ...x, materialId: e.target.value } : x)),
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+                        >
+                          {materials.length === 0 && <option value={item.materialId}>（请先录入物料）</option>}
+                          {materials.map((m2) => (
+                            <option key={m2.id} value={m2.id}>
+                              {m2.name || "未命名物料"}（{m2.kind === "packaging" ? "耗材" : "食材"} · {m2.unit}）
+                            </option>
+                          ))}
+                          {m === undefined && <option value={item.materialId}>⚠ 失效物料</option>}
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.001}
+                          aria-label="数量"
+                          value={item.quantity}
+                          onChange={(e) =>
+                            patchRecipe(
+                              p.id,
+                              p.recipe.map((x, i) =>
+                                i === ri ? { ...x, quantity: e.target.value === "" ? 0 : Number(e.target.value) } : x,
+                              ),
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card"
+                        />
+                        <button
+                          onClick={() => patchRecipe(p.id, p.recipe.filter((_, i) => i !== ri))}
+                          className="brutal-btn p-1.5 text-muted-foreground"
+                          aria-label="删除配方行"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {materials.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstIngredient = materials.find((m) => m.kind === "ingredient") ?? materials[0];
+                        patchRecipe(p.id, [...p.recipe, { materialId: firstIngredient.id, quantity: 1 }]);
+                      }}
+                      className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
+                    >
+                      <Plus className="w-3 h-3" /> 添加配方项
+                    </button>
+                  )}
+                </div>
+
+                {!validation.valid && (
+                  <div className="brutal bg-orange-soft p-2 text-[11px] text-foreground flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{validation.errors.join("；")}</span>
+                  </div>
+                )}
+
+                <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">食材成本</span>
+                    <span>{formatMoney(cost.foodCost)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">食材损耗</span>
+                    <span>{formatMoney(cost.lossCost)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">包装耗材</span>
+                    <span>{formatMoney(cost.packagingCost)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span>商品总成本</span>
+                    <span>{formatMoney(cost.totalCost)}</span>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

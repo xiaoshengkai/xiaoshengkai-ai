@@ -11,6 +11,7 @@ import LocationEditor from "./location-editor";
 import LocationCostForm from "./location-cost-form";
 import CostEditor from "./cost-editor";
 import StaffEditor from "./staff-editor";
+import MaterialEditor from "./material-editor";
 import ProductEditor from "./product-editor";
 import BasketEditor from "./basket-editor";
 import PlatformRulesEditor from "./platform-rules-editor";
@@ -79,10 +80,19 @@ function LevelBody({
     case 4:
       return (
         <div className="space-y-4">
-          <ProductEditor products={store.products} onChange={(products) => set({ products })} />
+          <MaterialEditor materials={store.materials} products={store.products} onChange={(materials) => set({ materials })} />
+          <ProductEditor
+            materials={store.materials}
+            products={store.products}
+            baskets={store.baskets}
+            onChange={(products) => set({ products })}
+          />
           <BasketEditor
             baskets={store.baskets}
             products={store.products}
+            materials={store.materials}
+            platformRules={store.platformRules}
+            activities={store.activities}
             onChange={(baskets) => set({ baskets })}
           />
           <BasketWaterfallPanel store={store} />

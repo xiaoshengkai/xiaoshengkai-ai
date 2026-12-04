@@ -23,6 +23,8 @@ import {
   PACKING,
   RIDER_PICKUP,
   COOK_STATIONS,
+  SIDEWALK_ROUTES,
+  STORE_BOUNDS,
   buildBlockedCells,
   buildHallBlockedCells,
   buildKitchenBlockedCells,
@@ -360,4 +362,49 @@ test("门 yaw：闭合方向向量与 openDir 相差 90°", () => {
   const wo = doorYaw(DOOR_WAREHOUSE, true);
   const diff2 = Math.abs(((wo - wc) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
   assert.ok(Math.abs(diff2 - Math.PI / 2) < 1e-9, "仓库门开合方向应相差 90°");
+});
+
+/* ── 街区路人动线 ── */
+
+test("路人动线路点全部位于可行走区（人行道内、不被障碍阻挡）", () => {
+  const blocked = buildBlockedCells();
+  for (const route of SIDEWALK_ROUTES) {
+    for (const wp of route) {
+      assert.ok(
+        wp.x >= STORE_BOUNDS.minX && wp.x <= STORE_BOUNDS.maxX && wp.z >= STORE_BOUNDS.minZ && wp.z <= STORE_BOUNDS.maxZ,
+        `路点 ${wp.x},${wp.z} 越出可走边界`,
+      );
+      const cell = worldToCell(wp);
+      assert.ok(!blocked.has(`${cell.cx},${cell.cz}`), `路点 ${wp.x},${wp.z} 所在格被阻挡`);
+    }
+  }
+});
+
+test("路人动线整段采样不穿障碍（立牌/停车区）", () => {
+  for (const route of SIDEWALK_ROUTES) {
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1];
+      const b = route[i];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(2, Math.ceil(len / 0.25));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+        for (const o of ALL_OBSTACLES) {
+          const hit = Math.abs(p.x - o.x) <= o.w / 2 + 0.3 && Math.abs(p.z - o.z) <= o.d / 2 + 0.3;
+          assert.ok(!hit, `动线穿过障碍（中心 ${o.x},${o.z}）于 ${p.x.toFixed(2)},${p.z.toFixed(2)}`);
+        }
+      }
+    }
+  }
+});
+
+test("玩家可从出生点走到每条路人动线（A* 可达）", () => {
+  const blocked = buildBlockedCells();
+  for (const route of SIDEWALK_ROUTES) {
+    for (const wp of route) {
+      const path = findPath(SPAWN, wp, blocked);
+      assert.ok(path.length > 0, `从出生点到 ${wp.x},${wp.z} 不可达`);
+    }
+  }
 });

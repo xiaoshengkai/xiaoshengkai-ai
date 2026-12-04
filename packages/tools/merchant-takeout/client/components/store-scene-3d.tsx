@@ -18,6 +18,7 @@ import {
   RIDER_PICKUP,
   RIDER_STAND,
   RIDER_STOOLS,
+  SIDEWALK_ROUTES,
   SPAWN,
   WALLS,
   WINDOW_PASS,
@@ -30,6 +31,7 @@ import {
   nextPosition,
   type Vec2,
 } from "../../lib/store-scene";
+import type { NeighborhoodShop, StreetNpc } from "../../lib/neighborhood";
 import * as P from "./scene-props";
 
 export interface OrderStats {
@@ -51,6 +53,14 @@ export interface StoreScene3DProps {
   onFirstInteract?: () => void;
   /** 趣味进度持久化回调（喂猫/浇水完成后由 Workbench 走 setStore→自动保存） */
   onSceneProgress?: (updater: (prev: SceneProgress) => SceneProgress) => void;
+  /** 附近真实街区（高德 POI 压缩映射，仅当前会话内存态） */
+  neighborhood?: NeighborhoodShop[];
+  /** 街区路人（身份来自客群构成/POI 推断） */
+  streetNpcs?: StreetNpc[];
+  /** 走到路人后打开聊天 */
+  onOpenNpc?: (npc: StreetNpc) => void;
+  /** 聊天中的路人（暂停行走） */
+  activeNpcId?: string | null;
 }
 
 /* ── 订单 ── */
@@ -117,6 +127,18 @@ interface RiderNpc {
   spotIdx: number;
   order: GameOrder;
   parkedScooter: THREE.Group | null;
+}
+
+/** 街区路人（沿 SIDEWALK_ROUTES 往返；被点击/聊天时暂停） */
+interface WalkerNpcState {
+  npc: StreetNpc;
+  parts: P.CharacterParts;
+  pos: Vec2;
+  /** 当前目标路点下标 */
+  wpIdx: number;
+  /** 往返方向（1=正向，-1=反向） */
+  dir: 1 | -1;
+  speed: number;
 }
 
 interface PlantState {
@@ -212,6 +234,18 @@ interface Engine {
   receipt: THREE.Group | null;
   /** 餐盒（后厨→出餐口交接视觉） */
   foodBox: THREE.Group;
+  /** 附近真实街区（店铺组 + 大地面 + 夜间橱窗发光材质；签名驱动按需重建） */
+  neighborhood: THREE.Group;
+  neighborhoodGround: THREE.Mesh;
+  defaultFarShops: THREE.Object3D[];
+  neighborhoodSig: string | null;
+  neighborhoodGlowMats: THREE.MeshLambertMaterial[];
+  /** 街区路人（组 + 状态列表；签名驱动按需重建） */
+  walkersGroup: THREE.Group;
+  walkers: WalkerNpcState[];
+  streetNpcSig: string | null;
+  /** 玩家正在走向的路人（点击后锁定，防其走开；到达或改道时清空） */
+  pendingNpcId: string | null;
 }
 
 interface Controller {
@@ -307,6 +341,31 @@ function walkStep(pos: Vec2, target: Vec2, speed: number, dt: number): { pos: Ve
   return { pos: { x: pos.x + (dx / d) * step, z: pos.z + (dz / d) * step }, arrived: step >= d };
 }
 
+/** 按 phase（0..1）落位到路线某点，返回位置与下一步目标（路人初始相位） */
+function poseOnRoute(route: Vec2[], phase: number): { pos: Vec2; wpIdx: number; dir: 1 | -1 } {
+  if (route.length < 2) return { pos: { ...(route[0] ?? { x: 0, z: 10.5 }) }, wpIdx: 0, dir: 1 };
+  let total = 0;
+  const segs: number[] = [];
+  for (let i = 1; i < route.length; i++) {
+    const d = Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+    segs.push(d);
+    total += d;
+  }
+  let dist = Math.max(0, Math.min(0.999, phase)) * total;
+  for (let i = 0; i < segs.length; i++) {
+    if (dist <= segs[i]) {
+      const t = segs[i] > 0 ? dist / segs[i] : 0;
+      return {
+        pos: { x: route[i].x + (route[i + 1].x - route[i].x) * t, z: route[i].z + (route[i + 1].z - route[i].z) * t },
+        wpIdx: i + 1,
+        dir: 1,
+      };
+    }
+    dist -= segs[i];
+  }
+  return { pos: { ...route[route.length - 1] }, wpIdx: route.length - 1, dir: -1 };
+}
+
 export default function StoreScene3D({
   store,
   interactive,
@@ -316,6 +375,10 @@ export default function StoreScene3D({
   onOrderStats,
   onFirstInteract,
   onSceneProgress,
+  neighborhood = [],
+  streetNpcs = [],
+  onOpenNpc,
+  activeNpcId = null,
 }: StoreScene3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
@@ -350,6 +413,10 @@ export default function StoreScene3D({
   onFirstInteractRef.current = onFirstInteract;
   const onSceneProgressRef = useRef(onSceneProgress);
   onSceneProgressRef.current = onSceneProgress;
+  const onOpenNpcRef = useRef(onOpenNpc);
+  onOpenNpcRef.current = onOpenNpc;
+  const activeNpcIdRef = useRef<string | null>(activeNpcId);
+  activeNpcIdRef.current = activeNpcId;
 
   /* ════════ 初始化（一次） ════════ */
   useEffect(() => {
@@ -390,12 +457,13 @@ export default function StoreScene3D({
     const sun = new THREE.DirectionalLight(0xfff4e0, 1.1);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -16;
-    sun.shadow.camera.right = 16;
-    sun.shadow.camera.top = 20;
-    sun.shadow.camera.bottom = -20;
+    // 覆盖压缩街区环带（半径 ≤34 + 建筑进深）
+    sun.shadow.camera.left = -40;
+    sun.shadow.camera.right = 40;
+    sun.shadow.camera.top = 44;
+    sun.shadow.camera.bottom = -44;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 80;
+    sun.shadow.camera.far = 100;
     sun.shadow.bias = -0.0004;
     sun.position.set(8, 20, 8);
     scene.add(sun);
@@ -412,6 +480,18 @@ export default function StoreScene3D({
     scene.add(floorHall, floorKitchen, street, outside);
     const streetLampMats = (outside as unknown as { lampHeadMats: THREE.MeshLambertMaterial[] }).lampHeadMats;
     const shopWindowMats = (outside as unknown as { shopWindowMats: THREE.MeshLambertMaterial[] }).shopWindowMats;
+    // 附近真实街区：大地面（默认隐藏）+ 店铺组 + 路人组；默认远景小店在真实街区就绪后隐藏
+    const defaultFarShops: THREE.Object3D[] = [];
+    outside.children.forEach((o) => {
+      if (o.userData?.defaultFarShop) defaultFarShops.push(o);
+    });
+    const neighborhoodGround = P.buildNeighborhoodGround();
+    neighborhoodGround.visible = false;
+    scene.add(neighborhoodGround);
+    const neighborhoodGroup = new THREE.Group();
+    scene.add(neighborhoodGroup);
+    const walkersGroup = new THREE.Group();
+    scene.add(walkersGroup);
     const { group: wallGroup, windowMats } = P.buildWalls(WALLS);
     scene.add(wallGroup);
     const roof = P.buildRoof();
@@ -639,6 +719,15 @@ export default function StoreScene3D({
       bubbles: [],
       receipt: null,
       foodBox,
+      neighborhood: neighborhoodGroup,
+      neighborhoodGround,
+      defaultFarShops,
+      neighborhoodSig: null,
+      neighborhoodGlowMats: [],
+      walkersGroup,
+      walkers: [],
+      streetNpcSig: null,
+      pendingNpcId: null,
     };
     engine.clickables = [...engine.staticClickables];
     engineRef.current = engine;
@@ -733,12 +822,15 @@ export default function StoreScene3D({
       const c = controllerRef.current;
       const t = clampWalkTarget(target);
       const path = findPath(c.pos, t, engine.fullBlocked);
-      if (path.length === 0) return;
+      if (path.length === 0) return false;
       c.path = path;
       c.pending = pending;
       c.pendingStool = stoolIdx;
+      // 改道时解除"正在走向的路人"锁定（npc: 前缀则转移锁定）
+      engine.pendingNpcId = pending?.startsWith("npc:") ? pending.slice(4) : null;
       targetRing.visible = true;
       targetRing.position.set(t.x, 0.06, t.z);
+      return true;
     };
 
     let lastMoveX = 0;
@@ -807,21 +899,26 @@ export default function StoreScene3D({
       setPointer(e);
       const rc = new THREE.Raycaster();
       rc.setFromCamera(pointer, camera);
-      const hit = firstVisibleHit(rc, engine.clickables);
+      const hit = firstVisibleHit(rc, [engine.clickables, engine.walkersGroup, engine.neighborhood].flat());
       let label: string | null = null;
       if (hit) {
         let o: THREE.Object3D | null = hit.object;
         let facilityKey: string | undefined;
         let npcRole: string | undefined;
+        let shop: NeighborhoodShop | undefined;
         while (o) {
           if (o.userData?.facilityKey && !facilityKey) facilityKey = o.userData.facilityKey as string;
           if (o.userData?.npcRole && !npcRole) npcRole = o.userData.npcRole as string;
+          if (o.userData?.neighborhoodShop && !shop) shop = o.userData.neighborhoodShop as NeighborhoodShop;
           o = o.parent;
         }
         if (facilityKey) {
           label = facilityStatusLabel(facilityKey);
         } else if (npcRole) {
           label = npcRole;
+        } else if (shop) {
+          const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "餐饮";
+          label = `${shop.name}（${shortCat}）· 约 ${shop.distanceM} 米`;
         }
       }
       renderer.domElement.style.cursor = label ? "pointer" : "default";
@@ -863,7 +960,8 @@ export default function StoreScene3D({
     const applyZoom = (factor: number) => {
       if (engine.viewMode === "exterior") {
         const o = engine.extOrbit;
-        o.radius = Math.min(22, Math.max(10, o.radius * factor));
+        // 上限 44：外观模式可拉远看完整压缩街区（环带半径 ≤34）
+        o.radius = Math.min(44, Math.max(10, o.radius * factor));
       } else {
         const o = engine.orbit;
         o.radius = Math.min(24, Math.max(7, o.radius * factor));
@@ -922,21 +1020,25 @@ export default function StoreScene3D({
       setPointer(e);
       const rc = new THREE.Raycaster();
       rc.setFromCamera(pointer, camera);
-      // 设施 / 地面 / 遮挡物一起取最近可见命中（跳过隐藏屋顶等）
-      const all = [...engine.clickables, ...engine.floorMeshes, ...engine.blockers];
+      // 设施 / 路人 / 街区店铺 / 地面 / 遮挡物一起取最近可见命中（跳过隐藏屋顶等）
+      const all = [engine.clickables, engine.walkersGroup, engine.neighborhood, engine.floorMeshes, engine.blockers].flat();
       const hit = firstVisibleHit(rc, all);
       if (!hit) return;
       let o: THREE.Object3D | null = hit.object;
       let facilityKey: string | undefined;
+      let streetNpcId: string | undefined;
+      let isShop = false;
       let isOccluder = false;
       let isFloor = false;
       while (o) {
         if (o.userData?.facilityKey) facilityKey = o.userData.facilityKey as string;
+        if (o.userData?.streetNpcId) streetNpcId = o.userData.streetNpcId as string;
+        if (o.userData?.neighborhoodShop) isShop = true;
         if (o.userData?.occluder) isOccluder = true;
         if (engine.floorMeshes.includes(o as THREE.Mesh)) isFloor = true;
         o = o.parent;
       }
-      if (isOccluder && !facilityKey && !isFloor) return; // 被墙/屋顶挡住
+      if (isOccluder && !facilityKey && !isFloor && !streetNpcId && !isShop) return; // 被墙/屋顶挡住
       if (facilityKey) {
         if (facilityKey === "cat" && !engine.cat.active) {
           // 猫不在场，落空
@@ -957,7 +1059,16 @@ export default function StoreScene3D({
           }
         }
       }
-      if (isFloor) {
+      if (streetNpcId) {
+        // 点击路人：锁定其位置并走近，到达后打开聊天；不可达则直接打开
+        const w = engine.walkers.find((x) => x.npc.id === streetNpcId);
+        if (w) {
+          engine.pendingNpcId = w.npc.id;
+          if (!walkTo(w.pos, `npc:${w.npc.id}`)) onOpenNpcRef.current?.(w.npc);
+        }
+        return;
+      }
+      if (isFloor || isShop) {
         walkTo({ x: hit.point.x, z: hit.point.z }, null);
       }
     };
@@ -1507,6 +1618,34 @@ export default function StoreScene3D({
       parts.arms[1].rotation.x = sw * 0.7;
     }
 
+    /* ════════ 街区路人 ════════ */
+    function updateWalkers(eng: Engine, dt: number) {
+      for (const w of eng.walkers) {
+        const paused = activeNpcIdRef.current === w.npc.id || eng.pendingNpcId === w.npc.id;
+        if (paused) {
+          animateArms(w.parts, eng.simNow);
+          continue;
+        }
+        const route = SIDEWALK_ROUTES[w.npc.routeIndex % SIDEWALK_ROUTES.length];
+        const target = route[Math.min(w.wpIdx, route.length - 1)];
+        const res = walkStep(w.pos, target, w.speed, dt);
+        w.pos = res.pos;
+        if (res.arrived) {
+          if (w.wpIdx >= route.length - 1) w.dir = -1;
+          else if (w.wpIdx <= 0) w.dir = 1;
+          w.wpIdx = Math.max(0, Math.min(route.length - 1, w.wpIdx + w.dir));
+        } else {
+          const dx = target.x - w.pos.x;
+          const dz = target.z - w.pos.z;
+          if (Math.hypot(dx, dz) > 0.1) {
+            w.parts.group.rotation.y = lerpAngle(w.parts.group.rotation.y, Math.atan2(dx, -dz), Math.min(1, dt * 10));
+          }
+          if (!eng.reduced) animateWalk(w.parts, eng.simNow);
+        }
+        w.parts.group.position.set(w.pos.x, 0, w.pos.z);
+      }
+    }
+
     function animateArms(parts: P.CharacterParts, now: number) {
       const sw = Math.sin(now / 180) * 0.35;
       parts.arms[0].rotation.x = sw;
@@ -1595,6 +1734,12 @@ export default function StoreScene3D({
     }
 
     function onArrive(eng: Engine, pending: string, stoolIdx: number) {
+      if (pending.startsWith("npc:")) {
+        // 走到路人身边 → 打开聊天（walker 可能已重建，找不到则忽略）
+        const w = eng.walkers.find((x) => x.npc.id === pending.slice(4));
+        if (w) onOpenNpcRef.current?.(w.npc);
+        return;
+      }
       if (pending === "sit") {
         eng.playerSitting = true;
         eng.player.legs[0].rotation.x = -1.4;
@@ -1841,6 +1986,7 @@ export default function StoreScene3D({
       if (eng.signMat) eng.signMat.emissiveIntensity = isOpen ? 0.55 + d.glow * 1.35 : 0.25 + d.glow * 0.5;
       for (const m of eng.streetLampMats) m.emissiveIntensity = d.glow > 0.4 ? 1.2 : 0;
       for (const m of eng.shopWindowMats) m.emissiveIntensity = d.glow > 0.5 ? 1.4 : 0.25;
+      for (const m of eng.neighborhoodGlowMats) m.emissiveIntensity = d.glow > 0.5 ? 1.1 : 0.25;
       for (const m of eng.windowMats) m.emissiveIntensity = 0.15 + d.glow * 0.25;
       for (const m of eng.glowMats) m.emissiveIntensity = 0.18 + d.glow * 1.0;
       // 屋顶：外观模式必显；店内模式玩家走到店外也显示
@@ -1905,6 +2051,7 @@ export default function StoreScene3D({
       updateOrders(engine);
       updateStaffs(engine, dt);
       updateRiders(engine, dt);
+      updateWalkers(engine, dt);
       updateAmbient(engine);
       updateCat(engine);
       updateBags(engine);
@@ -2101,6 +2248,54 @@ export default function StoreScene3D({
       }
     }
   }, [store]);
+
+  /* ════════ 附近真实街区 → 按需重建（签名驱动；不持久化） ════════ */
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const sig = JSON.stringify(neighborhood.map((s) => [s.id, s.name, s.sceneX, s.sceneZ]));
+    if (sig === engine.neighborhoodSig) return;
+    engine.neighborhoodSig = sig;
+    P.disposeTree(engine.neighborhood);
+    engine.neighborhood.clear();
+    engine.neighborhoodGlowMats = [];
+    const has = neighborhood.length > 0;
+    // 真实街区就绪：铺开大地面、隐藏默认远景小店；降级/清空时复原
+    engine.neighborhoodGround.visible = has;
+    for (const s of engine.defaultFarShops) s.visible = !has;
+    for (const shop of neighborhood) {
+      const { group, windowMat } = P.buildNeighborhoodShop(shop);
+      group.traverse((o) => {
+        o.userData.neighborhoodShop = shop;
+      });
+      engine.neighborhood.add(group);
+      engine.neighborhoodGlowMats.push(windowMat);
+    }
+  }, [neighborhood]);
+
+  /* ════════ 街区路人 → 按需重建（数量/身份/相位变化才重建） ════════ */
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const sig = JSON.stringify(streetNpcs.map((n) => [n.id, n.audience, n.routeIndex, n.phase]));
+    if (sig === engine.streetNpcSig) return;
+    engine.streetNpcSig = sig;
+    engine.pendingNpcId = null;
+    P.disposeTree(engine.walkersGroup);
+    engine.walkersGroup.clear();
+    engine.walkers = [];
+    for (const npc of streetNpcs) {
+      const parts = P.buildStreetNpc(npc.audience);
+      const route = SIDEWALK_ROUTES[npc.routeIndex % SIDEWALK_ROUTES.length];
+      const { pos, wpIdx, dir } = poseOnRoute(route, npc.phase);
+      parts.group.position.set(pos.x, 0, pos.z);
+      parts.group.userData.streetNpcId = npc.id;
+      parts.group.userData.npcRole = `${npc.label} · 点击聊聊`;
+      engine.walkersGroup.add(parts.group);
+      const seq = Number(npc.id.split("-")[1]) || 0;
+      engine.walkers.push({ npc, parts, pos, wpIdx, dir, speed: 1.0 + (seq % 5) * 0.12 });
+    }
+  }, [streetNpcs]);
 
   return <div ref={containerRef} className="absolute inset-0" />;
 }

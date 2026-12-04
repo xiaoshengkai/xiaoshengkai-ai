@@ -250,6 +250,13 @@ export const PARK_SPOTS: Vec2[] = [
   { x: 4.2, z: 9.8 },
 ];
 
+/** 街区路人动线（人行道内往返；落在 GRID 可达区、避开立牌与停车区，玩家可走近交谈） */
+export const SIDEWALK_ROUTES: Vec2[][] = [
+  [{ x: -3.2, z: 9.8 }, { x: 3.2, z: 9.8 }],
+  [{ x: -3.2, z: 11.9 }, { x: 3.2, z: 11.9 }],
+  [{ x: 1.4, z: 9.8 }, { x: 1.4, z: 11.9 }],
+];
+
 const cellKey = (cx: number, cz: number) => `${cx},${cz}`;
 
 export function worldToCell(p: Vec2): { cx: number; cz: number } {

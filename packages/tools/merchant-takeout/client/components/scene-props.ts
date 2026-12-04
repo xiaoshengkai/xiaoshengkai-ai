@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import type { RectObstacle } from "../../lib/store-scene";
+import type { AudienceBucket } from "../../lib/types";
 
 export const WALL_H = 3.4;
 
@@ -192,6 +193,7 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
   }
   shopA.add(box(4.5, 0.7, 0.15, lam(0xe07a4a), 0, 2.6, 1.6)); // 遮阳棚
   shopA.position.set(-4.5, 0, 20.5);
+  shopA.userData.defaultFarShop = true; // 真实街区加载后隐藏，避免与真实 POI 混淆
   outside.add(shopA);
 
   const shopB = new THREE.Group();
@@ -207,6 +209,7 @@ export function buildFloors(): { floorHall: THREE.Mesh; floorKitchen: THREE.Mesh
   }
   shopB.add(box(3.8, 0.6, 0.14, lam(0x2f5d46), 0, 2.15, 1.6));
   shopB.position.set(3.8, 0, 21.5);
+  shopB.userData.defaultFarShop = true;
   outside.add(shopB);
 
   // 路灯（夜间点亮）
@@ -1057,6 +1060,73 @@ export function buildTargetRing(): THREE.Mesh {
   ring.position.y = 0.06;
   ring.visible = false;
   return ring;
+}
+
+/* ── 附近真实街区（高德 POI 派生；只展示名称/分类/距离，不虚构经营数据） ── */
+
+/** 街区大地面：真实街区加载后铺开，让压缩环带上的店铺不悬空 */
+export function buildNeighborhoodGround(): THREE.Mesh {
+  const g = new THREE.Mesh(
+    new THREE.PlaneGeometry(140, 140),
+    lam(0xb0b6bd),
+  );
+  g.rotation.x = -Math.PI / 2;
+  g.position.y = -0.06;
+  g.receiveShadow = true;
+  return g;
+}
+
+const NEIGHBORHOOD_BODY_COLORS = [0xd9c3a5, 0xc98d6b, 0xa8b5c2, 0xb5c9a8, 0xd4b483, 0xcab8d0];
+
+/** 附近真实餐饮店铺：低多边形小店 + 真实店名招牌（视觉截断，完整信息悬停可见），前脸朝向店铺中心 */
+export function buildNeighborhoodShop(shop: {
+  name: string;
+  category: string;
+  distanceM: number;
+  sceneX: number;
+  sceneZ: number;
+}): { group: THREE.Group; windowMat: THREE.MeshLambertMaterial } {
+  const group = new THREE.Group();
+  const hash = [...shop.name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) & 0xffff, 7);
+  const bodyColor = NEIGHBORHOOD_BODY_COLORS[hash % NEIGHBORHOOD_BODY_COLORS.length];
+  group.add(box(5, 3.0, 4, lam(bodyColor), 0, 1.5, 0));
+  group.add(box(5.4, 0.28, 4.4, lam(0x6b4f35), 0, 3.1, 0)); // 屋檐
+  const windowMat = lam(0xffd9a0, { emissive: 0xffc870, emissiveIntensity: 0.3 });
+  for (const wx of [-1.6, 0.0]) {
+    const win = box(1.2, 1.0, 0.08, windowMat, wx, 1.5, -2.03);
+    win.castShadow = false;
+    group.add(win);
+  }
+  group.add(box(1.0, 1.8, 0.08, lam(0x5b4a33), 1.6, 0.9, -2.03)); // 门
+  // 立柱招牌：店名（>10 字截断）+ 距离与品类
+  const displayName = shop.name.length > 10 ? `${shop.name.slice(0, 10)}…` : shop.name;
+  const shortCat = String(shop.category || "").split(";").filter(Boolean).pop() || "餐饮";
+  const tex = makeTextTexture({ bg: "#241c12", color: "#ffe9b8", lines: [displayName, `${shop.distanceM}m · ${shortCat.slice(0, 8)}`] });
+  const faceMat = lam(0xf0e6d0, { map: tex, emissive: 0xffc870, emissiveMap: tex, emissiveIntensity: 0.3 });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.05), faceMat);
+  face.position.set(0, 3.7, -2.31);
+  face.castShadow = false;
+  group.add(face);
+  group.add(box(4.5, 1.2, 0.12, lam(0x241c12), 0, 3.7, -2.25)); // 招牌底板
+  group.add(box(0.12, 0.6, 0.12, lam(0x1c1917), -1.8, 3.4, -2.25));
+  group.add(box(0.12, 0.6, 0.12, lam(0x1c1917), 1.8, 3.4, -2.25));
+  group.position.set(shop.sceneX, 0, shop.sceneZ);
+  group.rotation.y = Math.atan2(shop.sceneX, shop.sceneZ);
+  return { group, windowMat };
+}
+
+/** 街区路人配色（按客群身份；npcRole 由引擎标注） */
+const NPC_STYLES: Record<AudienceBucket, { shirt: number; cap?: number; badge?: number }> = {
+  students: { shirt: 0x6b8fd8, cap: 0x3d5aa0 },
+  workers: { shirt: 0xf5f5f4, badge: 0x2563eb },
+  residents: { shirt: 0xd9a06a, cap: 0x8a5a20 },
+  shoppers: { shirt: 0xe8918f, cap: 0xc96a68 },
+  other: { shirt: 0x9aa0a6 },
+};
+
+/** 街区路人（客群身份配色，复用 Q 版角色） */
+export function buildStreetNpc(audience: AudienceBucket): CharacterParts {
+  return buildCharacter(NPC_STYLES[audience] ?? NPC_STYLES.other);
 }
 
 /** 递归释放几何/材质/贴图 */

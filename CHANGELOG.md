@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.104 (2026-12-04) — 外卖开店模拟器：食材库 + 菜单配方 + 顾客实付
+
+### 变更
+- **食材与耗材库**（`lib/materials.ts` + `material-editor.tsx`）：每家店独立维护，名称/类型（食材/包装耗材）/单位（常用下拉+自定义）/单位成本/损耗率；`calculateProductCost` 按配方派生商品成本（食材 + 食材损耗 + 包装耗材含损耗）；删除被菜单引用的物料时禁止并列出引用方。
+- **菜单配方**：商品改为 `type(single/combo) + price + packagingFee + recipe[]`，单品与套餐同构（不允许商品嵌套）；配方行下拉选物料、数量支持 3 位小数；配方至少 1 项食材；**删除商品级手填 ingredientCost/lossRate/packagingCost**；被购物篮引用的商品禁止删除；成本实时展示。旧店迁移（dataVersion 2）：保留名称/售价/顾客包装费/购物篮引用，清空配方标记“缺配方”，清理商品成本证据。
+- **顾客实付与资金流**（`calculateBasket` 新增 materials 参数）：`customerPayment = 活动后商品 + 顾客包装费 + 顾客配送费`、`platformSubsidy = 优惠 - 商家承担`、结算显式拆分（与旧口径代数等价）；购物篮卡片与瀑布图摘要九宫格展示 原价/优惠/包装费/配送费/**顾客实付**/商家承担/平台补贴/商家结算/贡献利润；瀑布链路改为 顾客实付→平台补贴→扣点配送→**商家结算**→食材损耗包装→**贡献利润**；缺配方时不显示零成本利润（占位提示）。
+- **门禁**：第 4 关新增「食材与耗材库」「所有菜单配方完整」；`getReportReadiness` 新增「菜单配方不完整」；配方不完整时 `calculateBasket` 抛错（月度/年度/报告链路由此拦截）。
+- **证据系统瘦身**：删除 `product:*:ingredientCost` / `product:*:lossRate` 证据目标（成本来自物料配方，不再是估算字段）；reference/evidence-review 同步清理。
+- **门头镜像修复**：文字面片改 `FrontSide` + 绕 Y 旋转 π（正面朝街区中心观察者，左右方向同步翻正），替代上一版 DoubleSide 背面视角的镜像问题。
+
+### 验证
+- 新增 `merchant-takeout-materials.test.ts` 8 项（成本拆解/小数数量/校验/引用保护/迁移幂等）+ 顾客实付/缺配方抛错/门禁/瀑布新链路 6 项；全部夹具迁到 `test/fixtures.ts`（simpleProduct 保持旧数值语义）；typecheck + test（199 tools）+ build 全绿。
+
 ## v0.11.103 (2026-12-04) — 外卖开店模拟器：临街真实商铺扩展
 
 ### 变更

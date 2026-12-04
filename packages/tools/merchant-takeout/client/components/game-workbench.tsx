@@ -175,15 +175,6 @@ function makePanelInfo(orderStats: OrderStats) {
         rows: [`平均损耗率：${(avgLoss * 100).toFixed(1)}%`, "保持卫生，减少食材损耗"],
         jump: "none",
       };
-    case "parking":
-      return {
-        title: "骑手停车",
-        rows: [
-          `高峰骑手：${scene.caps.riders} 人`,
-          `订单损失率：${((store.loss.orderLossRate || 0) * 100).toFixed(1)}%`,
-        ],
-        jump: 6,
-      };
     case "lamp":
       return { title: "吊灯", rows: [], jump: "none" };
     default:

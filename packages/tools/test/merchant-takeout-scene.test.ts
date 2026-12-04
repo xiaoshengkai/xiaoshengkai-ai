@@ -321,9 +321,11 @@ test("出餐员链路：出餐口前厅侧 → 收银打包位（封门图可达
   assert.ok(path.length > 0, "出餐口到收银台应有路径");
 });
 
-test("点击目标钳制到可行走边界", () => {
-  const t = clampWalkTarget({ x: 999, z: -999 });
-  assert.ok(t.x <= 4.4 && t.z >= -8.9, `钳制后 (${t.x},${t.z}) 应在边界内`);
+test("点击目标钳制到可行走边界（沿街 x ±6.9，z 不上马路 ≤12.2）", () => {
+  const t = clampWalkTarget({ x: 999, z: 999 });
+  assert.ok(t.x <= 6.9 && t.z <= 12.2, `钳制后 (${t.x},${t.z}) 应在边界内`);
+  const t0 = clampWalkTarget({ x: -999, z: -999 });
+  assert.ok(t0.x >= -6.9 && t0.z >= -8.9, `钳制后 (${t0.x},${t0.z}) 应在边界内`);
   const t2 = clampWalkTarget({ x: 0, z: 5 });
   assert.deepEqual(t2, { x: 0, z: 5 }, "界内目标不变");
 });

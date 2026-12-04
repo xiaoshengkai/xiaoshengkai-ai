@@ -94,9 +94,9 @@ export interface FacilityDef {
   blocks?: RectObstacle[];
 }
 
-/** 世界尺寸：1 单位 = 0.5m。店内 x -3.5..3.5（3.5m 宽），z -9..9（9m 深）；店外人行道 z 9..12.5 */
-export const GRID = { cols: 18, rows: 44, minX: -4.5, minZ: -9, cell: 0.5 } as const;
-export const STORE_BOUNDS = { minX: -4.4, maxX: 4.4, minZ: -8.9, maxZ: 12.4 } as const;
+/** 世界尺寸：1 单位 = 0.5m。店内 x -3.5..3.5（3.5m 宽），z -9..9（9m 深）；店外沿街可走 x ±6.9、z ≤ 12.2（留在人行道，不上马路） */
+export const GRID = { cols: 28, rows: 44, minX: -7, minZ: -9, cell: 0.5 } as const;
+export const STORE_BOUNDS = { minX: -6.9, maxX: 6.9, minZ: -8.9, maxZ: 12.2 } as const;
 
 /** 玩家出生点：入户门内侧 */
 export const SPAWN: Vec2 = { x: 0, z: 8.2 };
@@ -144,7 +144,6 @@ export const FURNITURE_BLOCKS: RectObstacle[] = [
   { x: 3.0, z: 4.4, w: 0.9, d: 1.4 }, // 仓库货架
   // 店外
   { x: -2.8, z: 10.5, w: 0.7, d: 0.5 }, // 门口立牌
-  { x: 4.2, z: 10.6, w: 1.0, d: 1.8 }, // 停放的骑手车（示意）
 ];
 
 export const ALL_OBSTACLES: RectObstacle[] = [...WALLS, ...FURNITURE_BLOCKS];
@@ -204,7 +203,6 @@ export const FACILITIES: FacilityDef[] = [
   { key: "table", label: "餐桌", anchor: { x: -1.6, z: 5.5 }, jump: "none", action: "wipe" },
   { key: "stool", label: "凳子", anchor: { x: 1.9, z: 6.4 }, jump: "none", action: "sit" },
   { key: "cat", label: "流浪猫", anchor: { x: 2.4, z: 11.4 }, jump: "none", action: "feed" },
-  { key: "parking", label: "骑手停车", anchor: { x: 3.2, z: 10.4 }, jump: "none" },
 ];
 
 /* ── NPC 动线 ── */
@@ -250,10 +248,10 @@ export const PARK_SPOTS: Vec2[] = [
   { x: 4.2, z: 9.8 },
 ];
 
-/** 街区路人动线（人行道内往返；落在 GRID 可达区、避开立牌与停车区，玩家可走近交谈） */
+/** 街区路人动线（沿加长人行道走穿；落在 GRID 可达区、避开立牌与停车区，玩家可走近交谈） */
 export const SIDEWALK_ROUTES: Vec2[][] = [
-  [{ x: -3.2, z: 9.8 }, { x: 3.2, z: 9.8 }],
-  [{ x: -3.2, z: 11.9 }, { x: 3.2, z: 11.9 }],
+  [{ x: -6.5, z: 9.8 }, { x: 6.5, z: 9.8 }],
+  [{ x: -6.5, z: 11.9 }, { x: 6.5, z: 11.9 }],
   [{ x: 1.4, z: 9.8 }, { x: 1.4, z: 11.9 }],
 ];
 

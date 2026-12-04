@@ -589,14 +589,6 @@ export default function StoreScene3D({
     windowHit.position.set(WINDOW_PASS.x, 1.35, WINDOW_PASS.z);
     scene.add(windowHit);
 
-    // 停车区隐形命中盒（骑手车随订单动态停放，无常驻展示车）
-    const parkingHit = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 1.2, 1.6),
-      new THREE.MeshBasicMaterial({ visible: false }),
-    );
-    parkingHit.position.set(0.1, 0.8, 10.6);
-    scene.add(parkingHit);
-
     // 静态设施注册 facilityKey（v4 回归修复）
     const registerStatic = (key: string, obj: THREE.Object3D) => {
       obj.traverse((o) => {
@@ -617,7 +609,6 @@ export default function StoreScene3D({
     registerStatic("cat", cat.group);
     lampGroups.forEach((lg) => registerStatic(lg.userData.__lampKey as string, lg));
     registerStatic("window", windowHit);
-    registerStatic("parking", parkingHit);
 
     const engine_staticDoorClickables: THREE.Object3D[] = [];
     // 铰链门（厕所 / 仓库）：默认闭合；baseYaw 对准闭合方向
@@ -672,7 +663,7 @@ export default function StoreScene3D({
         fridge.group, stove.group, sink.group, prep, toolsTable,
         toiletGroup, warehouseGroup, dining.group, ...stools,
         ...plants.map((pl) => pl.group), cat.group,
-        ...lampGroups, windowHit, parkingHit,
+        ...lampGroups, windowHit,
         ...engine_staticDoorClickables,
       ],
       blockers: [wallGroup, roof],

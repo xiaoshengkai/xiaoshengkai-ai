@@ -7,6 +7,16 @@
 import type { AudienceBucket, AudienceMix, MerchantStore, StoreLocation } from "./types";
 import { inferAudienceMix, isMixComplete } from "./audience";
 
+/** 附近真实商铺类型（仅影响视觉标识与均衡选取，不影响任何经营数据） */
+export type NeighborhoodKind =
+  | "food"
+  | "retail"
+  | "beauty"
+  | "health"
+  | "service"
+  | "pet-flower-stationery"
+  | "finance";
+
 /** 高德周边搜索原始 POI（已由前端规范化） */
 export interface NearbyPoi {
   id: string;
@@ -16,6 +26,7 @@ export interface NearbyPoi {
   lng: number;
   lat: number;
   distanceM: number;
+  kind: NeighborhoodKind;
 }
 
 /** 压缩映射后的街区建筑（含 3D 世界坐标） */
@@ -33,8 +44,102 @@ export interface StreetNpc {
   phase: number;
 }
 
-export const NEARBY_MAX = 12;
+/** 街区最多展示的商铺数（分类均衡后） */
+export const NEARBY_MAX = 24;
 export const NEARBY_RADIUS_M = 500;
+/** 高德查询组（大类 typecode；细分类型由 classifyKind 按类型字符串归类） */
+export const NEIGHBORHOOD_SEARCH_GROUPS: ReadonlyArray<{ kind: NeighborhoodKind; type: string; label: string }> = [
+  { kind: "food", type: "050000", label: "餐饮" },
+  { kind: "retail", type: "060000", label: "购物零售" },
+  { kind: "service", type: "070000", label: "生活服务" },
+  { kind: "health", type: "090000", label: "医药健康" },
+  { kind: "finance", type: "160000", label: "银行" },
+];
+/** 均衡选取：单类最多展示家数 */
+const KIND_CAP = 6;
+
+const KIND_LABELS: Record<NeighborhoodKind, string> = {
+  food: "餐饮",
+  retail: "零售便利",
+  beauty: "美发美容",
+  health: "医药",
+  service: "生活服务",
+  "pet-flower-stationery": "宠物花艺文具",
+  finance: "银行",
+};
+
+export const NEIGHBORHOOD_KIND_LABELS = KIND_LABELS;
+
+/** 类型字符串关键词 → 商铺类型（未命中回退到查询组的 fallback） */
+const BEAUTY_KEYS = ["美发", "理发", "美容", "美甲", "美体", "造型"];
+const HEALTH_KEYS = ["药店", "药房", "诊所", "医疗", "保健", "医院", "体检", "牙科"];
+const PET_FLOWER_KEYS = ["宠物", "花店", "花卉", "文具", "礼品", "照相", "冲印"];
+const RETAIL_KEYS = ["便利", "超市", "百货", "购物", "水果", "零售", "烟酒", "茶叶", "书店"];
+
+export function classifyKind(typeStr: string, fallback: NeighborhoodKind): NeighborhoodKind {
+  const t = String(typeStr || "");
+  if (BEAUTY_KEYS.some((k) => t.includes(k))) return "beauty";
+  if (HEALTH_KEYS.some((k) => t.includes(k))) return "health";
+  if (PET_FLOWER_KEYS.some((k) => t.includes(k))) return "pet-flower-stationery";
+  if (RETAIL_KEYS.some((k) => t.includes(k))) return "retail";
+  if (t.includes("银行") || t.includes("ATM") || t.includes("自动提款")) return "finance";
+  return fallback;
+}
+
+/** 本地平面距离（米）：经纬度差 × 纬度余弦近似 */
+export function poiDistanceMeters(center: { lng: number; lat: number }, p: { lng: number; lat: number }): number {
+  const cosLat = Math.cos((center.lat * Math.PI) / 180);
+  return Math.hypot((p.lng - center.lng) * M_PER_DEG_LNG_EQUATOR * cosLat, (p.lat - center.lat) * M_PER_DEG_LAT);
+}
+
+/**
+ * 分类均衡选取：
+ * 1. 按 id（缺省 name@坐标）跨类别去重，保留首个分类。
+ * 2. 各类内按距离升序，轮询（每类每轮 1 家）选取——前两轮即"每类优先 2 家"。
+ * 3. 单类封顶 KIND_CAP、总数封顶 NEARBY_MAX；不足则全保留。
+ */
+export function selectBalancedPois(center: { lng: number; lat: number }, pois: NearbyPoi[]): NearbyPoi[] {
+  const seen = new Set<string>();
+  const unique: NearbyPoi[] = [];
+  for (const p of pois) {
+    if (!p || typeof p.name !== "string" || !p.name.trim()) continue;
+    const key = p.id || `${p.name.trim()}@${p.lng.toFixed(6)},${p.lat.toFixed(6)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(p);
+  }
+
+  const byKind = new Map<NeighborhoodKind, NearbyPoi[]>();
+  for (const p of unique) {
+    const list = byKind.get(p.kind);
+    if (list) list.push(p);
+    else byKind.set(p.kind, [p]);
+  }
+  for (const list of byKind.values()) {
+    list.sort((a, b) => poiDistanceMeters(center, a) - poiDistanceMeters(center, b));
+  }
+
+  const kinds = [...byKind.keys()];
+  const ptr = new Map<NeighborhoodKind, number>();
+  const taken = new Map<NeighborhoodKind, number>();
+  const selected: NearbyPoi[] = [];
+  let progressed = true;
+  while (selected.length < NEARBY_MAX && progressed) {
+    progressed = false;
+    for (const k of kinds) {
+      if (selected.length >= NEARBY_MAX) break;
+      if ((taken.get(k) ?? 0) >= KIND_CAP) continue;
+      const list = byKind.get(k)!;
+      const i = ptr.get(k) ?? 0;
+      if (i >= list.length) continue;
+      selected.push(list[i]);
+      ptr.set(k, i + 1);
+      taken.set(k, (taken.get(k) ?? 0) + 1);
+      progressed = true;
+    }
+  }
+  return selected;
+}
 /** 建筑最小间距（3D 世界单位，1 单位 = 0.5m） */
 export const NEARBY_MIN_SPACING = 4.5;
 /** 路人聊天约束（客户端/服务端共用；放这里保证客户端 import 不带进 ai SDK） */

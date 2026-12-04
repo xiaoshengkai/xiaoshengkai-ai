@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { MerchantStore } from "../../lib/types";
-import { buildNeighborhood, NEARBY_RADIUS_M, type NeighborhoodShop, type NearbyPoi } from "../../lib/neighborhood";
+import { buildNeighborhood, classifyKind, NEARBY_RADIUS_M, type NeighborhoodShop, type NearbyPoi } from "../../lib/neighborhood";
 import { loadAMap } from "./amap-loader";
 
 export interface NeighborhoodState {
@@ -19,14 +19,16 @@ function normalizePoi(p: any): NearbyPoi | null {
   const lat = p.location?.lat ?? p.location?.getLat?.();
   const name = typeof p.name === "string" ? p.name.trim() : "";
   if (!name || typeof lng !== "number" || !Number.isFinite(lng) || typeof lat !== "number" || !Number.isFinite(lat)) return null;
+  const category = String(p.type || "商铺");
   return {
     id: String(p.id ?? ""),
     name,
-    category: String(p.type || "餐饮服务"),
+    category,
     address: String(p.address || ""),
     lng,
     lat,
     distanceM: 0,
+    kind: classifyKind(category, "food"),
   };
 }
 

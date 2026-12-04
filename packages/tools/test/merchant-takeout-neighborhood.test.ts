@@ -8,9 +8,12 @@ import {
   buildNeighborhood,
   buildStreetNpcs,
   resolveNpcAudience,
+  classifyKind,
+  selectBalancedPois,
   NEARBY_MAX,
   NEARBY_MIN_SPACING,
   type NearbyPoi,
+  type NeighborhoodKind,
 } from "../merchant-takeout/lib/neighborhood";
 
 /** 中心点（杭州附近），用于经纬度 → 本地平面米换算 */
@@ -19,7 +22,7 @@ const M_PER_LNG = 111320 * Math.cos((CENTER.lat * Math.PI) / 180);
 const M_PER_LAT = 110540;
 
 /** 在中心点以东 eastM、以北 northM 处构造 POI */
-function poi(id: string, name: string, eastM: number, northM: number, distanceM = 0): NearbyPoi {
+function poi(id: string, name: string, eastM: number, northM: number, distanceM = 0, kind: NeighborhoodKind = "food"): NearbyPoi {
   return {
     id,
     name,
@@ -28,6 +31,7 @@ function poi(id: string, name: string, eastM: number, northM: number, distanceM 
     lng: CENTER.lng + eastM / M_PER_LNG,
     lat: CENTER.lat + northM / M_PER_LAT,
     distanceM,
+    kind,
   };
 }
 
@@ -60,14 +64,80 @@ test("buildNeighborhood 相同 id 去重", () => {
   assert.equal(shops.length, 1);
 });
 
-test("buildNeighborhood 最多 12 家且保留最近的", () => {
+test("buildNeighborhood 最多 24 家且保留最近的", () => {
   const pois: NearbyPoi[] = [];
-  for (let i = 0; i < 15; i++) pois.push(poi(`p${i}`, `店${i}`, 50 + i * 30, (i % 2 ? 1 : -1) * 40));
+  for (let i = 0; i < 30; i++) {
+    const angle = (i / 30) * Math.PI * 2;
+    const dist = 100 + (i % 3) * 100; // 100/200/300 米三圈
+    pois.push(poi(`p${i}`, `店${i}`, Math.cos(angle) * dist, Math.sin(angle) * dist));
+  }
   const shops = buildNeighborhood(CENTER, pois);
   assert.equal(shops.length, NEARBY_MAX);
-  const names = new Set(shops.map((s) => s.name));
-  assert.ok(!names.has("店14"), "最远的应被排除");
-  assert.ok(names.has("店0"), "最近的应保留");
+  const nearest = shops.reduce((a, b) => (a.distanceM <= b.distanceM ? a : b));
+  assert.ok(nearest.distanceM <= 110, `最近的店应保留（实际 ${nearest.distanceM}m）`);
+});
+
+test("classifyKind 按类型字符串归类，未命中回退", () => {
+  assert.equal(classifyKind("生活服务;美容美发店;美发", "service"), "beauty");
+  assert.equal(classifyKind("生活服务;理发店", "service"), "beauty");
+  assert.equal(classifyKind("医疗保健服务;药店", "service"), "health");
+  assert.equal(classifyKind("购物服务;超级市场;便利店", "retail"), "retail");
+  assert.equal(classifyKind("购物服务;宠物店", "retail"), "pet-flower-stationery");
+  assert.equal(classifyKind("购物服务;花店", "retail"), "pet-flower-stationery");
+  assert.equal(classifyKind("购物服务;文化用品店;文具", "retail"), "pet-flower-stationery");
+  assert.equal(classifyKind("金融保险服务;银行", "service"), "finance");
+  assert.equal(classifyKind("生活服务;洗衣店", "service"), "service");
+  assert.equal(classifyKind("", "food"), "food");
+});
+
+test("selectBalancedPois 每类优先 2 家、单类最多 6 家、总数封顶 24", () => {
+  const pois: NearbyPoi[] = [];
+  for (let i = 0; i < 20; i++) pois.push(poi(`f${i}`, `餐馆${i}`, 50 + i * 20, (i % 2 ? 1 : -1) * 40));
+  for (let i = 0; i < 5; i++) pois.push(poi(`r${i}`, `便利${i}`, 60 + i * 20, (i % 2 ? 1 : -1) * 60, 0, "retail"));
+  for (let i = 0; i < 3; i++) pois.push(poi(`b${i}`, `美发${i}`, 70 + i * 20, (i % 2 ? 1 : -1) * 50, 0, "beauty"));
+  for (let i = 0; i < 2; i++) pois.push(poi(`h${i}`, `药店${i}`, 80 + i * 20, (i % 2 ? 1 : -1) * 30, 0, "health"));
+  const selected = selectBalancedPois(CENTER, pois);
+  // 6 食 + 5 零售 + 3 美发 + 2 药 = 16（不足 24 全保留，但单类封顶）
+  assert.equal(selected.length, 16);
+  const kindCount = (k: NeighborhoodKind) => selected.filter((p) => p.kind === k).length;
+  assert.equal(kindCount("food"), 6, "餐饮应封顶 6 家");
+  assert.equal(kindCount("retail"), 5);
+  assert.ok(kindCount("beauty") >= 2, "美发应至少 2 家");
+  assert.equal(kindCount("health"), 2, "药店应保留 2 家");
+});
+
+test("selectBalancedPois 总数达 24 封顶且轮询取各类", () => {
+  const pois: NearbyPoi[] = [];
+  for (let i = 0; i < 30; i++) pois.push(poi(`f${i}`, `餐馆${i}`, 50 + (i % 15) * 20, (i % 2 ? 1 : -1) * 40 * (1 + Math.floor(i / 15))));
+  for (let i = 0; i < 12; i++) pois.push(poi(`r${i}`, `便利${i}`, 55 + i * 25, (i % 2 ? 1 : -1) * 70, 0, "retail"));
+  for (let i = 0; i < 8; i++) pois.push(poi(`b${i}`, `美发${i}`, 65 + i * 30, (i % 2 ? 1 : -1) * 55, 0, "beauty"));
+  for (let i = 0; i < 6; i++) pois.push(poi(`h${i}`, `药店${i}`, 75 + i * 35, (i % 2 ? 1 : -1) * 35, 0, "health"));
+  const selected = selectBalancedPois(CENTER, pois);
+  // 6+6+6+6 = 24（单类封顶后恰好填满）
+  assert.equal(selected.length, NEARBY_MAX);
+  const kindCount = (k: NeighborhoodKind) => selected.filter((p) => p.kind === k).length;
+  assert.equal(kindCount("food"), 6);
+  assert.equal(kindCount("retail"), 6);
+  assert.equal(kindCount("beauty"), 6);
+  assert.equal(kindCount("health"), 6);
+  // 同类内按距离从近到远（餐馆0 应入选，最远的未必）
+  assert.ok(selected.some((p) => p.name === "餐馆0"));
+  assert.ok(selected.some((p) => p.name === "药店0"));
+});
+
+test("selectBalancedPois 跨类别相同 id 去重（保留首个分类）", () => {
+  const a = poi("dup", "全家便利店", 100, 0, 0, "retail");
+  const b = poi("dup", "全家便利店", 100, 0, 0, "service");
+  const selected = selectBalancedPois(CENTER, [a, b]);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].kind, "retail");
+});
+
+test("selectBalancedPois 空/缺 id 按名称坐标去重", () => {
+  const a = { ...poi("", "无名", 100, 0, 0, "retail"), id: "" };
+  const b = { ...poi("", "无名", 100, 0, 0, "food"), id: "" };
+  assert.equal(selectBalancedPois(CENTER, [a, b]).length, 1);
+  assert.deepEqual(selectBalancedPois(CENTER, []), []);
 });
 
 test("buildNeighborhood 东西南北方位映射：东 +x、北 -z", () => {

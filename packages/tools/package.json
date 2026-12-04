@@ -18,7 +18,8 @@
     "./merchant-takeout/server/report": "./merchant-takeout/server/report.ts",
     "./merchant-takeout/server/platform-rules": "./merchant-takeout/server/platform-rules.ts",
     "./merchant-takeout/server/sales-prediction": "./merchant-takeout/server/sales-prediction.ts",
-    "./merchant-takeout/server/snapshots": "./merchant-takeout/server/snapshots.ts"
+    "./merchant-takeout/server/snapshots": "./merchant-takeout/server/snapshots.ts",
+    "./merchant-takeout/server/npc-chat": "./merchant-takeout/server/npc-chat.ts"
   },
   "scripts": {
     "test": "tsx --test test/*.test.ts"

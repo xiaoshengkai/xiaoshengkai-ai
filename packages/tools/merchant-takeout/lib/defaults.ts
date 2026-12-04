@@ -36,11 +36,19 @@ function cleanProductEvidence(evidence: Partial<Record<EvidenceTarget, FieldEvid
   return cleaned;
 }
 
+/** 判断吃货卡是否为新模型（含 threshold 字段）；旧 base/boost/expand 模型迁移时删除 */
+function isLegacyFoodieCard(a: unknown): boolean {
+  const act = (a ?? {}) as Record<string, unknown>;
+  return act.type === "superFoodieCard" && !("threshold" in act);
+}
+
 /**
  * 规范化店铺：
  * 1. 为缺稳定 ID 的基础人员与阶梯人员补 UUID（旧数据兼容）。
- * 2. dataVersion<2：迁移商品模型（删旧成本字段、空配方）、补 materials 数组、清理商品成本证据，升到 2。
- * 幂等：v2 数据不重复迁移；不创建 fieldEvidence、不改任何业务数值。
+ * 2. dataVersion<2：迁移商品模型（删旧成本字段、空配方）、补 materials 数组、清理商品成本证据。
+ * 3. dataVersion<3：删除旧模型（base/boost/expand）超级吃货卡——新规则为商家阶梯补贴+平台触发跟补，
+ *    旧券自动换算易生成错误补贴，删除后由用户按新规则重新添加；其他活动保留。
+ * 幂等：v3 数据不重复迁移；不创建 fieldEvidence、不改任何业务数值。
  */
 export function normalizeStore(store: MerchantStore): MerchantStore {
   const base = (store.staffing?.base ?? []).map(withStaffId);
@@ -57,6 +65,24 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
     const fieldEvidence = cleanProductEvidence(store.fieldEvidence);
     next = { ...next, products, materials, fieldEvidence, dataVersion: 2 };
   }
+  if (version < 3) {
+    const oldActivities = next.activities;
+    if (oldActivities && Array.isArray(oldActivities.list)) {
+      const removed = new Set(
+        oldActivities.list.filter((a) => isLegacyFoodieCard(a)).map((a) => (a as { id: string }).id),
+      );
+      if (removed.size > 0) {
+        next = {
+          ...next,
+          activities: {
+            list: oldActivities.list.filter((a) => !removed.has((a as { id: string }).id)),
+            stackOrder: (oldActivities.stackOrder ?? []).filter((id) => !removed.has(id)),
+          },
+        };
+      }
+    }
+    next = { ...next, dataVersion: 3 };
+  }
   // 防御：任何版本都保证 materials 数组存在
   if (!Array.isArray(next.materials)) next = { ...next, materials: [] };
   return next;
@@ -68,7 +94,6 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
  */
 export function createEmptyStore(name: string): MerchantStore {
   const now = Date.now();
-  const foodieCardId = randomUUID();
   return {
     id: randomUUID(),
     createdAt: now,
@@ -123,8 +148,8 @@ export function createEmptyStore(name: string): MerchantStore {
       source: {},
     },
     activities: {
-      list: [{ id: foodieCardId, type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 }],
-      stackOrder: [foodieCardId],
+      list: [],
+      stackOrder: [],
     },
     loss: { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: false },
     tax: { rate: 0, base: "preTaxProfit", confirmed: false },
@@ -140,6 +165,6 @@ export function createEmptyStore(name: string): MerchantStore {
         kitchen: { level: 0, waterCount: 0 },
       },
     },
-    dataVersion: 1,
+    dataVersion: 3,
   };
 }

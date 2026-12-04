@@ -479,45 +479,64 @@ test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真�
   assert.equal(r.venueMonthlyTotal, 12240);
 });
 
-test("超级吃货卡 base：券面 5 元平台承担、佣金按券前原价", () => {
+test("超级吃货卡：商家补满 5 元档，平台跟补 2 元，佣金按券前原价", () => {
   const store = makeStore();
   store.products = [simpleProduct(store, "p1", "饭", 25.9, 10, 0, 1, 2)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
-    list: [{ id: "fc", type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 }],
+    list: [{ id: "fc", type: "superFoodieCard", threshold: 18, merchantSubsidy: 5, platformSubsidy: 2 }],
     stackOrder: ["fc"],
   };
   const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
-  assert.equal(r.totalDiscount, 5);
-  assert.equal(r.merchantDiscountCost, 0);
-  assert.equal(r.commissionBase, 25.9);
+  assert.equal(r.totalDiscount, 7); // 商家 5 + 平台 2
+  assert.equal(r.merchantDiscountCost, 5); // 商家只承担自己的补贴
+  assert.equal(r.platformSubsidy, 2); // 顾客优惠里平台出的部分
+  assert.equal(r.commissionBase, 25.9); // 佣金按券前原价
   assert.equal(r.commission, 2.59);
+  assert.equal(r.customerPayment, 25.9 - 7 + 2 + 0);
 });
 
-test("超级吃货卡 boost：商家自担加码额", () => {
+test("超级吃货卡：商家未补满档位，平台跟补强制 0", () => {
   const store = makeStore();
-  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0, 1, 1)];
+  store.products = [simpleProduct(store, "p1", "饭", 25.9, 10, 0, 1, 2)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
-    list: [{ id: "fc", type: "superFoodieCard", mode: "boost", boostAmount: 3, faceValue: 8 }],
+    list: [{ id: "fc", type: "superFoodieCard", threshold: 18, merchantSubsidy: 4, platformSubsidy: 2 }],
     stackOrder: ["fc"],
   };
   const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
-  assert.equal(r.totalDiscount, 8);
-  assert.equal(r.merchantDiscountCost, 3);
+  assert.equal(r.totalDiscount, 4); // 只有商家 4 元
+  assert.equal(r.merchantDiscountCost, 4);
+  assert.equal(r.platformSubsidy, 0, "商家未补满档位平台不给");
 });
 
-test("超级吃货卡 expand：商家保底 5 元", () => {
+test("超级吃货卡：订单未达券门槛，双方补贴均为 0", () => {
   const store = makeStore();
-  store.products = [simpleProduct(store, "p1", "饭", 30, 8, 0, 1, 1)];
+  store.products = [simpleProduct(store, "p1", "饭", 15, 5, 0, 1, 1)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.activities = {
-    list: [{ id: "fc", type: "superFoodieCard", mode: "expand", boostAmount: 0, faceValue: 12 }],
+    list: [{ id: "fc", type: "superFoodieCard", threshold: 20, merchantSubsidy: 6, platformSubsidy: 6 }],
     stackOrder: ["fc"],
   };
   const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
-  assert.equal(r.totalDiscount, 12);
-  assert.equal(r.merchantDiscountCost, 5);
+  assert.equal(r.totalDiscount, 0);
+  assert.equal(r.merchantDiscountCost, 0);
+  assert.equal(r.platformSubsidy, 0);
+});
+
+test("超级吃货卡：高档位平台跟补封顶 12 元", () => {
+  const store = makeStore();
+  store.products = [simpleProduct(store, "p1", "宴", 150, 30, 0, 2, 2)];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.activities = {
+    list: [{ id: "fc", type: "superFoodieCard", threshold: 88, merchantSubsidy: 18, platformSubsidy: 15 }],
+    stackOrder: ["fc"],
+  };
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
+  // 商家档位 88~128 上限 18，已补满；平台手填 15 但上限 min(18,12)=12
+  assert.equal(r.totalDiscount, 30); // 18 + 12
+  assert.equal(r.merchantDiscountCost, 18);
+  assert.equal(r.platformSubsidy, 12);
 });
 
 test("佣金保底：commission 不低于 minCommission", () => {

@@ -3,6 +3,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { StoreActivities, StoreActivity } from "../../lib/types";
 import { formatMoney } from "../../lib/numbers";
+import { foodieMerchantCap, foodiePlatformCap, foodieCardAmounts } from "../../lib/foodie-card";
 import NumberField from "./number-field";
 
 const uid = () =>
@@ -20,7 +21,7 @@ const TYPE_LABELS: Record<StoreActivity["type"], string> = {
 function newActivity(type: StoreActivity["type"], id = uid()): StoreActivity {
   if (type === "discount") return { id, type, rate: 0.9, merchantShare: 1 };
   if (type === "fullReduction") return { id, type, threshold: 0, reduction: 0, merchantShare: 1 };
-  if (type === "superFoodieCard") return { id, type, mode: "base", boostAmount: 1, faceValue: 12 };
+  if (type === "superFoodieCard") return { id, type, threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 };
   return { id, type, amount: 0, merchantShare: 1 };
 }
 
@@ -29,20 +30,106 @@ function glance(a: StoreActivity): string {
   if (a.type === "discount") return `折后 ${(a.rate * 100).toFixed(0)}%`;
   if (a.type === "fullReduction") return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(a.reduction)}`;
   if (a.type === "redPacket") return `${formatMoney(a.amount)} 红包`;
-  if (a.mode === "boost") return `平台 5 元券 + 商家加码 ${formatMoney(a.boostAmount)}`;
-  if (a.mode === "expand") return `膨胀券 ${formatMoney(a.faceValue)}（商家保底 5 元）`;
-  return "平台 5 元券（商家 0 成本）";
+  const amounts = foodieCardAmounts(a, Number.POSITIVE_INFINITY);
+  const face = a.merchantSubsidy + a.platformSubsidy;
+  return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(face)}（商家 ${formatMoney(amounts.merchant)} · 平台 ${formatMoney(amounts.platform)}）`;
 }
-
-const FOODIE_MODES: { value: "base" | "boost" | "expand"; label: string }[] = [
-  { value: "base", label: "仅平台券（0 成本）" },
-  { value: "boost", label: "商家加码" },
-  { value: "expand", label: "膨胀/爆红包" },
-];
 
 interface ActivityEditorProps {
   activities: StoreActivities;
   onChange: (activities: StoreActivities) => void;
+}
+
+/** 超级吃货卡 v2 编辑器：券门槛 → 商家档位上限；商家补满档位平台才跟补（上限 min(档位,12)） */
+function FoodieCardEditor({
+  card,
+  patch,
+}: {
+  card: Extract<StoreActivity, { type: "superFoodieCard" }>;
+  patch: (p: Partial<StoreActivity>) => void;
+}) {
+  const merchantCap = foodieMerchantCap(card.threshold);
+  const platformCap = foodiePlatformCap(card.threshold);
+  const merchant = Math.min(Math.max(0, card.merchantSubsidy || 0), merchantCap);
+  const merchantFull = merchant >= merchantCap;
+  const platform = merchantFull ? Math.min(Math.max(0, card.platformSubsidy || 0), platformCap) : 0;
+  const face = merchant + platform;
+  const ratio = face > 0 ? Math.round((merchant / face) * 100) : null;
+
+  return (
+    <div className="col-span-2 sm:col-span-4 space-y-2">
+      <div className="grid grid-cols-3 gap-2">
+        <div>
+          <label htmlFor={`act-threshold-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">券门槛（元，满此金额可用）</label>
+          <NumberField
+            id={`act-threshold-${card.id}`}
+            value={card.threshold}
+            onChange={(v) => {
+              // 门槛变化 → 档位上限变化，同步钳制双方补贴
+              const cap = foodieMerchantCap(v);
+              const pc = foodiePlatformCap(v);
+              const m = Math.min(Math.max(0, card.merchantSubsidy || 0), cap);
+              const full = m >= cap;
+              patch({ threshold: v, merchantSubsidy: m, platformSubsidy: full ? Math.min(Math.max(0, card.platformSubsidy || 0), pc) : 0 });
+            }}
+            min={0}
+            step={1}
+          />
+        </div>
+        <div>
+          <label htmlFor={`act-merchant-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">
+            商家补贴（元，档位上限 {merchantCap}）
+          </label>
+          <NumberField
+            id={`act-merchant-${card.id}`}
+            value={card.merchantSubsidy}
+            onChange={(v) => {
+              const m = Math.min(Math.max(0, v), merchantCap);
+              patch({ merchantSubsidy: m, platformSubsidy: m >= merchantCap ? card.platformSubsidy : 0 });
+            }}
+            min={0}
+            max={merchantCap}
+            step={0.5}
+          />
+        </div>
+        <div>
+          <label htmlFor={`act-platform-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">
+            平台跟补（元，上限 {platformCap}）
+          </label>
+          <NumberField
+            id={`act-platform-${card.id}`}
+            value={card.platformSubsidy}
+            onChange={(v) => {
+              if (!merchantFull) {
+                patch({ platformSubsidy: 0 });
+                return;
+              }
+              patch({ platformSubsidy: Math.min(Math.max(0, v), platformCap) });
+            }}
+            min={0}
+            max={platformCap}
+            step={0.5}
+          />
+        </div>
+      </div>
+      <div className="brutal bg-muted/40 p-2 text-[11px] font-mono leading-relaxed">
+        <div>
+          总券面 {formatMoney(face)}（商家 {formatMoney(merchant)} · 平台 {formatMoney(platform)}）
+          {ratio !== null && ` · 商家承担 ${ratio}%`}
+        </div>
+        <div className="text-muted-foreground">
+          {merchantFull
+            ? "商家已补满档位，平台可跟补（实际金额以后台/结算单为准）"
+            : `商家未补满 ${merchantCap} 元档，平台不会跟补（当前平台补贴按 0 计）`}
+        </div>
+      </div>
+      <div className="brutal bg-orange-soft p-2 text-[11px] text-muted-foreground leading-relaxed">
+        商家为主、平台为辅：券门槛决定商家档位上限（20 以下 5 元 → 满 128 档 22 元）；
+        平台跟补上限 = min(商家档位, 12 元)，且商家补满档位才触发。订单未达券门槛时双方补贴均为 0。
+        佣金仍按券前原价计算，以结算单为准。
+      </div>
+    </div>
+  );
 }
 
 export default function ActivityEditor({ activities, onChange }: ActivityEditorProps) {
@@ -163,55 +250,7 @@ export default function ActivityEditor({ activities, onChange }: ActivityEditorP
                   </div>
                 )}
                 {a.type === "superFoodieCard" && (
-                  <div className="col-span-2 sm:col-span-4 space-y-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {FOODIE_MODES.map((m) => (
-                        <button
-                          key={m.value}
-                          type="button"
-                          onClick={() => patch(a.id, { mode: m.value })}
-                          className={`brutal-btn px-2 py-1 text-[11px] font-bold ${
-                            a.mode === m.value ? "bg-blue text-white" : "bg-card text-muted-foreground"
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                    {a.mode === "boost" && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-muted-foreground">商家加码（元）</span>
-                        {[1, 3, 5].map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => patch(a.id, { boostAmount: n })}
-                            className={`brutal-btn px-2 py-1 text-[11px] font-bold ${
-                              a.boostAmount === n ? "bg-yellow-soft" : "bg-card text-muted-foreground"
-                            }`}
-                          >
-                            {n} 元
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                     {a.mode === "expand" && (
-                       <div>
-                         <label htmlFor={`act-face-${a.id}`} className="text-[11px] text-muted-foreground block mb-0.5">膨胀券面（元，商家保底 5 元）</label>
-                         <NumberField
-                           id={`act-face-${a.id}`}
-                           value={Number.isFinite(a.faceValue) ? a.faceValue : 12}
-                           onChange={(v) => patch(a.id, { faceValue: v < 5 ? 5 : v })}
-                           min={5}
-                           step={1}
-                         />
-                       </div>
-                     )}
-                    <div className="brutal bg-orange-soft p-2 text-[11px] text-muted-foreground leading-relaxed">
-                      三层资金池：基础 5 元券由平台出（商家 0 成本，佣金仍按券前原价）；加码档商家 100% 自担；
-                      膨胀档商家保底 5 元、超出部分平台补贴。务必去后台营销中心核实「超级会员红包」开关，以结算单为准。
-                    </div>
-                  </div>
+                  <FoodieCardEditor key={a.id} card={a} patch={(p) => patch(a.id, p)} />
                 )}
                 {a.type !== "superFoodieCard" && (
                   <div>

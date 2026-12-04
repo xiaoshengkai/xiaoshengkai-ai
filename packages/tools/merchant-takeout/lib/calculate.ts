@@ -20,6 +20,7 @@ import type {
   RentPaymentMonths,
 } from "./types";
 import { merchantDeliveryServiceFee } from "./delivery";
+import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
 export interface BasketResult {
@@ -166,13 +167,11 @@ export function calculateBasket(
       subtotal -= d;
       merchantCost = d * act.merchantShare;
     } else {
-      // 超级吃货卡：券面分档（base=5 / boost=5+加码 / expand=自定义券面），
-      // 商家承担固定额（base 0 / boost 加码额 / expand 保底 5），超出部分平台补贴。
-      const faceValue =
-        act.mode === "boost" ? 5 + act.boostAmount : act.mode === "expand" ? act.faceValue : 5;
-      d = Math.min(faceValue, subtotal);
+      // 超级吃货卡 v2：商家阶梯补贴 + 平台触发式跟补（未达门槛/未补满档位 → 平台为 0）
+      const amounts = foodieCardAmounts(act, subtotal);
+      d = Math.min(amounts.total, subtotal);
       subtotal -= d;
-      merchantCost = act.mode === "boost" ? act.boostAmount : act.mode === "expand" ? 5 : 0;
+      merchantCost = Math.min(amounts.merchant, d);
     }
     totalDiscount += d;
     merchantDiscountCost += merchantCost;

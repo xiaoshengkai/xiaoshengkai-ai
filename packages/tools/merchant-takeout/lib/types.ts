@@ -267,15 +267,18 @@ export interface PlatformRules {
   source: RuleSource; // 规则来源元数据
 }
 
-/** 超级吃货卡档位：base=仅平台基础券 / boost=商家加码 / expand=膨胀（商家保底） */
-export type SuperFoodieCardMode = "base" | "boost" | "expand";
-
-/** 活动：折扣 / 满减 / 红包 / 超级吃货卡，merchantShare 为商家承担比例（0~1，吃货卡除外） */
+/** 超级吃货卡 v2：商家为主、平台为辅的联合补贴（规则见 lib/foodie-card.ts） */
 export type StoreActivity =
   | { id: string; type: "discount"; rate: number; merchantShare: number } // rate：折扣率 0~1
   | { id: string; type: "fullReduction"; threshold: number; reduction: number; merchantShare: number } // 满 threshold 减 reduction
   | { id: string; type: "redPacket"; amount: number; merchantShare: number } // 红包金额（元）
-  | { id: string; type: "superFoodieCard"; mode: SuperFoodieCardMode; boostAmount: number; faceValue: number }; // 券面/商家承担按 mode 推导
+  | {
+      id: string;
+      type: "superFoodieCard";
+      threshold: number; // 券门槛（最低商品金额，元）
+      merchantSubsidy: number; // 商家实际补贴（元，≤ 档位上限）
+      platformSubsidy: number; // 平台实际补贴（元，≤ min(档位上限, 12)，商家补满档位才生效）
+    };
 
 /** 活动方案：活动列表 + 按 stackOrder 中的活动 id 顺序叠加 */
 export interface StoreActivities {

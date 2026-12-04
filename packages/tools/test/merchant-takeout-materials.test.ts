@@ -158,7 +158,7 @@ test("normalizeStore 迁移：保留名称/售价/包装费，清成本与证据
   } as unknown as MerchantStore;
 
   const migrated = normalizeStore(legacy);
-  assert.equal(migrated.dataVersion, 2);
+  assert.equal(migrated.dataVersion, 3);
   assert.deepEqual(migrated.materials, []);
   assert.equal(migrated.products.length, 2);
   const combo = migrated.products[0];
@@ -184,7 +184,7 @@ test("normalizeStore 迁移：保留名称/售价/包装费，清成本与证据
   assert.deepEqual(again, migrated);
 });
 
-test("normalizeStore v2 数据不再动商品与证据", () => {
+test("normalizeStore v2 数据不再动商品与证据（v3 升版）", () => {
   const s = store(
     [mat("rice", "米饭", "ingredient", 2)],
     [prod("p1", "饭", 10, [{ materialId: "rice", quantity: 1 }])],
@@ -192,5 +192,52 @@ test("normalizeStore v2 数据不再动商品与证据", () => {
   s.dataVersion = 2;
   const again = normalizeStore(s);
   assert.deepEqual(again.products, s.products);
-  assert.equal(again.dataVersion, 2);
+  assert.equal(again.dataVersion, 3);
+  // 二次执行完全幂等
+  assert.deepEqual(normalizeStore(again), again);
+});
+
+test("normalizeStore v3：删除旧模型吃货卡，保留其他活动与新模型卡", () => {
+  const s = createEmptyStore("卡店");
+  s.dataVersion = 2;
+  s.activities = {
+    list: [
+      { id: "old1", type: "superFoodieCard", mode: "base", boostAmount: 0, faceValue: 5 },
+      { id: "old2", type: "superFoodieCard", mode: "boost", boostAmount: 3, faceValue: 8 },
+      { id: "fr", type: "fullReduction", threshold: 30, reduction: 8, merchantShare: 0.5 },
+      { id: "new1", type: "superFoodieCard", threshold: 20, merchantSubsidy: 6, platformSubsidy: 2 },
+    ],
+    stackOrder: ["old2", "fr", "old1", "new1"],
+  } as unknown as MerchantStore["activities"];
+
+  const migrated = normalizeStore(s);
+  assert.equal(migrated.dataVersion, 3);
+  const ids = migrated.activities.list.map((a) => a.id);
+  assert.deepEqual(ids, ["fr", "new1"], "旧 base/boost/expand 卡删除，满减与新模型卡保留");
+  assert.deepEqual(migrated.activities.stackOrder, ["fr", "new1"]);
+  // 新模型卡字段原样保留
+  const newCard = migrated.activities.list.find((a) => a.id === "new1") as Extract<
+    (typeof migrated.activities.list)[number],
+    { type: "superFoodieCard" }
+  >;
+  assert.equal(newCard.threshold, 20);
+  assert.equal(newCard.merchantSubsidy, 6);
+  assert.equal(newCard.platformSubsidy, 2);
+  // 幂等
+  assert.deepEqual(normalizeStore(migrated), migrated);
+});
+
+test("normalizeStore v3 数据不再动活动", () => {
+  const s = createEmptyStore("稳定店");
+  s.dataVersion = 3;
+  s.activities = {
+    list: [
+      { id: "new1", type: "superFoodieCard", threshold: 18, merchantSubsidy: 5, platformSubsidy: 2 },
+      { id: "rp", type: "redPacket", amount: 3, merchantShare: 1 },
+    ],
+    stackOrder: ["new1", "rp"],
+  };
+  const again = normalizeStore(s);
+  assert.deepEqual(again.activities, s.activities);
+  assert.equal(again.dataVersion, 3);
 });

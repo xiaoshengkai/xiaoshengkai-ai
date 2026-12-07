@@ -70,11 +70,12 @@ function AnnualPLCard({ pl }: { pl: AnnualPLSummary }) {
       <div className="text-sm font-black font-heading text-foreground">年度损益摘要</div>
 
       {/* Hero 指标 */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         <HeroMetric label="年度订单" value={pl.totalOrders.toLocaleString("zh-CN")} kind="orders" />
         <HeroMetric label="年度商品销售额" value={money(pl.grossRevenue)} kind="revenue" />
         <HeroMetric label="首年税后净利润" value={money(pl.netProfit)} sub={`净利润率 ${(pl.netMargin * 100).toFixed(1)}%`} kind="profit" />
-        <HeroMetric label="单笔贡献利润" value={`${money(pl.perOrderContribution)}/单`} sub={`单均最终净利 ${money(pl.perOrderNet)}/单`} kind="cash" />
+        <HeroMetric label="单笔贡献利润" value={`${money(pl.perOrderContribution)}/单`} kind="cash" />
+        <HeroMetric label="单均最终净利" value={`${money(pl.perOrderNet)}/单`} kind="profit" />
       </div>
 
       {/* 资金桥 */}

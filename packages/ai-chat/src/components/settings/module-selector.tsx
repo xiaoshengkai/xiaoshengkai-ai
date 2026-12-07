@@ -19,7 +19,7 @@ const MODULE_OPTIONS: Record<string, { label: string; icon: string; providers: M
     icon: "💬",
     providers: [
       { id: "deepseek", label: "DeepSeek (自动路由)", model: "deepseek-v4-pro", multimodal: false, availability: "both" },
-      { id: "minimax", label: "MiniMax M3", model: "MiniMax-M3", multimodal: true, availability: "both" },
+      { id: "minimax", label: "MiniMax M4", model: "MiniMax-M4", multimodal: true, availability: "both" },
       { id: "glm", label: "GLM-5.2", model: "glm-5.2", multimodal: false, availability: "both" },
       { id: "qwen", label: "Qwen3.8-Max", model: "qwen3.8-max", multimodal: true, availability: "both" },
       { id: "qwen", label: "Qwen3.8-Flash", model: "qwen3.8-flash", multimodal: true, availability: "both" },
@@ -40,7 +40,7 @@ const MODULE_OPTIONS: Record<string, { label: string; icon: string; providers: M
     label: "视觉评估",
     icon: "👁️",
     providers: [
-      { id: "minimax", label: "MiniMax M3", model: "MiniMax-M3", availability: "both" },
+      { id: "minimax", label: "MiniMax M4", model: "MiniMax-M4", availability: "both" },
       { id: "deepseek", label: "DeepSeek Flash (多模态)", model: "deepseek-flash", availability: "both" },
       { id: "qwen", label: "Qwen3.8-Max", model: "qwen3.8-max", availability: "both" },
       { id: "qwen", label: "Qwen3.8-Flash", model: "qwen3.8-flash", availability: "both" },
@@ -59,7 +59,7 @@ const MODULE_OPTIONS: Record<string, { label: string; icon: string; providers: M
     icon: "🔧",
     providers: [
       { id: "deepseek", label: "DeepSeek Pro (自动路由)", model: "deepseek-v4-pro", multimodal: false, availability: "both" },
-      { id: "minimax", label: "MiniMax M3", model: "MiniMax-M3", multimodal: true, availability: "both" },
+      { id: "minimax", label: "MiniMax M4", model: "MiniMax-M4", multimodal: true, availability: "both" },
       { id: "glm", label: "GLM-5.2", model: "glm-5.2", multimodal: false, availability: "both" },
       { id: "qwen", label: "Qwen3.8-Max", model: "qwen3.8-max", multimodal: true, availability: "both" },
       { id: "qwen", label: "Qwen3.8-Flash", model: "qwen3.8-flash", multimodal: true, availability: "both" },

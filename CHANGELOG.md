@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.107 (2026-12-07) — MiniMax M4 全量迁移 + 开店 AI 助手 + 批量级联删除
+
+### 变更
+- **MiniMax M3 → M4 全量迁移**（不保留 M3 选项）：设置页/默认值/多模态白名单/文案/测试统一为 `MiniMax-M4`；`init.ts` 迁移规则把已保存 selection（chat/vision/workflow model+flashModel）与 providers.minimax.models 的 M3 全部改写为 M4。
+- **M4 请求适配**：`injectReasoningSplit` 检测 `MiniMax-M4*` 注入 `thinking:adaptive + reasoning_effort + reasoning_split`（工作流 pro=max / flash=medium，其余默认 max），删除 temperature（M4 固定 1）；shared provider `callLLM` 同样条件化并改用 `max_completion_tokens`、M4 不发 `response_format`（未在兼容参数表）。
+- **开店 AI 助手**：每店持久化会话（`data/merchant-takeout/advisor/<storeId>.json`，原子写、最近 100 条、AI 成功才整轮落盘）；`GET/POST(checkup|message)/DELETE` 三接口；上下文每轮 readStore 重建（关卡进度 + report 确定性数据 + 价格带 + 竞店热销 + 菜单，数据不全降级不抛错）；空会话自动体检输出最优先 3 件事；只给建议不执行修改；工作台全视图（表单 + 3D）右下角悬浮入口，打开时遮罩阻断 3D 误操作；清空后重新体检；快速复制店铺不复制对话。
+- **批量删除 + 级联修复**：新增 `lib/store-delete.ts#deleteStoreData` 统一级联清理（店铺 + AI 报告 + 该店全部快照 + 助手会话），修复旧版单删只删店铺 JSON 的残留问题；`DELETE {ids}` 批量接口返回 deleted/failed 明细；店铺列表「批量管理」模式（勾选/全选/删除所选/退出，隐藏单店操作防误触）。
+
+### 验证
+- 新增 advisor-store 5 项 + advisor 7 项 + delete 3 项；M3→M4 迁移后 test:shared 151 + test:mm 39 全绿；typecheck + 274 tools 测试 + build 通过；公网冒烟五连通过。
+
 ## v0.11.106 (2026-12-04) — 外卖开店模拟器：资金恒等式 + 推演表完整资金链 + 开业资金修复
 
 ### 变更

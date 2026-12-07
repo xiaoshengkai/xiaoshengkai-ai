@@ -59,7 +59,7 @@ function logFetchCause(provider, e) {
 // ─── 多模态模型（视觉评估：selection.vision）───────────────────────────
 
 export function getMultimodalProvider() {
-  return readModuleSelection("vision", { provider: "minimax", model: "MiniMax-M3" });
+  return readModuleSelection("vision", { provider: "minimax", model: "MiniMax-M4" });
 }
 
 export async function callMultimodalLLM(params) {

@@ -4,7 +4,7 @@ import { getProviderConfig } from "@/lib/settings/dispatcher";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { injectReasoningSplit } from "@/lib/core/fetch-interceptors";
 
-// ponytail: M3 走 OpenAI 兼容协议（2026-08-19），Anthropic provider 已移除
+// ponytail: MiniMax 走 OpenAI 兼容协议（M4 同样支持），Anthropic provider 已移除
 export const createMiniMaxStrategy = (): ChatStrategy => ({
   async resolveModel() {
     const cfg = getProviderConfig("chat");

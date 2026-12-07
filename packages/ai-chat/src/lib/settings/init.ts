@@ -13,7 +13,7 @@ const DEFAULT_PROVIDERS: Providers = {
     enabled: true,
     baseURL: env.MINIMAX_BASE_URL,
     apiKey: env.MINIMAX_API_KEY,
-    models: { chat: "MiniMax-M3", text: "MiniMax-M3", image: "image-01", tts: "speech-2.8-hd" },
+    models: { chat: "MiniMax-M4", text: "MiniMax-M4", image: "image-01", tts: "speech-2.8-hd" },
   },
   glm: {
     enabled: true,
@@ -36,7 +36,7 @@ const DEFAULT_PROVIDERS: Providers = {
 };
 
 const DEFAULT_SELECTION: Selection = {
-  chat: { provider: "minimax", model: "MiniMax-M3" },
+  chat: { provider: "minimax", model: "MiniMax-M4" },
   media: { provider: "minimax", model: "image-01" },
   vector: { provider: "glm", model: "embedding-3" },
   workflow: { provider: "deepseek", model: "deepseek-v4-pro", flashModel: "deepseek-flash" },
@@ -67,6 +67,18 @@ export function initSettings() {
     writeProviders(existing);
   }
 
+  // ponytail: MiniMax-M3 → MiniMax-M4（2026-12）：provider 默认模型与已保存 selection 全量迁移，不保留 M3
+  let m4ProvMigrated = false;
+  if (existing.minimax?.models) {
+    for (const kind of ["chat", "text"] as const) {
+      if (existing.minimax.models[kind] === "MiniMax-M3") {
+        existing.minimax.models[kind] = "MiniMax-M4";
+        m4ProvMigrated = true;
+      }
+    }
+    if (m4ProvMigrated) writeProviders(existing);
+  }
+
   const sel = readSelection();
   if (!sel.chat) {
     writeSelection({ ...DEFAULT_SELECTION, ...sel });
@@ -80,6 +92,22 @@ export function initSettings() {
     if (!sel.workflow) sel.workflow = DEFAULT_SELECTION.workflow;
     writeSelection(sel);
   }
+  // ponytail: MiniMax-M3 → MiniMax-M4（2026-12）：所有模块中 model/flashModel 为 M3 的迁移为 M4
+  let m4SelMigrated = false;
+  for (const key of Object.keys(sel) as (keyof Selection)[]) {
+    const entry = sel[key];
+    if (!entry) continue;
+    if (entry.model === "MiniMax-M3") {
+      sel[key] = { ...entry, model: "MiniMax-M4" };
+      m4SelMigrated = true;
+    }
+    if (entry.flashModel === "MiniMax-M3") {
+      sel[key] = { ...entry, flashModel: "MiniMax-M4" };
+      m4SelMigrated = true;
+    }
+  }
+  if (m4SelMigrated) writeSelection(sel);
+
   // ponytail: 旧默认 model 升级 (v0.8.1 glm-5 → v0.8.2 glm-5.2)
   let upgraded = false;
   for (const key of ["chat", "workflow", "media"] as const) {

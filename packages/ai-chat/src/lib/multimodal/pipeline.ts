@@ -4,7 +4,7 @@
  * ponytail: 2026-08-19 — 从 processor.ts 改名，体现"调度"本质
  *
  * 策略：
- * - direct: AI SDK 直传（M3 等支持多模态）
+ * - direct: AI SDK 直传（MiniMax-M4 等支持多模态）
  * - preprocess: vision 模型逐图描述 → 内联替换消息占位符（DeepSeek 等纯文本 provider）
  */
 

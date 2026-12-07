@@ -4,7 +4,7 @@ const PRICING: Record<string, { input: number; output: number; cny?: boolean }> 
   // DeepSeek 空闲时段·缓存未命中价（元/百万tokens），高峰×2、缓存命中更低，平铺估算取空闲
   "deepseek-v4-pro":  { input: 4.5, output: 13.5, cny: true },
   "deepseek-flash":   { input: 1, output: 4, cny: true },
-  "MiniMax-M3":       { input: 0.55, output: 2.19 },
+  // ponytail: MiniMax-M4 官方价格未确认，暂不编造（缺失时 calculateCost 返回 0）
   "qwen3.8-max":      { input: 12, output: 36, cny: true },
   "qwen3.8-flash":    { input: 1, output: 3, cny: true },
 };

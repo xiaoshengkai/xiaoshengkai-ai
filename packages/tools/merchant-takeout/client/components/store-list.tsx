@@ -12,6 +12,9 @@ interface StoreListProps {
   onDelete: (id: string) => void;
   onCreate: () => void;
   onCopy: (store: MerchantStore) => void;
+  batchMode?: boolean;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
 }
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
@@ -28,7 +31,7 @@ const STEPS = [
   { icon: LineChart, label: "利润沙盘" },
 ] as const;
 
-export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCreate, onCopy }: StoreListProps) {
+export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCreate, onCopy, batchMode, selectedIds, onToggleSelect }: StoreListProps) {
   if (stores.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full py-10">
@@ -88,10 +91,20 @@ export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCrea
       {stores.map((store) => {
         const meta = STATUS_META[store.status] || STATUS_META.simulation;
         const { done, next } = levelSummary(store);
+        const checked = selectedIds?.has(store.id) ?? false;
         return (
-          <div key={store.id} className="brutal bg-card p-3">
+          <div key={store.id} className={`brutal bg-card p-3 ${checked ? "ring-2 ring-primary" : ""}`}>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0 flex-1">
+                {batchMode && (
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => onToggleSelect?.(store.id)}
+                    className="accent-foreground w-4 h-4 shrink-0"
+                    aria-label={`选择 ${store.profile.name}`}
+                  />
+                )}
                 <div className="w-9 h-9 shrink-0 border-2 border-border bg-orange-soft flex items-center justify-center text-base">
                   🏪
                 </div>
@@ -112,37 +125,41 @@ export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCrea
                 </div>
               </div>
               <div className="flex items-center gap-3 shrink-0">
-                <div className="hidden sm:flex flex-col items-end gap-1">
-                  <span className="text-[10px] text-muted-foreground font-mono">已通关 {done}/6</span>
-                  <div className="w-20 h-2 border-2 border-border bg-muted overflow-hidden">
-                    <div className="h-full bg-lime" style={{ width: `${(done / LEVELS.length) * 100}%` }} />
-                  </div>
-                  <span className="text-[10px] text-muted-foreground/70 font-mono">下一关：{next}</span>
-                </div>
-                <button
-                  onClick={() => onOpenGame(store.id)}
-                  className="brutal-btn bg-primary text-primary-foreground px-2.5 py-0.5 text-xs font-black inline-flex items-center gap-1"
-                >
-                  <Gamepad2 className="w-3 h-3" /> 进入店铺
-                </button>
-                <button
-                  onClick={() => onOpen(store.id)}
-                  className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
-                >
-                  数据 <ArrowRight className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={() => onCopy(store)}
-                  className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
-                >
-                  <Copy className="w-3 h-3" /> 复制
-                </button>
-                <button
-                  onClick={() => onDelete(store.id)}
-                  className="brutal-sm bg-destructive text-white px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" /> 删除
-                </button>
+                {!batchMode && (
+                  <>
+                    <div className="hidden sm:flex flex-col items-end gap-1">
+                      <span className="text-[10px] text-muted-foreground font-mono">已通关 {done}/6</span>
+                      <div className="w-20 h-2 border-2 border-border bg-muted overflow-hidden">
+                        <div className="h-full bg-lime" style={{ width: `${(done / LEVELS.length) * 100}%` }} />
+                      </div>
+                      <span className="text-[10px] text-muted-foreground/70 font-mono">下一关：{next}</span>
+                    </div>
+                    <button
+                      onClick={() => onOpenGame(store.id)}
+                      className="brutal-btn bg-primary text-primary-foreground px-2.5 py-0.5 text-xs font-black inline-flex items-center gap-1"
+                    >
+                      <Gamepad2 className="w-3 h-3" /> 进入店铺
+                    </button>
+                    <button
+                      onClick={() => onOpen(store.id)}
+                      className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      数据 <ArrowRight className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={() => onCopy(store)}
+                      className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" /> 复制
+                    </button>
+                    <button
+                      onClick={() => onDelete(store.id)}
+                      className="brutal-sm bg-destructive text-white px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" /> 删除
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>

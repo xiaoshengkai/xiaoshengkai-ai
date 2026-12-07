@@ -11,7 +11,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
-const IMAGE_MAX = 10 * 1024 * 1024;   // 10MB（M3 图片上限）
+const IMAGE_MAX = 10 * 1024 * 1024;   // 10MB（M4 图片上限）
 
 const MIME_WHITELIST: Record<string, Set<string>> = {
   "image/png": new Set(["png"]),

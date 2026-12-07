@@ -63,7 +63,7 @@ test("MiniMax 仅图片走 direct，不调用 preprocess", async () => {
 
   const result = await processAttachments({
     provider: "minimax",
-    model: "MiniMax-M3",
+    model: "MiniMax-M4",
     messages: message(`描述这张图 [图片:/api/uploads/${image}]`),
   });
 
@@ -83,7 +83,7 @@ test("direct 路径不重复发送同一图片", async () => {
     ],
   }];
 
-  const result = await processAttachments({ provider: "minimax", model: "MiniMax-M3", messages });
+  const result = await processAttachments({ provider: "minimax", model: "MiniMax-M4", messages });
   const imageParts = result.messages[0].parts.filter((part) =>
     part.type === "file" && typeof part.mediaType === "string" && part.mediaType.startsWith("image/"));
 

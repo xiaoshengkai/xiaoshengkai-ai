@@ -6,8 +6,8 @@
  * 扩展方式：新增 provider/model 只需加配置项，业务代码零改动
  * 配置优先级：环境变量 > JSON 文件 > 代码默认值
  *
- * 视频处理说明（M3）：
- *   M3 直接接受 video_url content type，无需预抽帧。M3 自己按 fps 采样。
+ * 视频处理说明（M4）：
+ *   M4 直接接受 video_url content type，无需预抽帧。M4 自己按 fps 采样。
  *   所以 strategy = 'direct' 表示"直传 video_url"而非抽帧。
  */
 
@@ -31,10 +31,10 @@ export interface ProviderCapabilities {
 export const DEFAULT_MULTIMODAL_REGISTRY: Record<string, ProviderCapabilities> = {
   minimax: {
     provider: 'minimax',
-    imageModels: ['MiniMax-M3'],
+    imageModels: ['MiniMax-M4'],
     videoModels: [],  // TODO: @ai-sdk/openai-compatible 不支持 video，等 provider 升级后恢复
     videoFps: 1,
-    description: 'MiniMax M3 多模态（图片直传，视频 preprocess）',
+    description: 'MiniMax M4 多模态（图片直传，视频 preprocess）',
   },
   qwen: {
     provider: 'qwen',
@@ -65,7 +65,7 @@ export const DEFAULT_CONFIG: MultimodalConfig = {
   imageHistoryDepth: 'all',
   videoHistoryDepth: 1,
   maxImageFileSize: 10 * 1024 * 1024,
-  maxFileSize: 50 * 1024 * 1024,  // 50MB（M3 base64 视频上限）
+  maxFileSize: 50 * 1024 * 1024,  // 50MB（M4 base64 视频上限）
   // ponytail: 上传文件可能被运维清理/迁移丢失 → 缺失降级注记，不 500 阻断整轮对话
   missingFileStrategy: 'ignore',
 };

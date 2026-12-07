@@ -119,7 +119,7 @@ export default function RightPanel({ messages, isLoading }: { messages: UIMessag
               </div>
             ) : (
               <p className="text-[11px] font-mono text-muted-foreground">
-                {stats.modelName === "MiniMax-M3" ? "🎨 MiniMax M3" : "🚀 DeepSeek"}
+                {stats.modelName === "MiniMax-M4" ? "🎨 MiniMax M4" : "🚀 DeepSeek"}
               </p>
             )}
           </div>

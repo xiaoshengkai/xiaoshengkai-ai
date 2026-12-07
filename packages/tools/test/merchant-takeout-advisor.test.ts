@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import type { MerchantStore } from "../merchant-takeout/lib/types";
+import { simpleProduct } from "./fixtures";
+
+// 隔离真实店铺数据（先设 env 再动态 import，与 store 测试同套路）
+process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-advisor-"));
+process.env.MERCHANT_TAKEOUT_ADVISOR_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-advisor-conv-"));
+
+const { createStore, writeStore } = await import("../merchant-takeout/lib/store");
+const { validateAdvisorRequest, buildAdvisorContext, ADVISOR_MAX_MESSAGE_LEN } = await import(
+  "../merchant-takeout/lib/advisor"
+);
+const { createAdvisorHandlers } = await import("../merchant-takeout/server/advisor");
+
+test.after(() => {
+  rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true });
+  rmSync(process.env.MERCHANT_TAKEOUT_ADVISOR_DIR!, { recursive: true, force: true });
+});
+
+test("validateAdvisorRequest：消息非空且 ≤1000 字，其余 400", () => {
+  assert.equal(validateAdvisorRequest({ message: "我的定价合理吗" }).ok, true);
+  assert.equal(validateAdvisorRequest({}).ok, false);
+  assert.equal(validateAdvisorRequest({ message: "   " }).ok, false);
+  const tooLong = "好".repeat(ADVISOR_MAX_MESSAGE_LEN + 1);
+  const r = validateAdvisorRequest({ message: tooLong });
+  assert.equal(r.ok, false);
+});
+
+test("buildAdvisorContext：空店铺不抛错，含关卡进度与数据不足降级", () => {
+  const s = createStore("空店");
+  const ctx = buildAdvisorContext(s);
+  assert.ok(ctx.includes("关卡进度"), "应包含关卡进度");
+  assert.ok(ctx.includes("第1关"), "应列出缺失关卡");
+  assert.ok(ctx.length > 100, "上下文应有实质内容");
+  // 不完整数据不抛错（年度测算降级）
+  assert.ok(typeof ctx === "string");
+});
+
+test("buildAdvisorContext：完整店铺含菜单/价格带/竞店信息", () => {
+  const s = createStore("完整店");
+  const p = simpleProduct(s, "p1", "香辣鸡腿饭", 20, 6, 0.05, 1, 1);
+  s.products = [p];
+  s.baskets = [{ id: "b1", name: "一人食", items: [{ productId: p.id, quantity: 1 }], orderShare: 100 }];
+  s.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 800 + i * 10, promotionBudget: 0, promotionOrders: 0 }));
+  s.locations = [{
+    id: "l1", name: "店", address: "", lng: 120, lat: 30, deliveryRadius: 3,
+    poi: [], competitors: "", selected: true,
+    competitorList: [
+      { id: "c1", name: "竞店A", distance: 0.4, category: "快餐", monthlyOrders: 2000, avgTicket: 22, rating: 4.6, activities: "", hours: "", note: "", hotProducts: [
+        { id: "h1", name: "鸡腿饭", actualPrice: 18.8, monthlySales: 1200, note: "" },
+        { id: "h2", name: "双拼饭", actualPrice: 25, monthlySales: 900, note: "" },
+        { id: "h3", name: "小食拼盘", actualPrice: 15, monthlySales: 800, note: "" },
+      ] },
+      { id: "c2", name: "竞店B", distance: 0.6, category: "快餐", monthlyOrders: 1500, avgTicket: 20, rating: 4.4, activities: "", hours: "", note: "", hotProducts: [
+        { id: "h4", name: "炸鸡桶", actualPrice: 30, monthlySales: 700, note: "" },
+        { id: "h5", name: "鸡翅", actualPrice: 12, monthlySales: 600, note: "" },
+        { id: "h6", name: "薯条", actualPrice: 9, monthlySales: 500, note: "" },
+      ] },
+    ],
+    costs: { annualRent: 96000, rentPaymentMonths: 3, deposit: 24000, depositRefundable: true, transferFee: 0, propertyFee: 300, agencyFee: 0, renovation: 50000, waterPrice: 4, waterUsage: 20, electricityPrice: 1, electricityUsage: 2000, gasPrice: 3, gasUsage: 100, area: 30, floor: "1F", pickupConvenience: "", conditions: "" },
+  }];
+  const written = writeStore(s);
+  const ctx = buildAdvisorContext(written);
+  assert.ok(ctx.includes("香辣鸡腿饭"), "应包含菜单");
+  assert.ok(ctx.includes("价格带"), "应包含价格带");
+  assert.ok(ctx.includes("竞店A"), "应包含竞店");
+  assert.ok(ctx.includes("鸡腿饭"), "应包含竞店热销");
+});
+
+const failModel = () => {
+  throw new Error("no model");
+};
+
+function makeReq(body: unknown, method = "POST", url = "http://localhost/api/tools/merchant-takeout/advisor"): NextRequest {
+  return new NextRequest(url, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body),
+  });
+}
+
+test("GET advisor：缺店 404；空会话返回空消息数组", async () => {
+  const handlers = createAdvisorHandlers(failModel);
+  const notFound = await handlers.GET(makeReq(null, "GET", "http://localhost/api/tools/merchant-takeout/advisor?storeId=not-a-uuid"));
+  assert.equal(notFound.status, 404);
+
+  const s = createStore("会话店");
+  const empty = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
+  const data = await empty.json();
+  assert.equal(empty.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.conversation, null);
+});
+
+test("POST advisor：模型失败 500 且不写半条消息", async () => {
+  const handlers = createAdvisorHandlers(failModel);
+  const s = createStore("失败店");
+
+  const checkupFail = await handlers.POST(makeReq({ storeId: s.id, action: "checkup" }));
+  assert.equal(checkupFail.status, 500);
+  const get1 = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
+  assert.equal((await get1.json()).conversation, null, "体检失败不应写入任何消息");
+
+  const chatFail = await handlers.POST(makeReq({ storeId: s.id, message: "你好" }));
+  assert.equal(chatFail.status, 500);
+  const get2 = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
+  assert.equal((await get2.json()).conversation, null, "对话失败不应写入用户半条消息");
+});
+
+test("POST advisor：非法消息 400；checkup 幂等（非空会话不再体检）", async () => {
+  const handlers = createAdvisorHandlers(failModel);
+  const s = createStore("校验店");
+
+  const bad = await handlers.POST(makeReq({ storeId: s.id, message: "" }));
+  assert.equal(bad.status, 400);
+
+  // 非空会话 + checkup → 直接返回现有会话不调模型（用 failModel 验证不再触发 500）
+  const { appendAdvisorExchange } = await import("../merchant-takeout/lib/advisor-store");
+  appendAdvisorExchange(s.id, { assistant: "已有体检结论" });
+  const again = await handlers.POST(makeReq({ storeId: s.id, action: "checkup" }));
+  assert.equal(again.status, 200);
+  const data = await again.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.conversation.messages.length, 1);
+});
+
+test("DELETE advisor：清空会话", async () => {
+  const handlers = createAdvisorHandlers(failModel);
+  const s = createStore("清空店");
+  const { appendAdvisorExchange } = await import("../merchant-takeout/lib/advisor-store");
+  appendAdvisorExchange(s.id, { assistant: "历史" });
+
+  const res = await handlers.DELETE(makeReq(null, "DELETE", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+
+  const get = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
+  assert.equal((await get.json()).conversation, null);
+});

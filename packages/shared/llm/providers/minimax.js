@@ -7,24 +7,27 @@ export async function callLLM({ system, user, model, temperature = 0.7, maxToken
   if (!apiKey) throw new Error("未配置 MINIMAX_API_KEY");
 
   const baseURL = getBaseUrl("minimax", "MINIMAX_BASE_URL", "https://api.minimaxi.com/v1");
-  const actualModel = model || getProviderModel("minimax", "chat", "MINIMAX_CHAT_MODEL", "MiniMax-M3");
+  const actualModel = model || getProviderModel("minimax", "chat", "MINIMAX_CHAT_MODEL", "MiniMax-M4");
   console.log(`[minimax] 当前调用: model=${actualModel} baseURL=${baseURL}`);
 
   const userContent = images.length > 0
     ? [{ type: "text", text: user }, ...images.map(d => ({ type: "image_url", image_url: { url: d, detail: "default" } }))]
     : user;
 
+  // ponytail: MiniMax-M4 强制 adaptive thinking（disabled 会 400），effort=max，思考分离到 reasoning_content；
+  // temperature 固定 1、response_format 未在 M4 兼容参数表中 → M4 不发送，靠容错 JSON 解析兜底
+  const isM4 = /^MiniMax-M4/.test(actualModel);
   const body = {
     model: actualModel,
-    thinking: { type: "disabled" },
+    ...(isM4
+      ? { thinking: { type: "adaptive" }, reasoning_effort: "max", reasoning_split: true, max_completion_tokens: maxTokens }
+      : { temperature, max_tokens: maxTokens }),
     messages: [
       { role: "system", content: system },
       { role: "user", content: userContent },
     ],
-    temperature,
-    max_tokens: maxTokens,
   };
-  if (format) body.response_format = { type: format };
+  if (format && !isM4) body.response_format = { type: format };
 
   const res = await withTimeout(fetch(`${baseURL}/chat/completions`, {
     method: "POST",

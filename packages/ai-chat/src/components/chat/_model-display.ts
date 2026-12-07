@@ -4,7 +4,7 @@ interface ModelDisplay {
 }
 
 const DISPLAY: Record<string, (model: string) => ModelDisplay> = {
-  minimax: () => ({ label: "🎨 M3", color: "var(--yellow)" }),
+  minimax: () => ({ label: "🎨 M4", color: "var(--yellow)" }),
   deepseek: (m) => ({
     label: m.includes("flash") ? "⚡ flash" : "🚀 pro",
     color: m.includes("flash") ? "var(--blue)" : "var(--purple)",

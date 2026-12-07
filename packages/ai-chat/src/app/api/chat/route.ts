@@ -2,7 +2,7 @@
  * AI Chat API Route
  * ============================================================================
  *
- * 接收前端 useChat hook 发来的消息,调用 DeepSeek/M3 生成回复。
+ * 接收前端 useChat hook 发来的消息,调用 DeepSeek/MiniMax 生成回复。
  * 集成统一的 mcp (时间/文件/知识库/多模态生成/skill)。
  *
  * 数据流:浏览器 → UIMessage[] → processAttachments() → ModelMessage[] → LLM

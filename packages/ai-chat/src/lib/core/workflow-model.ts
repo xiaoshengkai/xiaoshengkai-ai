@@ -9,8 +9,8 @@ export type ModelTier = "pro" | "flash";
 export function getWorkflowModel(tier: ModelTier = "pro") {
   const cfg = getProviderConfig("workflow");
   const modelName = tier === "flash" && cfg.flashModel ? cfg.flashModel : cfg.model;
-  // M3 等思考模型：reasoning_split 分离思考，否则思考内容混进 text（影响报告/预测/路人聊天等全部 workflow 消费方）
-  const fetchFn = cfg.provider === "minimax" ? injectReasoningSplit(fetch) : fetch;
+  // MiniMax-M4 等思考模型：reasoning_split 分离思考 + effort 分档（flash 用 medium 省时），否则思考内容混进 text
+  const fetchFn = cfg.provider === "minimax" ? injectReasoningSplit(fetch, tier === "flash" ? "medium" : "max") : fetch;
   return createOpenAICompatible({
     name: cfg.provider,
     baseURL: cfg.baseURL,

@@ -12,6 +12,7 @@ import LevelPage from "./level-page";
 import LevelResult from "./level-result";
 import BusinessResult from "./business-result";
 import GameWorkbench from "./game-workbench";
+import StoreAdvisor from "./store-advisor";
 
 type ViewMode = "form" | "game";
 
@@ -115,70 +116,89 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
       ) : null;
 
     return (
-      <GameWorkbench
-        store={store}
-        drawer={drawer}
-        saveStatus={status}
-        saveError={error}
-        onOpenLevel={(level) => go(`level=${level}`)}
-        onOpenResult={() => go("result=1")}
-        onCloseDrawer={closeDrawer}
-        onBackToList={() => router.push("/tools/merchant-takeout")}
-        onSwitchForm={() => {
-          setWebglFailed(false);
-          router.push(`/tools/merchant-takeout/${store.id}`);
-        }}
-        onWebglError={() => {
-          setWebglFailed(true);
-          router.push(`/tools/merchant-takeout/${store.id}`);
-        }}
-        onSceneProgress={(updater) => {
-          setStore((prev) => ({ ...prev, sceneProgress: updater(prev.sceneProgress ?? defaultSceneProgress()) }));
-        }}
-      />
+      <>
+        <GameWorkbench
+          store={store}
+          drawer={drawer}
+          saveStatus={status}
+          saveError={error}
+          onOpenLevel={(level) => go(`level=${level}`)}
+          onOpenResult={() => go("result=1")}
+          onCloseDrawer={closeDrawer}
+          onBackToList={() => router.push("/tools/merchant-takeout")}
+          onSwitchForm={() => {
+            setWebglFailed(false);
+            router.push(`/tools/merchant-takeout/${store.id}`);
+          }}
+          onWebglError={() => {
+            setWebglFailed(true);
+            router.push(`/tools/merchant-takeout/${store.id}`);
+          }}
+          onSceneProgress={(updater) => {
+            setStore((prev) => ({ ...prev, sceneProgress: updater(prev.sceneProgress ?? defaultSceneProgress()) }));
+          }}
+        />
+        <StoreAdvisor storeId={store.id} storeName={store.profile.name} />
+      </>
     );
   }
 
+  const advisor = <StoreAdvisor storeId={store.id} storeName={store.profile.name} />;
+
   // ── 表单数据模式（原工作流） ──
   if (view.kind === "result") {
-    return <BusinessResult store={store} onBack={() => go("")} onUpdate={setStore} />;
+    return (
+      <>
+        <BusinessResult store={store} onBack={() => go("")} onUpdate={setStore} />
+        {advisor}
+      </>
+    );
   }
 
   if (view.kind === "level") {
     if (result && result.level === view.level) {
       const nextLevel = view.level === 6 ? null : ((view.level + 1) as MerchantLevelId);
       return (
-        <LevelResult
-          store={store}
-          baseline={result.baseline}
-          level={view.level}
-          onNext={() => (nextLevel ? go(`level=${nextLevel}`) : go("result=1"))}
-          onMap={() => go("")}
-        />
+        <>
+          <LevelResult
+            store={store}
+            baseline={result.baseline}
+            level={view.level}
+            onNext={() => (nextLevel ? go(`level=${nextLevel}`) : go("result=1"))}
+            onMap={() => go("")}
+          />
+          {advisor}
+        </>
       );
     }
     return (
-      <LevelPage
-        store={store}
-        level={view.level}
-        onChange={setStore}
-        saveStatus={status}
-        saveError={error}
-        onRetrySave={() => void saveNow()}
-        onBack={() => go("")}
-        onComplete={(baseline) => void completeLevel(view.level, baseline)}
-      />
+      <>
+        <LevelPage
+          store={store}
+          level={view.level}
+          onChange={setStore}
+          saveStatus={status}
+          saveError={error}
+          onRetrySave={() => void saveNow()}
+          onBack={() => go("")}
+          onComplete={(baseline) => void completeLevel(view.level, baseline)}
+        />
+        {advisor}
+      </>
     );
   }
 
   return (
-    <LevelMap
-      store={store}
-      onOpenLevel={(level) => go(`level=${level}`)}
-      onOpenResult={() => go("result=1")}
-      onOpenGame={() => router.push(`/tools/merchant-takeout/${store.id}?view=game`)}
-      onBack={() => router.push("/tools/merchant-takeout")}
-      onUpdate={setStore}
-    />
+    <>
+      <LevelMap
+        store={store}
+        onOpenLevel={(level) => go(`level=${level}`)}
+        onOpenResult={() => go("result=1")}
+        onOpenGame={() => router.push(`/tools/merchant-takeout/${store.id}?view=game`)}
+        onBack={() => router.push("/tools/merchant-takeout")}
+        onUpdate={setStore}
+      />
+      {advisor}
+    </>
   );
 }

@@ -293,6 +293,59 @@ test("normalizeStore：有效配方的商品 type 自动重算", () => {
   assert.equal(n.products[2].type, "single", "空配方不动 type");
 });
 
+test("validateProductRecipe：选项组含食材时不再要求固定配方有食材", () => {
+  // 固定配方只有包装（无食材）+ 选项组含食材 → 合法
+  const packOnlyWithGroup: StoreProduct = {
+    ...prod("pg1", "小食任选盒", 20, [{ materialId: "box", quantity: 1 }], 1, "combo"),
+    optionGroups: [
+      {
+        id: "g1", name: "小食任选", selectCount: 3,
+        options: [
+          { id: "o1", name: "薯条", recipe: [{ materialId: "fries", quantity: 1 }] },
+          { id: "o2", name: "鸡米花", recipe: [{ materialId: "popcorn", quantity: 1 }] },
+          { id: "o3", name: "洋葱圈", recipe: [{ materialId: "onion", quantity: 1 }] },
+        ],
+      },
+    ],
+  };
+  const r1 = validateProductRecipe(packOnlyWithGroup, OPT_MATERIALS);
+  assert.equal(r1.valid, true, `不应再报「至少需要 1 项食材」：${r1.errors.join("；")}`);
+  assert.equal(hasCompleteMenu({ materials: OPT_MATERIALS, products: [packOnlyWithGroup] }), true);
+
+  // 固定配方为空 + 选项组含食材 → 合法（纯任选商品）
+  const emptyRecipeWithGroup: StoreProduct = { ...packOnlyWithGroup, recipe: [] };
+  const r2 = validateProductRecipe(emptyRecipeWithGroup, OPT_MATERIALS);
+  assert.equal(r2.valid, true, `空固定配方 + 选项组应合法：${r2.errors.join("；")}`);
+  assert.equal(inferProductKind(emptyRecipeWithGroup, OPT_MATERIALS), "combo");
+
+  // 固定配方为空 + 无选项组 → 仍报「配方为空」
+  assert.equal(validateProductRecipe(prod("pg2", "空", 10, []), OPT_MATERIALS).valid, false);
+
+  // 固定配方无食材 + 选项组也无食材（只有包装选项）→ 仍报
+  const noIngredientAnywhere: StoreProduct = {
+    ...prod("pg3", "纯包装", 10, [{ materialId: "box", quantity: 1 }]),
+    optionGroups: [
+      { id: "g2", name: "杯型任选", selectCount: 1, options: [{ id: "o4", name: "大杯", recipe: [{ materialId: "cup", quantity: 1 }] }] },
+    ],
+  };
+  const r3 = validateProductRecipe(noIngredientAnywhere, OPT_MATERIALS);
+  assert.equal(r3.valid, false);
+  assert.ok(r3.errors.some((e) => e.includes("至少需要 1 项食材")));
+});
+
+test("normalizeStore：仅选项组的商品 type 重算为套餐", () => {
+  const s = store(OPT_MATERIALS, [
+    {
+      ...prod("po", "小食任选盒", 20, [], 1, "single"),
+      optionGroups: [
+        { id: "g", name: "小食任选", selectCount: 1, options: [{ id: "o", name: "薯条", recipe: [{ materialId: "fries", quantity: 1 }] }] },
+      ],
+    },
+  ]);
+  const n = normalizeStore(s);
+  assert.equal(n.products[0].type, "combo", "有选项组即套餐（即使固定配方为空）");
+});
+
 test("normalizeStore 迁移：保留名称/售价/包装费，清成本与证据，套餐识别", () => {
   const legacy = {
     ...createEmptyStore("旧店"),

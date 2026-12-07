@@ -87,12 +87,14 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
   }
   // 防御：任何版本都保证 materials 数组存在
   if (!Array.isArray(next.materials)) next = { ...next, materials: [] };
-  // 商品类型自动判断（单一规则 inferProductKind）：配方有效的商品重算 type；空配方（旧迁移态）保持不动
+  // 商品类型自动判断（单一规则 inferProductKind）：固定配方或选项组有效的商品重算 type；两者皆空的旧迁移态保持不动
   if (Array.isArray(next.products)) {
     next = {
       ...next,
       products: next.products.map((p) =>
-        (p.recipe ?? []).length > 0 ? { ...p, type: inferProductKind(p, next.materials) } : p,
+        (p.recipe ?? []).length > 0 || (p.optionGroups ?? []).length > 0
+          ? { ...p, type: inferProductKind(p, next.materials) }
+          : p,
       ),
     };
   }

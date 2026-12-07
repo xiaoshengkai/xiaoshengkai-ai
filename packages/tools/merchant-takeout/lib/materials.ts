@@ -102,18 +102,39 @@ function validateRecipePart(
 }
 
 /**
- * 配方完整度：固定配方至少 1 项食材、引用有效、数量合法；
- * 选项组：1 ≤ selectCount ≤ options.length（整数）、每个选项配方非空且引用/数量合法。
+ * 配方完整度：
+ * - 食材要求：固定配方或任一选项组配方中至少有 1 项有效食材（有选项组食材时固定配方可只含包装甚至为空）
+ * - 引用有效、数量合法
+ * - 选项组：1 ≤ selectCount ≤ options.length（整数）、每个选项配方非空且引用/数量合法。
  */
 export function validateProductRecipe(product: StoreProduct, materials: StoreMaterial[]): RecipeValidation {
   const errors: string[] = [];
   const map = new Map(materials.map((m) => [m.id, m]));
+  const recipe = product?.recipe ?? [];
+  const groups = product?.optionGroups ?? [];
 
-  const fixed = validateRecipePart(product?.recipe ?? [], map, "", errors);
-  if ((product?.recipe ?? []).length > 0 && !fixed.hasValidRef) errors.push("配方没有有效物料");
-  if ((product?.recipe ?? []).length > 0 && !fixed.hasIngredient) errors.push("配方至少需要 1 项食材");
+  /** 任一选项组配方里存在有效食材引用 */
+  const groupsHaveIngredient = groups.some((g) =>
+    (g.options ?? []).some((o) =>
+      (o.recipe ?? []).some((item) => {
+        const m = map.get(item.materialId);
+        return !!m && m.kind === "ingredient";
+      }),
+    ),
+  );
 
-  for (const group of product?.optionGroups ?? []) {
+  if (recipe.length === 0 && !groupsHaveIngredient) errors.push("配方为空");
+
+  // 固定配方段错误（「配方为空」已由上面统一判断）
+  const fixedErrors: string[] = [];
+  const fixed = validateRecipePart(recipe, map, "", fixedErrors);
+  for (const e of fixedErrors) if (e !== "配方为空") errors.push(e);
+  if (recipe.length > 0 && !fixed.hasValidRef) errors.push("配方没有有效物料");
+  if (recipe.length > 0 && !fixed.hasIngredient && !groupsHaveIngredient) {
+    errors.push("配方至少需要 1 项食材");
+  }
+
+  for (const group of groups) {
     const label = `选项组「${group.name || "未命名"}」`;
     const n = (group.options ?? []).length;
     if (n === 0) {

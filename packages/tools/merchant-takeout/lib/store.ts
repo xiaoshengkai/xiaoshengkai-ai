@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdir
 import path from "node:path";
 import type { MerchantStore } from "./types";
 import { createEmptyStore, normalizeStore } from "./defaults";
+import { getEffectiveCompletedLevels } from "./game";
 
 // ponytail: MERCHANT_TAKEOUT_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/stores
 const DIR = process.env.MERCHANT_TAKEOUT_DIR || path.resolve(process.cwd(), "..", "..", "data", "merchant-takeout", "stores");
@@ -28,6 +29,41 @@ function isValidId(id: string): boolean {
 
 export function createStore(name: string): MerchantStore {
   return writeStore(createEmptyStore(name));
+}
+
+/**
+ * 快速店铺：按关卡白名单复制源店（第 1/3/4/5 关经营配置），重置黄金选址与流量决战。
+ * 物料/菜单/配方/购物篮内部 ID 原样保留以维持引用；通关进度只保留仍有效的 1/3/4/5 关。
+ */
+export function copyStore(sourceId: string, name: string): MerchantStore | null {
+  const source = readStore(sourceId);
+  if (!source) return null;
+  const base = createEmptyStore(name);
+  const evidence = Object.fromEntries(
+    Object.entries(source.fieldEvidence ?? {}).filter(([key]) => !key.startsWith("location:") && !key.startsWith("sales:")),
+  );
+  return writeStore({
+    ...base,
+    profile: {
+      ...structuredClone(source.profile),
+      name,
+      openMonth: "",
+      audience: base.profile.audience,
+      businessHours: [],
+    },
+    costs: structuredClone(source.costs),
+    staffing: structuredClone(source.staffing),
+    materials: structuredClone(source.materials),
+    products: structuredClone(source.products),
+    baskets: structuredClone(source.baskets),
+    platformRules: structuredClone(source.platformRules),
+    activities: structuredClone(source.activities),
+    sweep: structuredClone(source.sweep),
+    fieldEvidence: evidence,
+    gameProgress: {
+      completedLevels: getEffectiveCompletedLevels(source).filter((l) => l !== 2 && l !== 6),
+    },
+  });
 }
 
 export function readStore(id: string): MerchantStore | null {

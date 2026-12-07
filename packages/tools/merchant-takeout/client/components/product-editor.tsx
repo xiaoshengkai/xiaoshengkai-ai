@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2, AlertTriangle } from "lucide-react";
-import type { ProductRecipeItem, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
-import { basketsUsingProduct, calculateProductCost, validateProductRecipe } from "../../lib/materials";
+import { Plus, Trash2, AlertTriangle, Layers } from "lucide-react";
+import type { ProductOption, ProductOptionGroup, ProductRecipeItem, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
+import { basketsUsingProduct, calculateProductCost, validateProductRecipe, inferProductKind } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
 import NumberField from "./number-field";
 
@@ -12,12 +12,26 @@ const uid = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
 
-const emptyProduct = (type: StoreProduct["type"]): StoreProduct => ({
+const emptyProduct = (): StoreProduct => ({
   id: uid(),
-  type,
+  type: "single", // 展示用占位；实际类型由 inferProductKind 自动判断
   name: "",
   price: 0,
   packagingFee: 0,
+  recipe: [],
+  optionGroups: [],
+});
+
+const emptyOptionGroup = (): ProductOptionGroup => ({
+  id: uid(),
+  name: "",
+  selectCount: 1,
+  options: [],
+});
+
+const emptyOption = (): ProductOption => ({
+  id: uid(),
+  name: "",
   recipe: [],
 });
 
@@ -28,17 +42,16 @@ interface ProductEditorProps {
   onChange: (products: StoreProduct[]) => void;
 }
 
-/** 菜单商品：单品/套餐 + 物料配方（成本派生）；被购物篮引用的商品禁止删除 */
+/** 菜单商品 + 物料配方（成本派生，类型自动判断）+ 任选选项组；被购物篮引用的商品禁止删除 */
 export default function ProductEditor({ materials, products, baskets, onChange }: ProductEditorProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [newType, setNewType] = useState<StoreProduct["type"]>("single");
 
   const patch = (id: string, p: Partial<StoreProduct>) =>
     onChange(products.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   const add = () => {
     setDeleteError(null);
-    onChange([...products, emptyProduct(newType)]);
+    onChange([...products, emptyProduct()]);
   };
 
   const remove = (id: string) => {
@@ -55,23 +68,54 @@ export default function ProductEditor({ materials, products, baskets, onChange }
   const patchRecipe = (productId: string, recipe: ProductRecipeItem[]) =>
     patch(productId, { recipe });
 
+  // ── 选项组编辑 ──
+  const patchGroups = (productId: string, groups: ProductOptionGroup[]) =>
+    patch(productId, { optionGroups: groups });
+
+  const patchGroup = (productId: string, groupId: string, p: Partial<ProductOptionGroup>) =>
+    patchGroups(
+      productId,
+      (products.find((x) => x.id === productId)?.optionGroups ?? []).map((g) =>
+        g.id === groupId ? { ...g, ...p } : g,
+      ),
+    );
+
+  const addGroup = (productId: string) =>
+    patchGroups(productId, [...(products.find((x) => x.id === productId)?.optionGroups ?? []), emptyOptionGroup()]);
+
+  const removeGroup = (productId: string, groupId: string) =>
+    patchGroups(productId, (products.find((x) => x.id === productId)?.optionGroups ?? []).filter((g) => g.id !== groupId));
+
+  const patchOption = (productId: string, groupId: string, optionId: string, p: Partial<ProductOption>) => {
+    const group = (products.find((x) => x.id === productId)?.optionGroups ?? []).find((g) => g.id === groupId);
+    if (!group) return;
+    patchGroup(productId, groupId, {
+      options: group.options.map((o) => (o.id === optionId ? { ...o, ...p } : o)),
+    });
+  };
+
+  const addOption = (productId: string, groupId: string) => {
+    const group = (products.find((x) => x.id === productId)?.optionGroups ?? []).find((g) => g.id === groupId);
+    if (!group) return;
+    patchGroup(productId, groupId, { options: [...group.options, emptyOption()] });
+  };
+
+  const removeOption = (productId: string, groupId: string, optionId: string) => {
+    const group = (products.find((x) => x.id === productId)?.optionGroups ?? []).find((g) => g.id === groupId);
+    if (!group) return;
+    patchGroup(productId, groupId, { options: group.options.filter((o) => o.id !== optionId) });
+  };
+
   return (
     <div className="brutal bg-card p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-foreground">菜单商品（单品 / 套餐）</h3>
-          <p className="text-[11px] text-muted-foreground mt-0.5">成本由配方自动计算：修改物料价格，全部菜单同步更新</p>
+          <h3 className="text-sm font-bold text-foreground">菜单商品（单品 / 套餐自动判断）</h3>
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            成本由配方自动计算：修改物料价格，全部菜单同步更新；2 种以上食材或有任选选项即套餐
+          </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <select
-            value={newType}
-            onChange={(e) => setNewType(e.target.value as StoreProduct["type"])}
-            aria-label="新增商品类型"
-            className="px-2 py-1.5 text-xs font-bold border-2 border-border bg-card"
-          >
-            <option value="single">单品</option>
-            <option value="combo">套餐</option>
-          </select>
           <button
             type="button"
             onClick={add}
@@ -102,11 +146,12 @@ export default function ProductEditor({ materials, products, baskets, onChange }
             const cost = calculateProductCost(p, materials);
             const validation = validateProductRecipe(p, materials);
             const matMap = new Map(materials.map((m) => [m.id, m]));
+            const kind = inferProductKind(p, materials);
             return (
               <li key={p.id} className="brutal bg-card p-2.5 space-y-2">
                 <div className="flex items-center gap-2">
-                  <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${p.type === "combo" ? "bg-blue-soft" : "bg-lime-soft"}`}>
-                    {p.type === "combo" ? "套餐" : "单品"}
+                  <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${kind === "combo" ? "bg-blue-soft" : "bg-lime-soft"}`}>
+                    {kind === "combo" ? "套餐" : "单品"}
                   </span>
                   <input
                     type="text"
@@ -194,6 +239,142 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                       <Plus className="w-3 h-3" /> 添加配方项
                     </button>
                   )}
+                </div>
+
+                {/* 选项组（任选 N 种，组内不可重复；成本按等概率平均估算） */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span className="text-[11px] font-bold text-foreground">选项组（如：小食任选 2 种；不加价）</span>
+                  </div>
+                  {(p.optionGroups ?? []).map((g) => {
+                    const groupCosts = g.options.map((o) => calculateProductCost({ ...p, recipe: o.recipe, optionGroups: [] }, materials).totalCost);
+                    const avg = groupCosts.length > 0 ? groupCosts.reduce((s, c) => s + c, 0) / groupCosts.length : 0;
+                    return (
+                      <div key={g.id} className="brutal bg-muted/20 p-2 space-y-1.5">
+                        <div className="grid grid-cols-[1fr_88px_auto] gap-2 items-end">
+                          <input
+                            type="text"
+                            value={g.name}
+                            onChange={(e) => patchGroup(p.id, g.id, { name: e.target.value })}
+                            placeholder="选项组名（如：小食任选）"
+                            aria-label="选项组名称"
+                            className="w-full px-2 py-1.5 text-xs font-bold border-2 border-border bg-card"
+                          />
+                          <div>
+                            <label htmlFor={`group-count-${g.id}`} className="text-[11px] text-muted-foreground block mb-0.5">选择数量</label>
+                            <NumberField
+                              id={`group-count-${g.id}`}
+                              value={g.selectCount}
+                              onChange={(v) => patchGroup(p.id, g.id, { selectCount: Math.round(v) })}
+                              min={1}
+                              max={g.options.length || 1}
+                              ariaLabel="选项选择数量"
+                            />
+                          </div>
+                          <button
+                            onClick={() => removeGroup(p.id, g.id)}
+                            className="brutal-btn p-1.5 text-muted-foreground"
+                            aria-label="删除选项组"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {g.options.map((o, oi) => (
+                          <div key={o.id} className="space-y-1 bg-card border-2 border-border p-1.5">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={o.name}
+                                onChange={(e) => patchOption(p.id, g.id, o.id, { name: e.target.value })}
+                                placeholder={`选项名（如：薯条${oi === 0 ? "" : ""}）`}
+                                aria-label="选项名称"
+                                className="flex-1 min-w-0 px-2 py-1 text-xs font-bold border-2 border-border bg-card"
+                              />
+                              <span className="text-[11px] font-mono text-muted-foreground shrink-0">{formatMoney(groupCosts[oi])}</span>
+                              <button
+                                onClick={() => removeOption(p.id, g.id, o.id)}
+                                className="brutal-btn p-1 text-muted-foreground shrink-0"
+                                aria-label="删除选项"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                            {o.recipe.map((item, ri) => (
+                              <div key={ri} className="grid grid-cols-[1fr_88px_28px] gap-1.5 items-center">
+                                <select
+                                  value={item.materialId}
+                                  aria-label="选项配方物料"
+                                  onChange={(e) =>
+                                    patchOption(p.id, g.id, o.id, {
+                                      recipe: o.recipe.map((x, i) => (i === ri ? { ...x, materialId: e.target.value } : x)),
+                                    })
+                                  }
+                                  className="w-full px-1.5 py-1 text-xs border-2 border-border bg-card"
+                                >
+                                  {materials.map((m2) => (
+                                    <option key={m2.id} value={m2.id}>
+                                      {m2.name || "未命名物料"}（{m2.kind === "packaging" ? "耗材" : "食材"} · {m2.unit}）
+                                    </option>
+                                  ))}
+                                </select>
+                                <NumberField
+                                  value={item.quantity}
+                                  onChange={(v) =>
+                                    patchOption(p.id, g.id, o.id, {
+                                      recipe: o.recipe.map((x, i) => (i === ri ? { ...x, quantity: v } : x)),
+                                    })
+                                  }
+                                  step={0.001}
+                                  ariaLabel="数量"
+                                />
+                                <button
+                                  onClick={() => patchOption(p.id, g.id, o.id, { recipe: o.recipe.filter((_, i) => i !== ri) })}
+                                  className="brutal-btn p-1 text-muted-foreground"
+                                  aria-label="删除选项配方行"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                            {materials.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const first = materials.find((m) => m.kind === "ingredient") ?? materials[0];
+                                  patchOption(p.id, g.id, o.id, { recipe: [...o.recipe, { materialId: first.id, quantity: 1 }] });
+                                }}
+                                className="brutal-btn px-1.5 py-0.5 text-[10px] font-bold bg-muted/40 text-foreground"
+                              >
+                                <Plus className="w-2.5 h-2.5 inline" /> 配料
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-baseline gap-x-1 text-[11px] font-mono text-muted-foreground">
+                            <span>平均 {formatMoney(avg)}</span>
+                            <span>×{g.selectCount}</span>
+                            <span className="font-bold text-foreground">= {formatMoney(avg * g.selectCount)} 计入成本</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => addOption(p.id, g.id)}
+                            className="brutal-btn inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-muted/40 text-foreground"
+                          >
+                            <Plus className="w-2.5 h-2.5" /> 添加选项
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => addGroup(p.id)}
+                    className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
+                  >
+                    <Plus className="w-3 h-3" /> 添加选项组
+                  </button>
                 </div>
 
                 {!validation.valid && (

@@ -42,6 +42,17 @@ test("buildDecisionDashboard 资金维度含开业前现金需求 37,000（含�
   assert.equal(need.value, "¥ 37,000.00");
 });
 
+test("单位经济维度同时展示单笔贡献利润与单笔净利润", () => {
+  const d = buildDecisionDashboard(makeStore());
+  const unit = d.dimensions.find((x) => x.id === "unitEconomics")!;
+  const labels = unit.metrics.map((m) => m.label);
+  assert.ok(labels.includes("单笔贡献利润（未扣人工和固定成本）"));
+  const netMetric = unit.metrics.find((m) => m.label === "单笔净利润（已扣人工/固定/税费）");
+  assert.ok(netMetric, "应展示单笔净利润");
+  assert.notEqual(netMetric.value, "—", "销量已配置时净利润应可算");
+  assert.match(netMetric.value, /\/单$/);
+});
+
 test("parseReportJson 补全 5 维度并截断行动到 3 条", () => {
   const json = JSON.stringify({
     feasibility: "较可行",

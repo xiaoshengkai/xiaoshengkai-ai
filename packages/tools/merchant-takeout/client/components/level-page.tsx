@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, Trophy } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { getLevelMeta, getLevelReadiness } from "../../lib/game";
+import { inferProductKind } from "../../lib/materials";
 import type { SaveStatus } from "./use-auto-save";
 import { LEVEL_ICONS } from "./level-icons";
 import ProfileEditor from "./profile-editor";
@@ -43,7 +44,14 @@ function LevelBody({
   level: MerchantLevelId;
   onChange: (store: MerchantStore) => void;
 }) {
-  const set = (patch: Partial<MerchantStore>) => onChange({ ...store, ...patch });
+  const set = (patch: Partial<MerchantStore>) => {
+    const next = { ...store, ...patch };
+    // 商品类型自动判断：编辑配方/选项组后会话内即时生效（服务端 normalizeStore 兜底）
+    if (patch.products && Array.isArray(next.materials)) {
+      next.products = patch.products.map((p) => ({ ...p, type: inferProductKind(p, next.materials) }));
+    }
+    onChange(next);
+  };
   const selectedLocation = store.locations.find((l) => l.selected) ?? null;
 
   switch (level) {

@@ -185,14 +185,30 @@ export interface ProductRecipeItem {
   quantity: number;
 }
 
-/** 菜单商品/套餐（成本由配方派生，不做原料嵌套；不允许商品引用商品） */
+/** 选项组的单个可选项（如：薯条/鸡米花），自带多物料配方，不允许引用其他商品 */
+export interface ProductOption {
+  id: string;
+  name: string;
+  recipe: ProductRecipeItem[];
+}
+
+/** 商品选项组（如：小食任选 2 种），组内不可重复选择；首版选项不加价，成本按等概率平均估算 */
+export interface ProductOptionGroup {
+  id: string;
+  name: string;
+  selectCount: number; // 必选数量（1 ≤ selectCount ≤ options.length）
+  options: ProductOption[];
+}
+
+/** 菜单商品/套餐（成本由配方派生，不做原料嵌套；不允许商品引用商品；type 由 inferProductKind 自动判断） */
 export interface StoreProduct {
   id: string;
   type: ProductKind;
   name: string;
   price: number; // 售价
   packagingFee: number; // 顾客支付包装费（按商品数量累加）
-  recipe: ProductRecipeItem[];
+  recipe: ProductRecipeItem[]; // 固定配方
+  optionGroups?: ProductOptionGroup[]; // 选项组（可选，旧数据按空数组处理）
 }
 
 /** 典型购物篮（商品组合 + 订单占比，占比合计 100%） */

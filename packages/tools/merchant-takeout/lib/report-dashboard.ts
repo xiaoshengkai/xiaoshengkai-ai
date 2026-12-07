@@ -252,6 +252,7 @@ function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
   const phase = store.sales.find((s) => s.monthIndex === annual?.medianMonth.monthIndex);
   const avgGross = rep?.avgGrossProduct ?? 0;
   const contrib = rep?.avgContribution ?? 0;
+  const net = rep?.netProfit ?? 0;
   const food = rep?.foodCost ?? 0;
   const platformService = (rep?.commissionCost ?? 0) + (rep?.fixedServiceFeeCost ?? 0);
   const discount = rep?.merchantDiscountCost ?? 0;
@@ -273,6 +274,7 @@ function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
     metrics: [
       { label: "平均商品原价", value: `${formatMoney(avgGross)}/单` },
       { label: "单笔贡献利润（未扣人工和固定成本）", value: `${formatMoney(contrib)}/单`, tone: contrib >= 0 ? "positive" : "negative" },
+      { label: "单笔净利润（已扣人工/固定/税费）", value: perOrder(net), tone: net >= 0 ? "positive" : "negative" },
       { label: "食材成本率", value: rate(food) },
       { label: "平台服务成本率", value: rate(platformService), tone: "neutral" },
       { label: "商家活动承担率", value: rate(discount), tone: "neutral" },

@@ -8,6 +8,7 @@ import {
   productsUsingMaterial,
   basketsUsingProduct,
   hasCompleteMenu,
+  inferProductKind,
 } from "../merchant-takeout/lib/materials";
 
 const mat = (id: string, name: string, kind: StoreMaterial["kind"], unitCost: number, lossRate = 0, unit = "份"): StoreMaterial => ({
@@ -139,6 +140,157 @@ test("hasCompleteMenu：无商品/缺配方/全完整", () => {
     ])),
     true,
   );
+});
+
+// ── 选项组（任选 N 种，不重复；成本按等概率平均估算） ──
+
+const OPT_MATERIALS = [
+  mat("wing", "翅根", "ingredient", 1.8, 0.05, "个"),
+  mat("boneless", "无骨", "ingredient", 0.9, 0.1, "块"),
+  mat("box", "餐盒", "packaging", 0.6, 0, "个"),
+  mat("fries", "薯条", "ingredient", 2, 0, "份"),
+  mat("popcorn", "鸡米花", "ingredient", 3, 0, "份"),
+  mat("onion", "洋葱圈", "ingredient", 4, 0, "份"),
+  mat("sweet", "地瓜条", "ingredient", 5, 0, "份"),
+  mat("cola", "可乐", "ingredient", 2, 0, "杯"),
+  mat("cup", "饮料杯", "packaging", 0.5, 0, "个"),
+];
+
+function comboWithOptions(): StoreProduct {
+  return {
+    ...prod("pc", "炸鸡套餐", 39.9, [
+      { materialId: "boneless", quantity: 3 },
+      { materialId: "wing", quantity: 2 },
+      { materialId: "box", quantity: 1 },
+    ], 1, "combo"),
+    optionGroups: [
+      {
+        id: "g1",
+        name: "小食任选",
+        selectCount: 2,
+        options: [
+          { id: "o1", name: "薯条", recipe: [{ materialId: "fries", quantity: 1 }] },
+          { id: "o2", name: "鸡米花", recipe: [{ materialId: "popcorn", quantity: 1 }] },
+          { id: "o3", name: "洋葱圈", recipe: [{ materialId: "onion", quantity: 1 }] },
+          { id: "o4", name: "地瓜条", recipe: [{ materialId: "sweet", quantity: 1 }] },
+        ],
+      },
+      {
+        id: "g2",
+        name: "饮料任选",
+        selectCount: 1,
+        options: [{ id: "o5", name: "可乐", recipe: [{ materialId: "cola", quantity: 1 }, { materialId: "cup", quantity: 1 }] }],
+      },
+    ],
+  };
+}
+
+test("calculateProductCost 选项组按平均成本 × 选择数量计入", () => {
+  // 固定配方：无骨 0.9×3=2.7（损耗 0.27）+ 翅根 1.8×2=3.6（损耗 0.18）+ 餐盒 0.6
+  // 小食任选 2：平均 (2+3+4+5)/4=3.5 ×2 = 7 食材
+  // 饮料任选 1：可乐 2 食材 + 饮料杯 0.5 包装
+  const r = calculateProductCost(comboWithOptions(), OPT_MATERIALS);
+  assert.deepEqual(r, {
+    foodCost: 2.7 + 3.6 + 7 + 2, // 15.3
+    lossCost: 0.27 + 0.18, // 0.45
+    packagingCost: 0.6 + 0.5, // 1.1
+    totalCost: 16.85,
+  });
+});
+
+test("validateProductRecipe 校验选项组结构", () => {
+  const base = comboWithOptions();
+
+  // 合法 → 通过
+  assert.equal(validateProductRecipe(base, OPT_MATERIALS).valid, true);
+
+  // selectCount 超过选项数
+  const tooMany = structuredClone(base);
+  tooMany.optionGroups![0].selectCount = 5;
+  const r1 = validateProductRecipe(tooMany, OPT_MATERIALS);
+  assert.equal(r1.valid, false);
+  assert.ok(r1.errors.some((e) => e.includes("选择数量")));
+
+  // selectCount < 1
+  const zero = structuredClone(base);
+  zero.optionGroups![0].selectCount = 0;
+  assert.equal(validateProductRecipe(zero, OPT_MATERIALS).valid, false);
+
+  // 选项配方为空
+  const emptyRecipe = structuredClone(base);
+  emptyRecipe.optionGroups![0].options[0].recipe = [];
+  const r2 = validateProductRecipe(emptyRecipe, OPT_MATERIALS);
+  assert.equal(r2.valid, false);
+  assert.ok(r2.errors.some((e) => e.includes("配方为空")));
+
+  // 选项引用失效物料
+  const badRef = structuredClone(base);
+  badRef.optionGroups![0].options[1].recipe = [{ materialId: "不存在", quantity: 1 }];
+  const r3 = validateProductRecipe(badRef, OPT_MATERIALS);
+  assert.equal(r3.valid, false);
+  assert.ok(r3.errors.some((e) => e.includes("失效")));
+
+  // 选项数量非法（0）
+  const badQty = structuredClone(base);
+  badQty.optionGroups![0].options[2].recipe = [{ materialId: "onion", quantity: 0 }];
+  assert.equal(validateProductRecipe(badQty, OPT_MATERIALS).valid, false);
+
+  // 选项组无选项
+  const noOptions = structuredClone(base);
+  noOptions.optionGroups![1].options = [];
+  const r4 = validateProductRecipe(noOptions, OPT_MATERIALS);
+  assert.equal(r4.valid, false);
+
+  // hasCompleteMenu 联动
+  assert.equal(hasCompleteMenu({ materials: OPT_MATERIALS, products: [tooMany] }), false);
+  assert.equal(hasCompleteMenu({ materials: OPT_MATERIALS, products: [base] }), true);
+});
+
+test("inferProductKind：食材种类数与选项组自动判断", () => {
+  const materials = OPT_MATERIALS;
+  // 1 种食材、无选项组 → single
+  assert.equal(inferProductKind(prod("p1", "鸡腿", 15, [{ materialId: "wing", quantity: 1 }]), materials), "single");
+  // 重复引用同一种食材只算一种 → single
+  assert.equal(
+    inferProductKind(prod("p2", "双鸡腿", 20, [{ materialId: "wing", quantity: 1 }, { materialId: "wing", quantity: 2 }]), materials),
+    "single",
+  );
+  // 2 种食材 → combo
+  assert.equal(
+    inferProductKind(prod("p3", "套餐", 25, [{ materialId: "wing", quantity: 1 }, { materialId: "boneless", quantity: 1 }]), materials),
+    "combo",
+  );
+  // 1 种食材 + 选项组 → combo
+  const withGroup: StoreProduct = {
+    ...prod("p4", "可乐套餐", 12, [{ materialId: "cola", quantity: 1 }]),
+    optionGroups: [{ id: "g", name: "口味", selectCount: 1, options: [{ id: "o", name: "香辣", recipe: [{ materialId: "fries", quantity: 1 }] }] }],
+  };
+  assert.equal(inferProductKind(withGroup, materials), "combo");
+  // 包装耗材不计入食材种类
+  assert.equal(
+    inferProductKind(prod("p5", "薯条", 9, [{ materialId: "fries", quantity: 1 }, { materialId: "box", quantity: 1 }]), materials),
+    "single",
+  );
+});
+
+test("productsUsingMaterial 检查选项组配方（删除保护）", () => {
+  const products = [comboWithOptions()];
+  assert.equal(productsUsingMaterial("fries", products).length, 1, "选项配方引用的物料应被保护");
+  assert.equal(productsUsingMaterial("cup", products).length, 1);
+  assert.equal(productsUsingMaterial("sweet", products).length, 1);
+  assert.equal(productsUsingMaterial("wing", products).length, 1, "固定配方引用也保护");
+});
+
+test("normalizeStore：有效配方的商品 type 自动重算", () => {
+  const s = store(OPT_MATERIALS, [
+    prod("pa", "鸡腿饭", 15, [{ materialId: "wing", quantity: 1 }, { materialId: "box", quantity: 1 }], 1, "combo"),
+    prod("pb", "双拼饭", 25, [{ materialId: "wing", quantity: 1 }, { materialId: "boneless", quantity: 1 }], 1, "single"),
+    prod("pc", "空配方旧数据", 30, []),
+  ]);
+  const n = normalizeStore(s);
+  assert.equal(n.products[0].type, "single", "1 种食材 → 单品");
+  assert.equal(n.products[1].type, "combo", "2 种食材 → 套餐");
+  assert.equal(n.products[2].type, "single", "空配方不动 type");
 });
 
 test("normalizeStore 迁移：保留名称/售价/包装费，清成本与证据，套餐识别", () => {

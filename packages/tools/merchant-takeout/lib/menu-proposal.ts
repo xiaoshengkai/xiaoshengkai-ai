@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import type { MerchantStore, StoreProduct } from "./types";
-import { validateProductRecipe } from "./materials";
+import { validateProductRecipe, inferProductKind, calculateProductCost } from "./materials";
 import { calculateBasket } from "./calculate";
 import { roundMoney } from "./numbers";
 import type { GetWorkflowModel } from "./model";
@@ -47,11 +47,22 @@ const recipeItemSchema = z.object({
   quantity: z.number().finite(),
 });
 
+const optionSchema = z.object({
+  name: z.string(),
+  recipe: z.array(recipeItemSchema).min(1),
+});
+
+const optionGroupSchema = z.object({
+  name: z.string(),
+  selectCount: z.number().int().min(1),
+  options: z.array(optionSchema).min(1),
+});
+
 const productSchema = z.object({
   name: z.string(),
-  type: z.enum(["single", "combo"]).optional(),
   price: z.number().finite(),
   recipe: z.array(recipeItemSchema).min(1),
+  optionGroups: z.array(optionGroupSchema).optional(),
   reason: z.string().optional(),
   weight: z.number().finite().optional(),
 });
@@ -132,11 +143,21 @@ export function parseMenuProposalJson(
 
     const product: StoreProduct = {
       id: uid(),
-      type: m.data.type ?? (name.includes("套餐") ? "combo" : "single"),
+      type: "single", // 占位：inferProductKind 在配方校验后统一判断
       name,
       price,
       packagingFee,
       recipe: m.data.recipe.map((r) => ({ materialId: r.materialId, quantity: r.quantity })),
+      optionGroups: (m.data.optionGroups ?? []).map((g) => ({
+        id: uid(),
+        name: g.name.trim(),
+        selectCount: g.selectCount,
+        options: g.options.map((o) => ({
+          id: uid(),
+          name: o.name.trim(),
+          recipe: o.recipe.map((r) => ({ materialId: r.materialId, quantity: r.quantity })),
+        })),
+      })),
     };
 
     const validation = validateProductRecipe(product, store.materials);
@@ -144,6 +165,7 @@ export function parseMenuProposalJson(
       notes.push(`「${name}」配方无效（${validation.errors.join("；")}），已忽略`);
       continue;
     }
+    product.type = inferProductKind(product, store.materials);
 
     // 盈利门禁：按当前平台规则与活动计算单笔贡献
     const basket = { id: "tmp", name: "tmp", items: [{ productId: product.id, quantity: 1 }], orderShare: 0 };
@@ -158,22 +180,7 @@ export function parseMenuProposalJson(
       notes.push(`「${name}」按当前规则贡献利润不为正，已忽略`);
       continue;
     }
-    const cost = roundMoney(
-      contribution >= 0
-        ? (() => {
-            // 成本展示用：配方派生（食材+损耗+包装）
-            let c = 0;
-            const matMap = new Map(store.materials.map((mm) => [mm.id, mm]));
-            for (const item of product.recipe) {
-              const mm = matMap.get(item.materialId);
-              if (!mm || !(item.quantity > 0)) continue;
-              if (mm.kind === "packaging") c += mm.unitCost * item.quantity * (1 + (mm.lossRate || 0));
-              else c += mm.unitCost * item.quantity * (1 + (mm.lossRate || 0));
-            }
-            return c;
-          })()
-        : 0,
-    );
+    const cost = calculateProductCost(product, store.materials).totalCost;
 
     usedNames.add(name);
     proposals.push({
@@ -212,18 +219,26 @@ function buildPrompt(store: MerchantStore, count: number, market: MarketBand | n
 
 必须遵守：
 1. 只能使用「现有物料」列表中的 materialId，禁止编造不存在的物料、禁止建议采购新食材。
-2. 配方至少含 1 项食材（kind=ingredient），数量为常规一份的用量；数量大于 0 且最多 3 位小数。
+2. 固定配方至少含 1 项食材（kind=ingredient），数量为常规一份的用量；数量大于 0 且最多 3 位小数。
 3. 售价参考周边主力价格带，允许略高但须在 reason 中给出理由；不要照抄竞店商品名称。
 4. 商品必须属于本店品类「${store.profile.category || "未填"}」。
 5. 恰好生成 ${count} 个商品；每个商品的配方要能做出正的贡献利润。
 6. weight 为该商品相对订单人气权重，1~10，主力款更高。
+7. 不输出 type 字段——单品/套餐由系统按食材种类数与选项组自动判断。
+8. 需要任选配置时用 optionGroups（组内不可重复选择，不加价）：selectCount ≤ 选项数；每个选项自带多物料配方（同样只能用现有物料）；一般 0~2 组。
 
 JSON 结构：
 {
   "suggestedShare": 30,
   "products": [
-    { "name": "商品名", "type": "single", "price": 19.9, "weight": 8,
+    { "name": "商品名", "price": 19.9, "weight": 8,
       "recipe": [{ "materialId": "物料id", "quantity": 200 }],
+      "optionGroups": [
+        { "name": "小食任选", "selectCount": 2,
+          "options": [
+            { "name": "薯条", "recipe": [{ "materialId": "物料id", "quantity": 150 }] }
+          ] }
+      ],
       "reason": "定价与设计理由" }
   ]
 }

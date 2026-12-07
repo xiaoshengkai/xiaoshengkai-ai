@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EvidenceTarget, FieldEvidence, MerchantStore, ProductRecipeItem, StaffMember, StaffingTier, StoreMaterial, StoreProduct } from "./types";
+import { inferProductKind } from "./materials";
 
 const withStaffId = (m: StaffMember): StaffMember => (m.id ? m : { ...m, id: randomUUID() });
 
@@ -22,6 +23,7 @@ function migrateProduct(raw: unknown): StoreProduct {
     price: Number(p.price ?? 0) || 0,
     packagingFee: Number(p.packagingFee ?? 0) || 0,
     recipe,
+    optionGroups: Array.isArray(p.optionGroups) ? (p.optionGroups as StoreProduct["optionGroups"]) : [],
   };
 }
 
@@ -85,6 +87,15 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
   }
   // 防御：任何版本都保证 materials 数组存在
   if (!Array.isArray(next.materials)) next = { ...next, materials: [] };
+  // 商品类型自动判断（单一规则 inferProductKind）：配方有效的商品重算 type；空配方（旧迁移态）保持不动
+  if (Array.isArray(next.products)) {
+    next = {
+      ...next,
+      products: next.products.map((p) =>
+        (p.recipe ?? []).length > 0 ? { ...p, type: inferProductKind(p, next.materials) } : p,
+      ),
+    };
+  }
   return next;
 }
 

@@ -116,6 +116,55 @@ test("parseMenuProposalJson：非 JSON 返回 null", () => {
   assert.equal(parseMenuProposalJson("抱歉我无法输出", baseStore(), null), null);
 });
 
+test("parseMenuProposalJson：选项组提案——类型自动判断、非法选项组被拒", () => {
+  const s = baseStore(); // 物料：p1-ing（食材）+ p1-pack（包装）
+  const withGroups = aiJson([
+    validProduct({
+      name: "炸鸡套餐",
+      price: 60,
+      recipe: [{ materialId: "p1-ing", quantity: 2 }],
+      optionGroups: [
+        {
+          name: "小食任选",
+          selectCount: 2,
+          options: [
+            { name: "薯条", recipe: [{ materialId: "p1-ing", quantity: 1 }] },
+            { name: "鸡米花", recipe: [{ materialId: "p1-ing", quantity: 1 }, { materialId: "p1-pack", quantity: 1 }] },
+            { name: "洋葱圈", recipe: [{ materialId: "p1-ing", quantity: 1 }] },
+          ],
+        },
+      ],
+    }),
+  ]);
+  const ok = parseMenuProposalJson(withGroups, s, null)!;
+  assert.equal(ok.proposals.length, 1);
+  assert.equal(ok.proposals[0].product.type, "combo", "存在选项组 → 套餐（自动判断）");
+  assert.equal(ok.proposals[0].product.optionGroups?.[0].options.length, 3);
+  assert.ok(ok.proposals[0].cost > 0, "成本含选项组平均成本");
+
+  // selectCount 超过选项数 → 拒绝
+  const badCount = aiJson([
+    validProduct({
+      name: "坏选项数",
+      optionGroups: [{ name: "小食", selectCount: 5, options: [{ name: "薯条", recipe: [{ materialId: "p1-ing", quantity: 1 }] }] }],
+    }),
+  ]);
+  const rejected = parseMenuProposalJson(badCount, s, null)!;
+  assert.equal(rejected.proposals.length, 0);
+  assert.ok(rejected.notes.some((n) => n.includes("选择数量")));
+
+  // 选项引用失效物料 → 拒绝
+  const badOpt = aiJson([
+    validProduct({
+      name: "坏选项",
+      optionGroups: [{ name: "小食", selectCount: 1, options: [{ name: "幽灵", recipe: [{ materialId: "不存在", quantity: 1 }] }] }],
+    }),
+  ]);
+  const rejected2 = parseMenuProposalJson(badOpt, s, null)!;
+  assert.equal(rejected2.proposals.length, 0);
+  assert.ok(rejected2.notes.some((n) => n.includes("失效")));
+});
+
 test("medianPackagingFee：无商品为 0", () => {
   const s = createStore("空店");
   assert.equal(medianPackagingFee(s), 0);

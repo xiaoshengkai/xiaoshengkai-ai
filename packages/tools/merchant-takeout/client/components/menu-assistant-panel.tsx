@@ -189,6 +189,17 @@ export default function MenuAssistantPanel({
                       </span>
                     ))}
                   </div>
+                  {(p.product.optionGroups ?? []).map((g) => (
+                    <div key={g.id} className="text-[11px] text-muted-foreground">
+                      {g.name || "选项组"}任选 {g.selectCount}：
+                      {g.options.map((o, i) => (
+                        <span key={o.id}>
+                          {o.name}
+                          {i < g.options.length - 1 ? "、" : ""}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
                   <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono">
                     <span className="text-muted-foreground">成本</span>
                     <span>{formatMoney(p.cost)}</span>

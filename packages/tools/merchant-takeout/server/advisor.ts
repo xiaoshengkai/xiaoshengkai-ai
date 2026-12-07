@@ -15,7 +15,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readStore } from "../lib/store";
 import { readAdvisor, appendAdvisorExchange, deleteAdvisor, type StoreAdvisorConversation } from "../lib/advisor-store";
-import { validateAdvisorRequest, streamAdvisorCheckup, streamAdvisorReply } from "../lib/advisor";
+import { validateAdvisorRequest, streamAdvisorCheckup, streamAdvisorReply, normalizeAdvisorMarkdown } from "../lib/advisor";
 import type { GetWorkflowModel } from "../lib/model";
 
 /** SSE 流：data 行承载 JSON 事件；错误时补发 error 事件再结束 */
@@ -83,7 +83,7 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
           }
           return advisorStream(
             () => streamAdvisorCheckup(store, getWorkflowModel),
-            (full) => appendAdvisorExchange(storeId, { assistant: full }),
+            (full) => appendAdvisorExchange(storeId, { assistant: normalizeAdvisorMarkdown(full) }),
           );
         }
 
@@ -98,7 +98,7 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
             [...history.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content: v.message }],
             getWorkflowModel,
           ),
-          (full) => appendAdvisorExchange(storeId, { user: v.message, assistant: full }),
+          (full) => appendAdvisorExchange(storeId, { user: v.message, assistant: normalizeAdvisorMarkdown(full) }),
         );
       } catch (e) {
         console.error("POST /api/tools/merchant-takeout/advisor error:", e);

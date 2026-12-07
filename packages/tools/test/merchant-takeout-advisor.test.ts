@@ -155,3 +155,35 @@ test("DELETE advisor：清空会话", async () => {
   const get = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
   assert.equal((await get.json()).conversation, null);
 });
+
+// ── Markdown 规范化（真实回归样本：未配对 ** / 范围错误的加粗） ──
+
+const { normalizeAdvisorMarkdown } = await import("../merchant-takeout/lib/advisor");
+
+test("normalizeAdvisorMarkdown：修复未配对的 **，不再输出孤立星号", () => {
+  const raw = "平均单笔贡献利润为**¥10.76/单（未扣人工固定成本）；中位月食材¥4,820.50**、包装**¥1,940.80**。最差3月为¥3,939.12**。";
+  const out = normalizeAdvisorMarkdown(raw);
+  assert.equal((out.match(/\*\*/g) || []).length % 2, 0, "加粗标记必须成对");
+  assert.ok(!/¥3,939\.12\*\*。?$/.test(out.trim()), "孤立的结尾 ** 应被删除");
+});
+
+test("normalizeAdvisorMarkdown：体检编号行自动加粗结论", () => {
+  const raw = [
+    "1. 资金安全尚可，但应先守住¥10,000.00周转金",
+    "依据：开业后现金余额¥21,000.00，周转金安全余量¥11,000.00。",
+    "去哪里改：第1关 · 开业资金",
+    "2. **单位经济为正**",
+    "依据：单笔贡献利润¥10.76/单。",
+  ].join("\n");
+  const out = normalizeAdvisorMarkdown(raw);
+  assert.match(out, /^1\. \*\*资金安全尚可/m, "编号结论应自动加粗");
+  assert.match(out, /- \*\*依据：\*\* 开业后/, "依据行应转为子列表粗体标签");
+  assert.match(out, /- \*\*去哪里改：\*\* 第1关/, "去哪里改应转为子列表粗体标签");
+  assert.doesNotMatch(out, /2\. \*\*\*\*/, "已加粗的结论不重复包一层");
+  assert.equal((out.match(/\*\*/g) || []).length % 2, 0);
+});
+
+test("normalizeAdvisorMarkdown：普通对话原样保留（不误伤已合法内容）", () => {
+  const raw = "**结论**：先提价 2 元。\n\n- 分点一\n- 分点二\n";
+  assert.equal(normalizeAdvisorMarkdown(raw), raw.trim());
+});

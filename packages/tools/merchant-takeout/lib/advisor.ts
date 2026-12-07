@@ -106,7 +106,7 @@ const ADVISOR_SYSTEM_PROMPT = `你是一名资深外卖开店经营顾问，基�
 4. 只给建议，不能执行修改；建议要指明去哪一关哪个模块调整（如"第4关 菜单炼金"）。
 5. 数据不足时优先建议补充资料，不强行下经营结论；不声称开店成功率。
 6. 回答简洁：先结论，再依据（数字），再行动建议；默认 ≤8 句，可按问题复杂度适当展开。
-7. 输出使用 Markdown：关键数字与结论用**加粗**，多条建议用有序/无序列表；不要把整段内容包进代码块。`;
+7. 输出使用 Markdown：关键数字与结论用**加粗**（标记必须成对闭合，只加粗短语不跨大段），多条建议用有序/无序列表；不要把整段内容包进代码块。`;
 
 const CHECKUP_PROMPT = `请基于给定数据输出「当前最优先的 3 件事」体检报告。
 
@@ -143,6 +143,36 @@ export async function* streamAdvisorText(
   const reply = full.trim();
   if (!reply) throw new Error("AI 返回内容为空");
   return reply;
+}
+
+/**
+ * 规范化顾问输出的 Markdown（确定性，不调模型）：
+ * 1. 体检编号行未加粗的自动包 **；「依据：/去哪里改：」转子列表粗体标签。
+ * 2. ** 成对校验：奇数时删除最后一个孤立标记（真实样本：模型漏配对时 ReactMarkdown 会把 ** 当普通字符显示）。
+ * 流式过程中可能短暂出现未闭合标记；完成后用规范化结果落盘并替换前端。
+ */
+export function normalizeAdvisorMarkdown(text: string): string {
+  const lines = text.trim().split("\n").map((line) => {
+    const trimmed = line.trim();
+    // 「依据：/去哪里改：」→ 子列表粗体标签（已是列表行的跳过）
+    const label = trimmed.match(/^(\u4f9d\u636e|\u53bb\u54ea\u91cc\u6539)[\uff1a:]\s*(.+)$/);
+    if (label && !trimmed.startsWith("-")) {
+      return `- **${label[1]}\uff1a** ${label[2].trim()}`;
+    }
+    // 编号结论行未加粗的自动加粗（已加粗的跳过）
+    const numbered = trimmed.match(/^(\d{1,2})[.\u3001]\s*(.+)$/);
+    if (numbered && !numbered[2].startsWith("**") && !trimmed.startsWith("-") && !numbered[2].endsWith("**")) {
+      return `${numbered[1]}. **${numbered[2]}**`;
+    }
+    return line;
+  });
+  let out = lines.join("\n");
+  const count = (out.match(/\*\*/g) || []).length;
+  if (count % 2 === 1) {
+    const idx = out.lastIndexOf("**");
+    out = out.slice(0, idx) + out.slice(idx + 2);
+  }
+  return out;
 }
 
 /** 首次体检：流式（flash 档=M4 medium 减少首字等待；失败抛错由 handler 兜底，不落盘） */

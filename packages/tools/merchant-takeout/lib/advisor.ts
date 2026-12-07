@@ -107,14 +107,15 @@ const ADVISOR_SYSTEM_PROMPT = `你是一名资深外卖开店经营顾问，基�
 3. 对「本地参考/联网参考/AI 预测」来源的数据，结论用「如果该假设成立」等条件表述；用户实填才视为事实。
 4. 只给建议，不能执行修改；建议要指明去哪一关哪个模块调整（如"第4关 菜单炼金"）。
 5. 数据不足时优先建议补充资料，不强行下经营结论；不声称开店成功率。
-6. 回答简洁：先结论，再依据（数字），再行动建议；默认 ≤8 句，可按问题复杂度适当展开。`;
+6. 回答简洁：先结论，再依据（数字），再行动建议；默认 ≤8 句，可按问题复杂度适当展开。
+7. 输出使用 Markdown：关键数字与结论用**加粗**，多条建议用有序/无序列表；不要把整段内容包进代码块。`;
 
 const CHECKUP_PROMPT = `请基于给定数据输出「当前最优先的 3 件事」体检报告。
 
-格式（严格遵守）：
-1. <一句话结论>
-   依据：<引用具体数字>
-   去哪里改：第N关 · 模块名
+格式（严格遵守，使用 Markdown）：
+1. **<一句话结论>**
+   - 依据：<引用具体数字>
+   - 去哪里改：第N关 · 模块名
 2. …
 3. …
 
@@ -124,10 +125,11 @@ async function callAdvisorModel(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
   extraPrompt: string,
+  tier: "pro" | "flash" = "pro",
 ): Promise<string> {
   const { generateText } = await import("ai");
   const { text } = await generateText({
-    model: getWorkflowModel("pro"),
+    model: getWorkflowModel(tier),
     system: ADVISOR_SYSTEM_PROMPT,
     prompt: `以下是必须基于其分析的店铺确定性数据：\n\n${buildAdvisorContext(store)}\n\n${extraPrompt}`,
   });
@@ -136,12 +138,12 @@ async function callAdvisorModel(
   return reply;
 }
 
-/** 首次体检：主动给出最优先的 3 件事（失败抛错由 handler 兜底，不落盘） */
+/** 首次体检：主动给出最优先的 3 件事（flash 档=M4 medium，减少首字等待；失败抛错由 handler 兜底，不落盘） */
 export async function generateAdvisorCheckup(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
 ): Promise<string> {
-  return callAdvisorModel(store, getWorkflowModel, CHECKUP_PROMPT);
+  return callAdvisorModel(store, getWorkflowModel, CHECKUP_PROMPT, "flash");
 }
 
 /** 普通对话：历史取最近 ADVISOR_MAX_TURNS 条（失败抛错由 handler 兜底，不落盘） */

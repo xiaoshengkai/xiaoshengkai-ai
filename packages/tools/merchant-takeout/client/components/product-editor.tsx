@@ -245,11 +245,13 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-muted-foreground" />
-                    <span className="text-[11px] font-bold text-foreground">选项组（如：小食任选 2 种；不加价）</span>
+                    <span className="text-[11px] font-bold text-foreground">选项组（勾选小食生成选项；选择数量 = 顾客任选几样；不加价）</span>
                   </div>
                   {(p.optionGroups ?? []).map((g) => {
                     const groupCosts = g.options.map((o) => calculateProductCost({ ...p, recipe: o.recipe, optionGroups: [] }, materials).totalCost);
                     const avg = groupCosts.length > 0 ? groupCosts.reduce((s, c) => s + c, 0) / groupCosts.length : 0;
+                    /** 单物料选项（快速勾选生成的）：配方只有 1 行 */
+                    const singleMaterialOf = (o: ProductOption): string | null => (o.recipe.length === 1 ? o.recipe[0].materialId : null);
                     return (
                       <div key={g.id} className="brutal bg-muted/20 p-2 space-y-1.5">
                         <div className="grid grid-cols-[1fr_88px_auto] gap-2 items-end">
@@ -280,6 +282,38 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
+
+                        {/* 快速勾选：勾一种物料 = 生成一个同名单物料选项；取消勾选 = 删除该选项 */}
+                        {materials.length > 0 && (
+                          <div className="bg-card border-2 border-border p-1.5 space-y-1">
+                            <div className="text-[10px] text-muted-foreground">快速勾选（勾一种 = 一个选项，可再改名/加用料）</div>
+                            <div className="flex flex-wrap gap-x-3 gap-y-1">
+                              {materials.map((m) => {
+                                const opt = g.options.find((o) => singleMaterialOf(o) === m.id);
+                                return (
+                                  <label key={m.id} className="flex items-center gap-1 text-[11px] cursor-pointer text-foreground">
+                                    <input
+                                      type="checkbox"
+                                      checked={!!opt}
+                                      onChange={() => {
+                                        if (opt) removeOption(p.id, g.id, opt.id);
+                                        else
+                                          patchGroup(p.id, g.id, {
+                                            options: [...g.options, { id: uid(), name: m.name, recipe: [{ materialId: m.id, quantity: 1 }] }],
+                                          });
+                                      }}
+                                      className="accent-foreground"
+                                      aria-label={`勾选 ${m.name} 为选项`}
+                                    />
+                                    <span>{m.name || "未命名物料"}</span>
+                                    <span className="text-muted-foreground font-mono">{formatMoney(m.unitCost)}/{m.unit}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         {g.options.map((o, oi) => (
                           <div key={o.id} className="space-y-1 bg-card border-2 border-border p-1.5">
                             <div className="flex items-center gap-2">
@@ -287,11 +321,11 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                                 type="text"
                                 value={o.name}
                                 onChange={(e) => patchOption(p.id, g.id, o.id, { name: e.target.value })}
-                                placeholder={`选项名（如：薯条${oi === 0 ? "" : ""}）`}
+                                placeholder="一种可选小食（如：薯条）"
                                 aria-label="选项名称"
                                 className="flex-1 min-w-0 px-2 py-1 text-xs font-bold border-2 border-border bg-card"
                               />
-                              <span className="text-[11px] font-mono text-muted-foreground shrink-0">{formatMoney(groupCosts[oi])}</span>
+                              <span className="text-[11px] font-mono text-muted-foreground shrink-0">单份 {formatMoney(groupCosts[oi])}</span>
                               <button
                                 onClick={() => removeOption(p.id, g.id, o.id)}
                                 className="brutal-btn p-1 text-muted-foreground shrink-0"
@@ -346,7 +380,7 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                                 }}
                                 className="brutal-btn px-1.5 py-0.5 text-[10px] font-bold bg-muted/40 text-foreground"
                               >
-                                <Plus className="w-2.5 h-2.5 inline" /> 配料
+                                <Plus className="w-2.5 h-2.5 inline" /> 用料
                               </button>
                             )}
                           </div>

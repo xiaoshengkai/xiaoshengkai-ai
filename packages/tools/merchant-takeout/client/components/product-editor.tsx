@@ -65,6 +65,7 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
   const [renames, setRenames] = useState<RenameTargetDto[] | null>(null);
   const [selectedRenames, setSelectedRenames] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState(false);
+  const [renameHint, setRenameHint] = useState("");
 
   const toggleExpanded = (id: string) => {
     setExpanded((prev) => {
@@ -146,7 +147,7 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
       const res = await fetch(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storeId, action: "rename" }),
+        body: JSON.stringify({ storeId, action: "rename", requirement: renameHint.trim() }),
       });
       const data = (await res.json()) as RenameResponse;
       if (!res.ok || !data.ok) throw new Error(data.error || "生成失败");
@@ -215,6 +216,17 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
                 全部收起
               </button>
             </>
+          )}
+          {products.length > 0 && (
+            <input
+              type="text"
+              value={renameHint}
+              onChange={(e) => setRenameHint(e.target.value)}
+              placeholder="命名要求（可选，如：带地域特色、突出分量）"
+              aria-label="AI 命名要求"
+              className="px-2 py-1.5 text-xs border-2 border-border bg-card w-full sm:w-56"
+              maxLength={200}
+            />
           )}
           {products.length > 0 && (
             <button

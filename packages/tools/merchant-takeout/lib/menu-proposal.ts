@@ -226,6 +226,7 @@ function buildPrompt(store: MerchantStore, count: number, market: MarketBand | n
 6. weight 为该商品相对订单人气权重，1~10，主力款更高。
 7. 不输出 type 字段——单品/套餐由系统按食材种类数与选项组自动判断。
 8. 需要任选配置时用 optionGroups（组内不可重复选择，不加价）：selectCount ≤ 选项数；每个选项自带多物料配方（同样只能用现有物料）；一般 0~2 组。
+9. 命名风格与现有商品保持一致（如有——见「现有商品」清单的用词习惯），但不得重名；无现有商品时自行设计。
 
 JSON 结构：
 {
@@ -428,15 +429,16 @@ JSON 结构：
 ${menu}`;
 }
 
-/** 生成改名提案（不落盘）。模型失败抛错由 handler 兜底。 */
+/** 生成改名提案（不落盘）。模型失败抛错由 handler 兜底；requirement 为用户自定义命名要求（≤200 字）。 */
 export async function generateMenuRename(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
+  requirement = "",
 ): Promise<MenuRenameResult> {
   const { generateText } = await import("ai");
   const { text } = await generateText({
     model: getWorkflowModel("flash"),
-    prompt: buildRenamePrompt(store),
+    prompt: `${buildRenamePrompt(store)}\n用户命名要求（优先满足，但不得违反上述规则）：\n${requirement.trim().slice(0, 200) || "（无）"}`,
   });
   const parsed = parseMenuRenameJson(text, store);
   if (!parsed) {

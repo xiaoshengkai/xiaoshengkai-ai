@@ -21,13 +21,14 @@ export function createMenuProposalHandlers(getWorkflowModel: GetWorkflowModel) {
         const store = readStore(storeId);
         if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
 
-        // AI 名称优化：只改名称，不需要食材库，但需要已有商品
+        // AI 名称优化：只改名称，不需要食材库，但需要已有商品；requirement 为用户自定义命名要求
         if (body?.action === "rename") {
           if ((store.products ?? []).length === 0) {
             return NextResponse.json({ ok: false, error: "还没有商品，无法优化名称" }, { status: 400 });
           }
+          const requirement = typeof body?.requirement === "string" ? body.requirement : "";
           try {
-            const result = await generateMenuRename(store, getWorkflowModel);
+            const result = await generateMenuRename(store, getWorkflowModel, requirement);
             return NextResponse.json({ ok: true, renames: result.renames, notes: result.notes });
           } catch (e) {
             console.error("[merchant-takeout] menu-rename 生成失败", e);

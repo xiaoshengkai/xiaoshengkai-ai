@@ -20,9 +20,7 @@ export const ADVISOR_MAX_TURNS = 20;
 
 export type AdvisorValidation =
   | { ok: true; message: string }
-  | { ok: false; error: string };
-
-export function validateAdvisorRequest(body: unknown): AdvisorValidation {
+  | { ok: false; error: string };export function validateAdvisorRequest(body: unknown): AdvisorValidation {
   const b = (body ?? {}) as Record<string, unknown>;
   const message = typeof b.message === "string" ? b.message.trim() : "";
   if (!message) return { ok: false, error: "消息不能为空" };
@@ -121,42 +119,51 @@ const CHECKUP_PROMPT = `请基于给定数据输出「当前最优先的 3 件�
 
 规则：固定最多 3 条，按资金安全 → 单位经济 → 数据完整度排序；数据不足时优先建议补数据。不要输出其他内容。`;
 
-async function callAdvisorModel(
+/**
+ * 流式生成顾问回复：yield 最终回答正文增量（reasoning_content 不产出、不展示、不持久化）。
+ * 完整正文由调用方累积，流正常结束后原子落盘；模型失败/中断抛错，不写半条。
+ */
+export async function* streamAdvisorText(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
   extraPrompt: string,
   tier: "pro" | "flash" = "pro",
-): Promise<string> {
-  const { generateText } = await import("ai");
-  const { text } = await generateText({
+): AsyncGenerator<string, string, void> {
+  const { streamText } = await import("ai");
+  const result = streamText({
     model: getWorkflowModel(tier),
     system: ADVISOR_SYSTEM_PROMPT,
     prompt: `以下是必须基于其分析的店铺确定性数据：\n\n${buildAdvisorContext(store)}\n\n${extraPrompt}`,
   });
-  const reply = (text || "").trim();
+  let full = "";
+  for await (const delta of result.textStream) {
+    full += delta;
+    yield delta;
+  }
+  const reply = full.trim();
   if (!reply) throw new Error("AI 返回内容为空");
   return reply;
 }
 
-/** 首次体检：主动给出最优先的 3 件事（flash 档=M4 medium，减少首字等待；失败抛错由 handler 兜底，不落盘） */
-export async function generateAdvisorCheckup(
+/** 首次体检：流式（flash 档=M4 medium 减少首字等待；失败抛错由 handler 兜底，不落盘） */
+export function streamAdvisorCheckup(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
-): Promise<string> {
-  return callAdvisorModel(store, getWorkflowModel, CHECKUP_PROMPT, "flash");
+): AsyncGenerator<string, string, void> {
+  return streamAdvisorText(store, getWorkflowModel, CHECKUP_PROMPT, "flash");
 }
 
-/** 普通对话：历史取最近 ADVISOR_MAX_TURNS 条（失败抛错由 handler 兜底，不落盘） */
-export async function generateAdvisorReply(
+/** 普通对话：流式（pro 档=M4 max）；历史取最近 ADVISOR_MAX_TURNS 条 */
+export function streamAdvisorReply(
   store: MerchantStore,
   messages: Pick<AdvisorMessage, "role" | "content">[],
   getWorkflowModel: GetWorkflowModel,
-): Promise<string> {
+): AsyncGenerator<string, string, void> {
   const history = messages
     .slice(-ADVISOR_MAX_TURNS)
     .map((m) => `${m.role === "user" ? "店主" : "顾问"}：${m.content}`)
     .join("\n");
-  return callAdvisorModel(
+  return streamAdvisorText(
     store,
     getWorkflowModel,
     `以下是你们的对话历史：\n${history}\n\n请以开店顾问身份回复最后一句店主的话。`,

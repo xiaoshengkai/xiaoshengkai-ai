@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { BASE } from "../../../client/base";
+import { useToolsUi } from "../../../client/ui";
 import type { AdvisorMessage, StoreAdvisorConversation } from "../../lib/advisor-store";
 
 interface StoreAdvisorProps {
@@ -13,88 +14,152 @@ interface StoreAdvisorProps {
   storeName: string;
 }
 
-interface ConversationResponse {
-  ok: boolean;
-  conversation?: StoreAdvisorConversation | null;
-  error?: string;
-}
-
 // 与 lib/advisor ADVISOR_MAX_MESSAGE_LEN 一致（服务端兜底钳制，客户端仅计数展示）
 const MAX_MESSAGE_LEN = 1000;
 
-/** 待确认的用户消息（乐观展示：sending → failed 可重试；成功后被服务端会话替换） */
+/** 待确认的用户消息（乐观展示；失败标记可重发，成功后被服务端会话替换） */
 interface PendingMessage {
   content: string;
   status: "sending" | "failed";
 }
 
+/** SSE 事件（每行 data: JSON） */
+type AdvisorEvent =
+  | { type: "delta"; text: string }
+  | { type: "done"; conversation: StoreAdvisorConversation }
+  | { type: "error"; error: string };
+
 /**
- * 开店 AI 助手：所有工作台视图右下角悬浮入口，桌面右侧栏 / 手机全屏。
- * 会话按店铺持久化；打开即单次幂等 POST checkup（已有会话直接返回，空会话生成体检）；
- * 消息 Markdown 渲染（助手）+ 气泡 block/min-w-0 防 inline-flex 溢出；只给建议不修改数据。
+ * 开店 AI 助手：全视图右下角悬浮入口，桌面右侧栏 / 手机全屏。
+ * 真实流式打字（SSE delta → requestAnimationFrame 合并渲染）；reasoning 思考不展示；
+ * Markdown 渲染 + 气泡防溢出；清空用统一 ConfirmDialog（失败恢复原消息）；只给建议不修改数据。
  */
 export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) {
+  const { ConfirmDialog } = useToolsUi();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
   const [loading, setLoading] = useState(false); // 初始加载 / 体检
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<PendingMessage | null>(null);
+  const [streaming, setStreaming] = useState<string | null>(null); // null=非流式；""=分析中；非空=正文逐增
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [clearConfirm, setClearConfirm] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // 打开时单次幂等 checkup：已有会话立即返回，空会话生成体检（省一次 GET 往返）
+  // 消费 SSE 流：delta 增量经 rAF 合并渲染；done 替换为持久化会话；error 抛错由调用方处理
+  const consumeStream = useCallback(async (body: ReadableStream<Uint8Array>): Promise<void> => {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let acc = "";
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      setStreaming(acc);
+    };
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          const line = block.trim();
+          if (!line.startsWith("data:")) continue;
+          let event: AdvisorEvent;
+          try {
+            event = JSON.parse(line.slice(5).trim()) as AdvisorEvent;
+          } catch {
+            continue; // 容错：忽略无法解析的事件块
+          }
+          if (event.type === "delta") {
+            acc += event.text;
+            if (!raf) raf = requestAnimationFrame(flush);
+          } else if (event.type === "done") {
+            if (raf) cancelAnimationFrame(raf);
+            setMessages(event.conversation?.messages ?? []);
+            setPending(null);
+            setStreaming(null);
+            return;
+          } else if (event.type === "error") {
+            throw new Error(event.error || "发送失败");
+          }
+        }
+      }
+      throw new Error("连接中断，请重试");
+    } finally {
+      if (raf) cancelAnimationFrame(raf);
+      try {
+        await reader.cancel();
+      } catch {
+        /* 已释放 */
+      }
+    }
+  }, []);
+
+  // 打开时单次幂等 checkup：已有会话直接返回，空会话流式生成体检
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setStreaming("");
     try {
       const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storeId, action: "checkup" }),
       });
-      const data = (await res.json()) as ConversationResponse;
-      if (!res.ok || !data.ok) throw new Error(data.error || "加载失败");
-      setMessages(data.conversation?.messages ?? []);
+      if (!res.ok || !res.body) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "加载失败");
+      }
+      await consumeStream(res.body);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
+      setStreaming(null);
     } finally {
       setLoading(false);
     }
-  }, [storeId]);
+  }, [storeId, consumeStream]);
 
   useEffect(() => {
     if (open) void load();
   }, [open, load]);
 
+  // 流式正文变化时自动滚底
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, loading, sending, pending, error]);
+  }, [messages.length, loading, sending, pending, streaming, error]);
 
   const post = useCallback(
     async (message: string) => {
       setSending(true);
       setPending({ content: message, status: "sending" });
       setError(null);
+      setStreaming("");
       try {
         const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ storeId, message }),
         });
-        const data = (await res.json()) as ConversationResponse;
-        if (!res.ok || !data.ok) throw new Error(data.error || "发送失败");
-        setMessages(data.conversation?.messages ?? []);
-        setPending(null);
+        if (!res.ok || !res.body) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || "发送失败");
+        }
+        await consumeStream(res.body);
       } catch (e) {
         setPending({ content: message, status: "failed" });
+        setStreaming(null);
         setError(e instanceof Error ? e.message : "发送失败");
       } finally {
         setSending(false);
       }
     },
-    [storeId],
+    [storeId, consumeStream],
   );
 
   const submit = () => {
@@ -106,24 +171,36 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
 
   // 失败重试：有失败消息则重发该消息；否则重新执行加载/体检
   const retry = () => {
-    if (sending) return;
+    if (sending || loading) return;
     if (pending?.status === "failed") void post(pending.content);
     else void load();
   };
 
-  const clear = async () => {
-    if (!window.confirm("清空与开店助手的全部对话？清空后将重新生成体检报告。")) return;
+  // 清空：确认后立即清空页面 → DELETE → 流式新体检；DELETE 失败恢复原消息
+  const doClear = useCallback(async () => {
+    if (clearBusy) return;
+    setClearBusy(true);
+    setClearConfirm(false);
+    const snapshot = messages;
+    setMessages([]);
+    setPending(null);
+    setStreaming(null);
+    setError(null);
     try {
       const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor?storeId=${storeId}`, { method: "DELETE" });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error || "清空失败");
       toast("🟢 对话已清空");
-      setPending(null);
       await load();
     } catch (e) {
+      setMessages(snapshot); // 删除失败：恢复原消息
+      setStreaming(null);
+      setError(e instanceof Error ? e.message : "清空失败");
       toast(`🔴 ${e instanceof Error ? e.message : "清空失败"}`);
+    } finally {
+      setClearBusy(false);
     }
-  };
+  }, [clearBusy, messages, storeId, load]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -131,6 +208,28 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
       submit();
     }
   };
+
+  // 助手 Markdown 气泡（不用 brutal-chip：避开 inline-flex 溢出与全局等宽粗体）
+  const AssistantBubble = ({ content }: { content: string }) => (
+    <div className="max-w-[85%] min-w-0 overflow-hidden border-2 border-border bg-muted/60 px-3 py-2 shadow-[var(--shadow-sm)]">
+      <div className="prose prose-sm max-w-none break-words text-foreground [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1.5 [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:pl-5 [&_li]:my-0.5 [&_strong]:font-black [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_h1]:text-base [&_h1]:font-black [&_h2]:text-sm [&_h2]:font-black [&_h3]:text-xs [&_h3]:font-bold [&_h2,&_h3,&_h1]:my-2 [&_pre]:overflow-x-auto [&_pre]:text-xs [&_code]:text-xs [&_table]:text-xs [&_blockquote]:my-1.5 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-2 [&_blockquote]:text-muted-foreground">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a: (props) => <a {...props} className="break-all" target="_blank" rel="noreferrer" />,
+            pre: (props) => <pre {...props} className="overflow-x-auto" />,
+            table: (props) => (
+              <div className="overflow-x-auto">
+                <table {...props} />
+              </div>
+            ),
+          }}
+        >
+          {content}
+        </ReactMarkdown>
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -156,7 +255,13 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
                 <div className="text-[10px] text-muted-foreground truncate">{storeName || "我的外卖店"} · 基于当前模拟数据，仅供经营决策参考</div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <button onClick={() => void clear()} className="brutal-btn p-1 bg-card" aria-label="清空对话" title="清空对话">
+                <button
+                  onClick={() => setClearConfirm(true)}
+                  disabled={clearBusy || (messages.length === 0 && !loading)}
+                  className="brutal-btn p-1 bg-card disabled:opacity-40"
+                  aria-label="清空对话"
+                  title="清空对话"
+                >
                   <Trash2 className="w-4 h-4" />
                 </button>
                 <button onClick={() => setOpen(false)} className="brutal-btn p-1 bg-card" aria-label="关闭助手">
@@ -166,60 +271,44 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
             </div>
 
             <div ref={listRef} className="flex-1 overflow-auto px-3 py-3 space-y-2">
-              {loading && (
+              {(loading || sending) && (streaming === null || streaming === "") && (
                 <div className="flex justify-start">
                   <div className="brutal-chip bg-muted px-2.5 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> 正在体检店铺数据…
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> {loading ? "正在体检店铺数据…" : "助手正在分析…"}
                   </div>
                 </div>
               )}
               {messages.map((m) => (
                 <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                   {m.role === "user" ? (
-                    // 用户消息纯文本；block + min-w-0 覆盖 brutal-chip 的 inline-flex（防长文本横向溢出）
-                    <div className="brutal-chip bg-primary text-primary-foreground block min-w-0 max-w-[85%] px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words">
+                    <div className="max-w-[85%] min-w-0 px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words border-2 border-border bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
                       {m.content}
                     </div>
                   ) : (
-                    // 助手消息 Markdown：关键数字加粗/列表有重点；表格与代码块单独横向滚动
-                    <div className="brutal-chip bg-muted block min-w-0 max-w-[85%] px-2.5 py-1.5 prose prose-sm max-w-none overflow-hidden">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          a: (props) => <a {...props} className="break-all" target="_blank" rel="noreferrer" />,
-                          pre: (props) => <pre {...props} className="overflow-x-auto" />,
-                          table: (props) => (
-                            <div className="overflow-x-auto">
-                              <table {...props} />
-                            </div>
-                          ),
-                        }}
-                      >
-                        {m.content}
-                      </ReactMarkdown>
-                    </div>
+                    <AssistantBubble content={m.content} />
                   )}
                 </div>
               ))}
 
-              {/* 乐观用户气泡：发送中立即可见，失败保留可重试 */}
+              {/* 乐观用户气泡：发送中正常显示（不标注状态），失败才标记 */}
               {pending && (
                 <div className="flex justify-end">
-                  <div className="brutal-chip bg-primary text-primary-foreground block min-w-0 max-w-[85%] px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words opacity-80">
+                  <div className="max-w-[85%] min-w-0 px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words border-2 border-border bg-primary text-primary-foreground shadow-[var(--shadow-sm)] opacity-80">
                     {pending.content}
-                    <div className="text-[10px] font-bold mt-0.5 text-primary-foreground/70">
-                      {pending.status === "sending" ? "发送中…" : "发送失败"}
-                    </div>
+                    {pending.status === "failed" && (
+                      <div className="text-[10px] font-bold mt-0.5 text-primary-foreground/70">发送失败</div>
+                    )}
                   </div>
                 </div>
               )}
-              {sending && pending?.status === "sending" && (
+
+              {/* 流式正文（未闭合 Markdown 标记由后续 token 自动补全样式） */}
+              {streaming !== null && streaming.length > 0 && (
                 <div className="flex justify-start">
-                  <div className="brutal-chip bg-muted px-2.5 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> 助手正在分析…
-                  </div>
+                  <AssistantBubble content={streaming} />
                 </div>
               )}
+
               {error && (
                 <div className="brutal bg-orange-soft p-2.5 text-xs space-y-2">
                   <div>{error}</div>
@@ -240,7 +329,7 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
                   value={input}
                   onChange={(e) => setInput(e.target.value.slice(0, MAX_MESSAGE_LEN))}
                   onKeyDown={onKeyDown}
-                  placeholder={sending ? "等待回复…" : "问点什么（如：我最该优化什么？定价合理吗？）"}
+                  placeholder={sending || loading ? "等待回复…" : "问点什么（如：我最该优化什么？定价合理吗？）"}
                   rows={2}
                   disabled={sending || loading}
                   maxLength={MAX_MESSAGE_LEN}
@@ -262,6 +351,17 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
           </div>
         </div>
       )}
+
+      {/* 清空确认：统一 ConfirmDialog（替代 window.confirm） */}
+      <ConfirmDialog
+        open={clearConfirm}
+        onOpenChange={(next) => {
+          if (!next) setClearConfirm(false);
+        }}
+        title="清空助手对话"
+        description="将删除该店铺与开店 AI 助手的全部对话。清空后会重新生成店铺体检，确定继续？"
+        onConfirm={doClear}
+      />
     </>
   );
 }

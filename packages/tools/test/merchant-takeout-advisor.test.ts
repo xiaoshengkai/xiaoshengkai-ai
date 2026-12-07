@@ -84,6 +84,11 @@ function makeReq(body: unknown, method = "POST", url = "http://localhost/api/too
   });
 }
 
+/** 读取 SSE 响应全文（data: 行流） */
+async function sseText(res: Response): Promise<string> {
+  return res.text();
+}
+
 test("GET advisor：缺店 404；空会话返回空消息数组", async () => {
   const handlers = createAdvisorHandlers(failModel);
   const notFound = await handlers.GET(makeReq(null, "GET", "http://localhost/api/tools/merchant-takeout/advisor?storeId=not-a-uuid"));
@@ -97,36 +102,43 @@ test("GET advisor：缺店 404；空会话返回空消息数组", async () => {
   assert.equal(data.conversation, null);
 });
 
-test("POST advisor：模型失败 500 且不写半条消息", async () => {
+test("POST advisor 流式：模型失败发 error 事件（HTTP 200 SSE）且不写半条消息", async () => {
   const handlers = createAdvisorHandlers(failModel);
   const s = createStore("失败店");
 
   const checkupFail = await handlers.POST(makeReq({ storeId: s.id, action: "checkup" }));
-  assert.equal(checkupFail.status, 500);
+  assert.equal(checkupFail.status, 200);
+  assert.match(checkupFail.headers.get("content-type") || "", /text\/event-stream/);
+  const checkupBody = await sseText(checkupFail);
+  assert.match(checkupBody, /"type":"error"/, "应有 error 事件");
   const get1 = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
   assert.equal((await get1.json()).conversation, null, "体检失败不应写入任何消息");
 
   const chatFail = await handlers.POST(makeReq({ storeId: s.id, message: "你好" }));
-  assert.equal(chatFail.status, 500);
+  assert.equal(chatFail.status, 200);
+  const chatBody = await sseText(chatFail);
+  assert.match(chatBody, /"type":"error"/);
   const get2 = await handlers.GET(makeReq(null, "GET", `http://localhost/api/tools/merchant-takeout/advisor?storeId=${s.id}`));
   assert.equal((await get2.json()).conversation, null, "对话失败不应写入用户半条消息");
 });
 
-test("POST advisor：非法消息 400；checkup 幂等（非空会话不再体检）", async () => {
+test("POST advisor：非法消息仍 JSON 400；checkup 幂等（非空会话直接 done 事件）", async () => {
   const handlers = createAdvisorHandlers(failModel);
   const s = createStore("校验店");
 
   const bad = await handlers.POST(makeReq({ storeId: s.id, message: "" }));
   assert.equal(bad.status, 400);
+  assert.match(bad.headers.get("content-type") || "", /application\/json/);
 
-  // 非空会话 + checkup → 直接返回现有会话不调模型（用 failModel 验证不再触发 500）
+  // 非空会话 + checkup → SSE 立即 done（不调模型，failModel 不应触发 error）
   const { appendAdvisorExchange } = await import("../merchant-takeout/lib/advisor-store");
   appendAdvisorExchange(s.id, { assistant: "已有体检结论" });
   const again = await handlers.POST(makeReq({ storeId: s.id, action: "checkup" }));
   assert.equal(again.status, 200);
-  const data = await again.json();
-  assert.equal(data.ok, true);
-  assert.equal(data.conversation.messages.length, 1);
+  const body = await sseText(again);
+  assert.match(body, /"type":"done"/, "应直接 done 事件");
+  assert.doesNotMatch(body, /"type":"error"/, "不应触发模型");
+  assert.match(body, /已有体检结论/);
 });
 
 test("DELETE advisor：清空会话", async () => {

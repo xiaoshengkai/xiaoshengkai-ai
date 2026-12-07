@@ -187,3 +187,26 @@ test("normalizeAdvisorMarkdown：普通对话原样保留（不误伤已合法�
   const raw = "**结论**：先提价 2 元。\n\n- 分点一\n- 分点二\n";
   assert.equal(normalizeAdvisorMarkdown(raw), raw.trim());
 });
+
+test("normalizeAdvisorMarkdown：子列表内的 依据/去哪里改 也转粗体标签", () => {
+  const raw = "1. **结论**\n   - 依据：数据 ¥100\n   - 去哪里改：第1关";
+  const out = normalizeAdvisorMarkdown(raw);
+  assert.match(out, /- \*\*依据：\*\* 数据 ¥100/, "子列表依据应转粗体");
+  assert.match(out, /- \*\*去哪里改：\*\* 第1关/, "子列表去哪里改应转粗体");
+});
+
+test("normalizeAdvisorMarkdown：跨大段加粗（>60字）被拆掉", () => {
+  const longText = "这是一段非常长的加粗文字".repeat(6); // 72 字 > 60
+  const raw = `前文 **${longText}** 后文`;
+  const out = normalizeAdvisorMarkdown(raw);
+  assert.ok(!out.includes(`**${longText}**`), "超长加对应被移除");
+  assert.ok(out.includes(longText), "内容本身保留");
+});
+
+test("normalizeAdvisorMarkdown：行内多个 ** 逐行修复", () => {
+  // 行内有 3 个 **（奇数）：最后一个孤立
+  const raw = "值**¥100**和**¥200**以及**¥300";
+  const out = normalizeAdvisorMarkdown(raw);
+  assert.equal((out.match(/\*\*/g) || []).length % 2, 0, "该行必须成对");
+  assert.ok(!out.endsWith("**"), "不应以孤立 ** 结尾");
+});

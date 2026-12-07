@@ -271,13 +271,6 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
             </div>
 
             <div ref={listRef} className="flex-1 overflow-auto px-3 py-3 space-y-2">
-              {(loading || sending) && (streaming === null || streaming === "") && (
-                <div className="flex justify-start">
-                  <div className="brutal-chip bg-muted px-2.5 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> {loading ? "正在体检店铺数据…" : "助手正在分析…"}
-                  </div>
-                </div>
-              )}
               {messages.map((m) => (
                 <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                   {m.role === "user" ? (
@@ -298,6 +291,15 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
                     {pending.status === "failed" && (
                       <div className="text-[10px] font-bold mt-0.5 text-primary-foreground/70">发送失败</div>
                     )}
+                  </div>
+                </div>
+              )}
+
+              {/* 分析指示器：在用户消息/流式气泡之后（不在最顶部） */}
+              {(loading || sending) && (streaming === null || streaming === "") && (
+                <div className="flex justify-start">
+                  <div className="brutal-chip bg-muted px-2.5 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> {loading ? "正在体检店铺数据…" : "助手正在分析…"}
                   </div>
                 </div>
               )}

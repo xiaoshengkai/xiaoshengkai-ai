@@ -147,28 +147,53 @@ export async function* streamAdvisorText(
 
 /**
  * 规范化顾问输出的 Markdown（确定性，不调模型）：
- * 1. 体检编号行未加粗的自动包 **；「依据：/去哪里改：」转子列表粗体标签。
- * 2. ** 成对校验：奇数时删除最后一个孤立标记（真实样本：模型漏配对时 ReactMarkdown 会把 ** 当普通字符显示）。
+ * 1. 体检编号行未加粗的自动包 **；「依据：/去哪里改：」转子列表粗体标签（含已为子列表行的）。
+ * 2. ** 逐行成对校验：行内奇数时删除最后一个孤立标记；跨大段加粗（>60 字）拆掉不合理的配对。
  * 流式过程中可能短暂出现未闭合标记；完成后用规范化结果落盘并替换前端。
  */
 export function normalizeAdvisorMarkdown(text: string): string {
   const lines = text.trim().split("\n").map((line) => {
-    const trimmed = line.trim();
-    // 「依据：/去哪里改：」→ 子列表粗体标签（已是列表行的跳过）
-    const label = trimmed.match(/^(\u4f9d\u636e|\u53bb\u54ea\u91cc\u6539)[\uff1a:]\s*(.+)$/);
-    if (label && !trimmed.startsWith("-")) {
+    let trimmed = line.trim();
+
+    // 「依据：/去哪里改：」→ 子列表粗体标签（处理顶层和已为子列表两种情况）
+    const label = trimmed.match(/^(?:-\s+)?(\u4f9d\u636e|\u53bb\u54ea\u91cc\u6539)[\uff1a:]\s*(.+)$/);
+    if (label && !trimmed.includes("**" + label[1])) {
       return `- **${label[1]}\uff1a** ${label[2].trim()}`;
     }
+
     // 编号结论行未加粗的自动加粗（已加粗的跳过）
     const numbered = trimmed.match(/^(\d{1,2})[.\u3001]\s*(.+)$/);
-    if (numbered && !numbered[2].startsWith("**") && !trimmed.startsWith("-") && !numbered[2].endsWith("**")) {
+    if (numbered && !numbered[2].startsWith("**") && !numbered[2].endsWith("**")) {
       return `${numbered[1]}. **${numbered[2]}**`;
     }
+
     return line;
   });
   let out = lines.join("\n");
-  const count = (out.match(/\*\*/g) || []).length;
-  if (count % 2 === 1) {
+
+  // 逐行修复 ** 配对问题
+  out = out
+    .split("\n")
+    .map((line) => {
+      const stars = (line.match(/\*\*/g) || []).length;
+      if (stars === 0) return line;
+
+      // 行内奇数：删最后一个孤立 **
+      if (stars % 2 === 1) {
+        const idx = line.lastIndexOf("**");
+        line = line.slice(0, idx) + line.slice(idx + 2);
+      }
+
+      // 跨大段加粗（单对 > 60 字）拆掉：**很长的文字...** → 直接去掉标记
+      // ponytail: 60 字足够覆盖正常金额/百分比加粗，跨大段是模型误配
+      line = line.replace(/\*\*([^*]{61,})\*\*/g, (_m, content: string) => content);
+      return line;
+    })
+    .join("\n");
+
+  // 全文兜底：仍有奇数时删最后一个（跨行情况）
+  const finalCount = (out.match(/\*\*/g) || []).length;
+  if (finalCount % 2 === 1) {
     const idx = out.lastIndexOf("**");
     out = out.slice(0, idx) + out.slice(idx + 2);
   }

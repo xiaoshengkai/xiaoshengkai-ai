@@ -7,7 +7,7 @@ import { NextRequest } from "next/server";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
 import { simpleProduct } from "./fixtures";
 import { analyzeMarket } from "../merchant-takeout/lib/market-menu";
-import { parseMenuProposalJson, medianPackagingFee } from "../merchant-takeout/lib/menu-proposal";
+import { parseMenuProposalJson, medianPackagingFee, parseMenuRenameJson } from "../merchant-takeout/lib/menu-proposal";
 import { createMenuProposalHandlers } from "../merchant-takeout/server/menu-proposal";
 
 // 隔离真实店铺数据（先设 env 再动态 import，与 store 测试同套路）
@@ -201,4 +201,98 @@ test("POST menu-proposal：模型失败降级为稳定错误", async () => {
   const data = await res.json();
   assert.equal(data.ok, false);
   assert.equal(typeof data.error, "string");
+});
+
+// ── AI 名称优化 ──
+
+function storeWithGroups(): MerchantStore {
+  const s = createStore("改名店");
+  const p1 = simpleProduct(s, "p1", "套餐1", 30, 5, 0, 1, 2);
+  const p2 = simpleProduct(s, "p2", "薯条", 10, 2, 0, 0.5, 1);
+  p1.optionGroups = [
+    {
+      id: "g1",
+      name: "小食任选",
+      selectCount: 2,
+      options: [
+        { id: "o1", name: "薯条中份", recipe: [{ materialId: "p1-ing", quantity: 1 }] },
+        { id: "o2", name: "鸡米花", recipe: [{ materialId: "p1-ing", quantity: 1 }] },
+      ],
+    },
+  ];
+  s.products = [p1, p2];
+  return writeStore(s);
+}
+
+function renameJson(products: unknown[]): string {
+  return JSON.stringify({ products });
+}
+
+test("parseMenuRenameJson：合法提案扁平返回，含旧名/新名", () => {
+  const s = storeWithGroups();
+  const json = renameJson([
+    {
+      productId: "p1",
+      name: "黄金脆骨双拼",
+      optionGroups: [{ optionGroupId: "g1", name: "人气小食任选", options: [{ id: "o1", name: "黄金脆薯" }] }],
+    },
+  ]);
+  const r = parseMenuRenameJson(json, s)!;
+  assert.ok(r);
+  assert.equal(r.renames.length, 3);
+  assert.deepEqual(r.renames[0], { id: "p1", oldName: "套餐1", newName: "黄金脆骨双拼" });
+  assert.deepEqual(r.renames[1], { id: "g1", oldName: "小食任选", newName: "人气小食任选" });
+  assert.deepEqual(r.renames[2], { id: "o1", oldName: "薯条中份", newName: "黄金脆薯" });
+});
+
+test("parseMenuRenameJson：无效 id / 空名 / 同名 过滤并说明", () => {
+  const s = storeWithGroups();
+  const json = renameJson([
+    { productId: "不存在", name: "幽灵" },
+    { productId: "p1", name: "  " },
+    { productId: "p2", name: "薯条" },
+    {
+      productId: "p1",
+      name: "新名",
+      optionGroups: [{ optionGroupId: "不存在", name: "x", options: [{ id: "不存在", name: "y" }] }],
+    },
+  ]);
+  const r = parseMenuRenameJson(json, s)!;
+  assert.equal(r.renames.length, 1, "只有 p1 → 新名 有效");
+  assert.equal(r.renames[0].newName, "新名");
+  assert.ok(r.notes.some((n) => n.includes("id 无效")));
+});
+
+test("parseMenuRenameJson：商品新名重复或撞其他商品现名被拒", () => {
+  const s = storeWithGroups();
+  // 两个商品改成同一个新名 → 后者被拒
+  const dup = parseMenuRenameJson(renameJson([
+    { productId: "p1", name: "双拼招牌" },
+    { productId: "p2", name: "双拼招牌" },
+  ]), s)!;
+  assert.equal(dup.renames.length, 1);
+  assert.equal(dup.renames[0].id, "p1");
+  assert.ok(dup.notes.some((n) => n.includes("重名")));
+
+  // p2 改成 p1 的现名「套餐1」→ 撞未改名商品现名被拒
+  const collide = parseMenuRenameJson(renameJson([{ productId: "p2", name: "套餐1" }]), s)!;
+  assert.equal(collide.renames.length, 0);
+  assert.ok(collide.notes.some((n) => n.includes("重名")));
+});
+
+test("parseMenuRenameJson：非 JSON 返回 null", () => {
+  assert.equal(parseMenuRenameJson("不会输出", storeWithGroups()), null);
+});
+
+test("POST rename：无商品 400；模型失败 500 稳定错误", async () => {
+  const handlers = createMenuProposalHandlers(failModel);
+  const empty = createStore("空店");
+  const noProducts = await handlers.POST(makePostReq({ storeId: empty.id, action: "rename" }));
+  assert.equal(noProducts.status, 400);
+
+  const s = storeWithGroups();
+  const fail = await handlers.POST(makePostReq({ storeId: s.id, action: "rename" }));
+  assert.equal(fail.status, 500);
+  const data = await fail.json();
+  assert.equal(data.ok, false);
 });

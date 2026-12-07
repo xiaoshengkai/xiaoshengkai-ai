@@ -91,6 +91,7 @@ function LevelBody({
         <div className="space-y-4">
           <MaterialEditor materials={store.materials} products={store.products} onChange={(materials) => set({ materials })} />
           <ProductEditor
+            storeId={store.id}
             materials={store.materials}
             products={store.products}
             baskets={store.baskets}

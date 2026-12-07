@@ -272,3 +272,175 @@ export async function generateMenuProposal(
   }
   return parsed;
 }
+
+// ── AI 名称优化（只改名称：商品 / 选项组 / 选项；按稳定 id 定位，不动价格配方引用） ──
+
+/** 一条改名提案：id 为商品/选项组/选项的稳定 id */
+export interface RenameTarget {
+  id: string;
+  oldName: string;
+  newName: string;
+}
+
+export interface MenuRenameResult {
+  renames: RenameTarget[];
+  notes: string[]; // 被过滤项与原因
+}
+
+const renameOptionItemSchema = z.object({ id: z.string(), name: z.string() });
+const renameGroupSchema = z.object({
+  optionGroupId: z.string(),
+  name: z.string().optional(),
+  options: z.array(renameOptionItemSchema).optional(),
+});
+const renameProductSchema = z.object({
+  productId: z.string(),
+  name: z.string().optional(),
+  optionGroups: z.array(renameGroupSchema).optional(),
+});
+const renameJsonSchema = z.object({
+  products: z.array(renameProductSchema).optional(),
+});
+
+/**
+ * 解析并过滤 AI 改名输出。返回 null = 非 JSON；否则返回合法提案与过滤说明。
+ * 规则：id 必须存在；新名非空且与现名不同；商品级新名互不重复、也不得与其他未改名商品重名。
+ */
+export function parseMenuRenameJson(text: string, store: MerchantStore): MenuRenameResult | null {
+  let jsonText = text.trim();
+  const fence = jsonText.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fence) jsonText = fence[1].trim();
+  else {
+    const s = jsonText.indexOf("{");
+    const e = jsonText.lastIndexOf("}");
+    if (s === -1 || e <= s) return null;
+    jsonText = jsonText.slice(s, e + 1);
+  }
+
+  let parsed: z.infer<typeof renameJsonSchema>;
+  try {
+    parsed = renameJsonSchema.parse(JSON.parse(jsonText));
+  } catch {
+    return null;
+  }
+
+  const notes: string[] = [];
+  const renames: RenameTarget[] = [];
+  const productMap = new Map(store.products.map((p) => [p.id, p]));
+  // 商品级名称唯一性：以「未改名商品现名 + 已采纳的新名」为占用集合
+  const takenProductNames = new Set(store.products.map((p) => (p.name || "").trim()).filter(Boolean));
+
+  const push = (id: string, oldName: string, rawName: unknown, kind: string): boolean => {
+    const newName = typeof rawName === "string" ? rawName.trim() : "";
+    if (!newName) return false; // 空名静默忽略（AI 约定同名项可省略）
+    if (newName === (oldName || "").trim()) return false; // 与现名相同 = 无操作
+    renames.push({ id, oldName: (oldName || "").trim(), newName });
+    return true;
+  };
+
+  for (const rp of parsed.products ?? []) {
+    const product = productMap.get(rp.productId);
+    if (!product) {
+      notes.push(`一条商品改名提案的 id 无效（${rp.productId}），已忽略`);
+      continue;
+    }
+    if (push(product.id, product.name, rp.name, "商品")) {
+      const taken = renames[renames.length - 1].newName;
+      if (takenProductNames.has(taken)) {
+        // 与其他商品现名冲突（也可能撞上自己，但同名已被过滤）
+        renames.pop();
+        notes.push(`商品「${product.name || "未命名"}」的新名「${taken}」与其他商品重名，已忽略`);
+      } else {
+        takenProductNames.add(taken);
+      }
+    }
+
+    const groupMap = new Map((product.optionGroups ?? []).map((g) => [g.id, g]));
+    for (const rg of rp.optionGroups ?? []) {
+      const group = groupMap.get(rg.optionGroupId);
+      if (!group) {
+        notes.push(`一条选项组改名提案的 id 无效，已忽略`);
+        continue;
+      }
+      push(group.id, group.name, rg.name, "选项组");
+      const optionMap = new Map(group.options.map((o) => [o.id, o]));
+      for (const ro of rg.options ?? []) {
+        const option = optionMap.get(ro.id);
+        if (!option) {
+          notes.push(`一条选项改名提案的 id 无效，已忽略`);
+          continue;
+        }
+        push(option.id, option.name, ro.name, "选项");
+      }
+    }
+  }
+
+  return { renames, notes };
+}
+
+function buildRenamePrompt(store: MerchantStore): string {
+  const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
+  const a = store.profile.audience;
+  const matName = (id: string) => store.materials.find((m) => m.id === id)?.name ?? "";
+  const hotNames = (loc?.competitorList ?? [])
+    .flatMap((c) => (c.hotProducts ?? []).map((h) => h.name))
+    .filter(Boolean)
+    .slice(0, 15)
+    .join("、");
+  const menu = store.products
+    .map((p) => {
+      const parts = [
+        `商品 id=${p.id}｜现名「${p.name || "未命名"}」｜售价${p.price}｜用料：${p.recipe.map((r) => matName(r.materialId)).join("、") || "无"}`,
+        ...(p.optionGroups ?? []).map(
+          (g) =>
+            `  选项组 id=${g.id}｜现名「${g.name || "未命名"}」｜任选${g.selectCount}｜` +
+            g.options.map((o) => `选项 id=${o.id}「${o.name || "未命名"}」（用料：${o.recipe.map((r) => matName(r.materialId)).join("、") || "无"}）`).join("；"),
+        ),
+      ];
+      return parts.join("\n");
+    })
+    .join("\n");
+
+  return `你是外卖菜单命名助手。为下列菜单的商品、选项组、选项各提出一个更好的名称。只输出 JSON。
+
+必须遵守：
+1. 保留真实核心食材/特征，顾客一眼看懂卖什么；不夸大不编造，禁用「招牌/第一/爆款/手工/进口/零添加」等无法证明的词。
+2. 商品名 6~16 个中文字符；选项组/选项名 2~10 字，简短明确。
+3. 只改名称，不得建议改价、配方或选项数量。
+4. 每项只给 1 个推荐名称；不需要改的项直接省略。
+5. 商品新名之间不得重复，也不得与未列出的现有商品重名。
+6. 竞店热销名只用于理解当地表达习惯，禁止照抄。
+
+JSON 结构：
+{"products":[
+  {"productId":"商品id","name":"新名",
+   "optionGroups":[
+     {"optionGroupId":"组id","name":"新名",
+      "options":[{"id":"选项id","name":"新名"}]}
+   ]}
+]}
+
+店铺数据：
+品类「${store.profile.category || "未填"}」
+客群构成：大学生 ${a?.students ?? 0}% / 上班族 ${a?.workers ?? 0}% / 居民 ${a?.residents ?? 0}% / 商圈客流 ${a?.shoppers ?? 0}% / 其他 ${a?.other ?? 0}%
+竞店热销名参考：${hotNames || "（无）"}
+菜单（含完整 id，id 必须原样引用）：
+${menu}`;
+}
+
+/** 生成改名提案（不落盘）。模型失败抛错由 handler 兜底。 */
+export async function generateMenuRename(
+  store: MerchantStore,
+  getWorkflowModel: GetWorkflowModel,
+): Promise<MenuRenameResult> {
+  const { generateText } = await import("ai");
+  const { text } = await generateText({
+    model: getWorkflowModel("flash"),
+    prompt: buildRenamePrompt(store),
+  });
+  const parsed = parseMenuRenameJson(text, store);
+  if (!parsed) {
+    return { renames: [], notes: ["AI 返回无法解析，请重试"] };
+  }
+  return parsed;
+}

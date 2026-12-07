@@ -1,13 +1,15 @@
 /**
  * POST /api/tools/merchant-takeout/menu-proposal
  * 依据竞店热销价格数据 + 现有物料生成菜单提案（只返回提案，不落盘；采用由客户端调 applyMenuProposal + PUT）。
- * Body: { storeId, count } → { ok, market, proposals, suggestedShare, notes }
- * 缺店 404；无食材 400；count 钳 1~10 默认 5；模型失败 500 稳定中文错误。
+ * Body: { storeId, count }              → 生成菜单提案
+ * Body: { storeId, action: "rename" }   → AI 名称优化提案（商品/选项组/选项，只返回不落盘）
+ * 返回 { ok, market, proposals, suggestedShare, notes } 或 { ok, renames, notes }。
+ * 缺店 404；改名无商品 400 / 生成无食材 400；count 钳 1~10 默认 5；模型失败 500 稳定中文错误。
  */
 import { NextRequest, NextResponse } from "next/server";
 import { readStore } from "../lib/store";
 import { analyzeMarket } from "../lib/market-menu";
-import { generateMenuProposal } from "../lib/menu-proposal";
+import { generateMenuProposal, generateMenuRename } from "../lib/menu-proposal";
 import type { GetWorkflowModel } from "../lib/model";
 
 export function createMenuProposalHandlers(getWorkflowModel: GetWorkflowModel) {
@@ -18,6 +20,20 @@ export function createMenuProposalHandlers(getWorkflowModel: GetWorkflowModel) {
         const storeId = String(body?.storeId || "");
         const store = readStore(storeId);
         if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
+
+        // AI 名称优化：只改名称，不需要食材库，但需要已有商品
+        if (body?.action === "rename") {
+          if ((store.products ?? []).length === 0) {
+            return NextResponse.json({ ok: false, error: "还没有商品，无法优化名称" }, { status: 400 });
+          }
+          try {
+            const result = await generateMenuRename(store, getWorkflowModel);
+            return NextResponse.json({ ok: true, renames: result.renames, notes: result.notes });
+          } catch (e) {
+            console.error("[merchant-takeout] menu-rename 生成失败", e);
+            return NextResponse.json({ ok: false, error: "AI 名称优化失败，请稍后重试" }, { status: 500 });
+          }
+        }
 
         const hasIngredient = (store.materials ?? []).some((m) => m.kind === "ingredient");
         if (!hasIngredient) {

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2, AlertTriangle, Layers } from "lucide-react";
+import { Plus, Trash2, AlertTriangle, Layers, ChevronDown, ChevronRight, Sparkles, Loader2, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+import { BASE } from "../../../client/base";
 import type { ProductOption, ProductOptionGroup, ProductRecipeItem, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
 import { basketsUsingProduct, calculateProductCost, validateProductRecipe, inferProductKind } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
@@ -11,6 +13,19 @@ const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
+
+interface RenameTargetDto {
+  id: string;
+  oldName: string;
+  newName: string;
+}
+
+interface RenameResponse {
+  ok: boolean;
+  renames?: RenameTargetDto[];
+  notes?: string[];
+  error?: string;
+}
 
 const emptyProduct = (): StoreProduct => ({
   id: uid(),
@@ -36,22 +51,40 @@ const emptyOption = (): ProductOption => ({
 });
 
 interface ProductEditorProps {
+  storeId: string;
   materials: StoreMaterial[];
   products: StoreProduct[];
   baskets: StoreBasket[];
   onChange: (products: StoreProduct[]) => void;
 }
 
-/** 菜单商品 + 物料配方（成本派生，类型自动判断）+ 任选选项组；被购物篮引用的商品禁止删除 */
-export default function ProductEditor({ materials, products, baskets, onChange }: ProductEditorProps) {
+/** 菜单商品 + 物料配方（成本派生，类型自动判断）+ 任选选项组 + AI 名称优化；默认收起、点摘要展开 */
+export default function ProductEditor({ storeId, materials, products, baskets, onChange }: ProductEditorProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [renames, setRenames] = useState<RenameTargetDto[] | null>(null);
+  const [selectedRenames, setSelectedRenames] = useState<Set<string>>(new Set());
+  const [renaming, setRenaming] = useState(false);
+
+  const toggleExpanded = (id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const expandAll = () => setExpanded(new Set(products.map((p) => p.id)));
+  const collapseAll = () => setExpanded(new Set());
 
   const patch = (id: string, p: Partial<StoreProduct>) =>
     onChange(products.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   const add = () => {
     setDeleteError(null);
-    onChange([...products, emptyProduct()]);
+    const p = emptyProduct();
+    setExpanded((prev) => new Set([...prev, p.id])); // 新增自动展开
+    onChange([...products, p]);
   };
 
   const remove = (id: string) => {
@@ -106,6 +139,55 @@ export default function ProductEditor({ materials, products, baskets, onChange }
     patchGroup(productId, groupId, { options: group.options.filter((o) => o.id !== optionId) });
   };
 
+  // ── AI 名称优化：提案只改名称（按稳定 id 定位），勾选后一次性覆盖 ──
+  const fetchRenames = async () => {
+    setRenaming(true);
+    try {
+      const res = await fetch(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storeId, action: "rename" }),
+      });
+      const data = (await res.json()) as RenameResponse;
+      if (!res.ok || !data.ok) throw new Error(data.error || "生成失败");
+      setRenames(data.renames ?? []);
+      setSelectedRenames(new Set());
+      if ((data.renames ?? []).length === 0) toast("⚠️ 没有可用的改名提案");
+    } catch (e) {
+      toast(`🔴 ${e instanceof Error ? e.message : "生成失败"}`);
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const toggleRename = (id: string) => {
+    setSelectedRenames((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const applyRenames = () => {
+    if (!renames) return;
+    const byId = new Map(renames.filter((r) => selectedRenames.has(r.id)).map((r) => [r.id, r.newName]));
+    if (byId.size === 0) return;
+    const next = products.map((p) => ({
+      ...p,
+      name: byId.get(p.id) ?? p.name,
+      optionGroups: (p.optionGroups ?? []).map((g) => ({
+        ...g,
+        name: byId.get(g.id) ?? g.name,
+        options: g.options.map((o) => ({ ...o, name: byId.get(o.id) ?? o.name })),
+      })),
+    }));
+    onChange(next);
+    toast(`🟢 已覆盖 ${byId.size} 个名称`);
+    setRenames(null);
+    setSelectedRenames(new Set());
+  };
+
   return (
     <div className="brutal bg-card p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -115,11 +197,39 @@ export default function ProductEditor({ materials, products, baskets, onChange }
             成本由配方自动计算：修改物料价格，全部菜单同步更新；2 种以上食材或有任选选项即套餐
           </p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          {products.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={expandAll}
+                className="brutal-btn px-2 py-1.5 text-xs font-bold bg-card text-foreground"
+              >
+                全部展开
+              </button>
+              <button
+                type="button"
+                onClick={collapseAll}
+                className="brutal-btn px-2 py-1.5 text-xs font-bold bg-card text-foreground"
+              >
+                全部收起
+              </button>
+            </>
+          )}
+          {products.length > 0 && (
+            <button
+              type="button"
+              onClick={fetchRenames}
+              disabled={renaming}
+              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white disabled:opacity-50"
+            >
+              {renaming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} AI 优化名称
+            </button>
+          )}
           <button
             type="button"
             onClick={add}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
+            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground"
           >
             <Plus className="w-3.5 h-3.5" /> 添加商品
           </button>
@@ -127,6 +237,66 @@ export default function ProductEditor({ materials, products, baskets, onChange }
       </div>
 
       {deleteError && <div className="brutal bg-orange-soft p-2 text-xs text-foreground">{deleteError}</div>}
+
+      {/* AI 名称提案：勾选后覆盖（只改名称，不动价格/配方/引用） */}
+      {renames && (
+        <div className="brutal bg-yellow-soft/50 p-2.5 space-y-1.5">
+          <div className="text-[11px] font-bold text-foreground">AI 名称提案（勾选后覆盖，只改名称）</div>
+          {renames.length === 0 && <div className="text-[11px] text-muted-foreground">没有可用提案</div>}
+          {products.map((p) => {
+            const pTarget = renames.find((r) => r.id === p.id);
+            const groupTargets = (p.optionGroups ?? [])
+              .map((g) => ({ g, t: renames.find((r) => r.id === g.id) }))
+              .filter((x) => x.t);
+            const optionTargets = (p.optionGroups ?? []).flatMap((g) =>
+              g.options.map((o) => ({ o, g, t: renames.find((r) => r.id === o.id) })).filter((x) => x.t),
+            );
+            if (!pTarget && groupTargets.length === 0 && optionTargets.length === 0) return null;
+            return (
+              <div key={p.id} className="bg-card border-2 border-border p-1.5 space-y-0.5">
+                {pTarget && (
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                    <input type="checkbox" checked={selectedRenames.has(p.id)} onChange={() => toggleRename(p.id)} className="accent-foreground" />
+                    <span className="text-muted-foreground">商品</span>
+                    <span className="font-bold text-foreground truncate">{pTarget.oldName || "未命名"} → {pTarget.newName}</span>
+                  </label>
+                )}
+                {groupTargets.map(({ g, t }) => (
+                  <label key={g.id} className="flex items-center gap-1.5 text-[11px] cursor-pointer pl-4">
+                    <input type="checkbox" checked={selectedRenames.has(g.id)} onChange={() => toggleRename(g.id)} className="accent-foreground" />
+                    <span className="text-muted-foreground">选项组</span>
+                    <span className="text-foreground truncate">{t!.oldName} → {t!.newName}</span>
+                  </label>
+                ))}
+                {optionTargets.map(({ o, t }) => (
+                  <label key={o.id} className="flex items-center gap-1.5 text-[11px] cursor-pointer pl-8">
+                    <input type="checkbox" checked={selectedRenames.has(o.id)} onChange={() => toggleRename(o.id)} className="accent-foreground" />
+                    <span className="text-muted-foreground">选项</span>
+                    <span className="text-foreground truncate">{t!.oldName} → {t!.newName}</span>
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+          <div className="flex gap-2 justify-end pt-0.5">
+            <button
+              type="button"
+              onClick={() => { setRenames(null); setSelectedRenames(new Set()); }}
+              className="brutal-btn px-3 py-1 text-xs font-bold bg-card text-foreground"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={applyRenames}
+              disabled={selectedRenames.size === 0}
+              className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold bg-primary text-primary-foreground disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" /> 覆盖所选（{selectedRenames.size}）
+            </button>
+          </div>
+        </div>
+      )}
 
       {materials.length === 0 && products.length === 0 && (
         <div className="brutal bg-muted/40 p-3 text-xs text-muted-foreground">
@@ -149,6 +319,36 @@ export default function ProductEditor({ materials, products, baskets, onChange }
             const kind = inferProductKind(p, materials);
             return (
               <li key={p.id} className="brutal bg-card p-2.5 space-y-2">
+                {/* 摘要行：默认收起只显示一行，点击展开编辑 */}
+                <button
+                  type="button"
+                  onClick={() => toggleExpanded(p.id)}
+                  className="w-full flex items-center gap-2 text-left"
+                  aria-expanded={expanded.has(p.id)}
+                  aria-label={`展开或收起 ${p.name || "未命名商品"}`}
+                >
+                  {expanded.has(p.id) ? (
+                    <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                  )}
+                  <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${kind === "combo" ? "bg-blue-soft" : "bg-lime-soft"}`}>
+                    {kind === "combo" ? "套餐" : "单品"}
+                  </span>
+                  <span className="flex-1 min-w-0 text-sm font-bold text-foreground truncate">
+                    {p.name || "未命名商品"}
+                  </span>
+                  <span className="text-[11px] font-mono text-foreground shrink-0">售价 {formatMoney(p.price)}</span>
+                  <span className="text-[11px] font-mono text-muted-foreground shrink-0 hidden sm:inline">成本 {formatMoney(cost.totalCost)}</span>
+                  {validation.valid ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-lime shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 text-orange shrink-0" />
+                  )}
+                </button>
+
+                {expanded.has(p.id) && (
+                  <>
                 <div className="flex items-center gap-2">
                   <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${kind === "combo" ? "bg-blue-soft" : "bg-lime-soft"}`}>
                     {kind === "combo" ? "套餐" : "单品"}
@@ -433,6 +633,8 @@ export default function ProductEditor({ materials, products, baskets, onChange }
                     <span className="font-bold text-foreground">{formatMoney(cost.totalCost)}</span>
                   </div>
                 </div>
+                  </>
+                )}
               </li>
             );
           })}

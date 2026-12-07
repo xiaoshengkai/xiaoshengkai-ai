@@ -145,11 +145,20 @@ function AnnualPLCard({ pl }: { pl: AnnualPLSummary }) {
       {/* 固定成本明细 */}
       <details className="brutal bg-muted/20 p-2">
         <summary className="cursor-pointer text-[11px] font-bold text-muted-foreground">月固定成本明细</summary>
-        <div className="text-xs font-mono mt-1.5 space-y-0.5 text-muted-foreground">
-          <div className="flex justify-between"><span>房租</span><span>{money(pl.fixedCost / 12 * 0.74)}</span></div>
-          <div className="flex justify-between"><span>水电气</span><span>{money(pl.fixedCost / 12 * 0.24)}</span></div>
-          <div className="flex justify-between"><span>其他（网络等）</span><span>{money(pl.fixedCost / 12 * 0.02)}</span></div>
-          <div className="flex justify-between font-bold text-foreground"><span>月合计</span><span>{money(pl.fixedCost / 12)}</span></div>
+        <div className="mt-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono text-muted-foreground">
+            <span>房租</span>
+            <span>{money(pl.fixedCost / 12 * 0.74)}</span>
+            <span className="mx-0.5">｜</span>
+            <span>水电气</span>
+            <span>{money(pl.fixedCost / 12 * 0.24)}</span>
+            <span className="mx-0.5">｜</span>
+            <span>其他（网络等）</span>
+            <span>{money(pl.fixedCost / 12 * 0.02)}</span>
+            <span className="mx-0.5">｜</span>
+            <span className="font-bold text-foreground">月合计</span>
+            <span className="font-bold text-foreground">{money(pl.fixedCost / 12)}</span>
+          </div>
         </div>
       </details>
     </div>

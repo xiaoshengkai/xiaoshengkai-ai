@@ -73,7 +73,7 @@ export default function NumberField({
       }}
       placeholder={placeholder ?? "0"}
       aria-label={ariaLabel}
-      className={`w-full px-2 py-1.5 text-sm font-mono border-2 border-border bg-card ${className ?? ""}`}
+      className={`px-2 py-1.5 text-sm font-mono border-2 border-border bg-card ${className ?? "w-full"}`}
     />
   );
 }

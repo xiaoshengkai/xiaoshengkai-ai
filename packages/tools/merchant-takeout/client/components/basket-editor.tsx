@@ -182,39 +182,32 @@ export default function BasketEditor({ baskets, products, materials, platformRul
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{s.error}，补齐配方后显示单笔金额</span>
                   </div>
-                ) : s.r ? (
-                  <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5 max-w-xs">
-                    <div className="flex justify-between">
+                 ) : s.r ? (
+                  <div className="border-t-2 border-border pt-1.5">
+                    <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono">
                       <span className="text-muted-foreground">商品原价</span>
                       <span>{fmt(s.r.grossProduct)}</span>
-                    </div>
-                    <div className="flex justify-between">
+                      <span className="text-muted-foreground mx-0.5">｜</span>
                       <span className="text-muted-foreground">活动优惠</span>
                       <span>-{fmt(s.r.totalDiscount)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">顾客包装费</span>
+                      <span className="text-muted-foreground mx-0.5">｜</span>
+                      <span className="text-muted-foreground">包装费</span>
                       <span>{fmt(s.r.packagingIncome)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">顾客配送费</span>
+                      <span className="text-muted-foreground mx-0.5">｜</span>
+                      <span className="text-muted-foreground">配送费</span>
                       <span>{fmt(s.r.deliveryIncome)}</span>
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span>顾客实际支付</span>
-                      <span className="text-primary">{fmt(s.r.customerPayment)}</span>
-                    </div>
-                    <div className="flex justify-between">
+                      <span className="text-muted-foreground mx-0.5">｜</span>
+                      <span className="font-bold text-foreground">顾客实付</span>
+                      <span className="font-bold text-primary">{fmt(s.r.customerPayment)}</span>
+                      <span className="text-muted-foreground mx-0.5">｜</span>
                       <span className="text-muted-foreground">商家结算</span>
                       <span>{fmt(s.r.settlement)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">成本（食材+损耗+包装）</span>
+                      <span className="text-muted-foreground mx-0.5">｜</span>
+                      <span className="text-muted-foreground">成本</span>
                       <span>{fmt(s.r.foodCost + s.r.lossCost + s.r.packagingCost)}</span>
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span>单笔贡献利润</span>
-                      <span>{fmt(s.r.contribution)}</span>
+                      <span className="text-muted-foreground mx-0.5">｜</span>
+                      <span className="font-bold text-foreground">贡献利润</span>
+                      <span className="font-bold text-foreground">{fmt(s.r.contribution)}</span>
                     </div>
                   </div>
                 ) : null}
@@ -234,11 +227,13 @@ export default function BasketEditor({ baskets, products, materials, platformRul
       </button>
 
       {baskets.length > 0 && (
-        <div className="brutal bg-muted/40 p-3 text-xs font-mono flex items-center justify-between max-w-xs">
-          <span className="text-muted-foreground">订单占比合计</span>
-          <span className={Math.abs(shareDiff) > 1e-9 ? "text-orange font-bold" : "text-lime font-bold"}>
-            {shareSum.toFixed(1)}%{Math.abs(shareDiff) > 1e-9 ? `（差额 ${shareDiff > 0 ? "+" : ""}${shareDiff.toFixed(1)}%）` : " ✓"}
-          </span>
+        <div className="brutal bg-muted/40 p-3 text-xs font-mono">
+          <div className="flex flex-wrap items-baseline gap-x-1">
+            <span className="text-muted-foreground">订单占比合计</span>
+            <span className={Math.abs(shareDiff) > 1e-9 ? "text-orange font-bold" : "text-lime font-bold"}>
+              {shareSum.toFixed(1)}%{Math.abs(shareDiff) > 1e-9 ? `（差额 ${shareDiff > 0 ? "+" : ""}${shareDiff.toFixed(1)}%）` : " ✓"}
+            </span>
+          </div>
         </div>
       )}
 

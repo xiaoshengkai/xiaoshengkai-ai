@@ -198,12 +198,11 @@ export default function StaffEditor({ staffing, onChange }: StaffEditorProps) {
                     </button>
                   </div>
 
-                  <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
-                    <div className="flex justify-between">
+                  <div className="border-t-2 border-border pt-1.5">
+                    <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono">
                       <span className="text-muted-foreground">此档累计新增人数</span>
                       <span>{memberCount} 人</span>
-                    </div>
-                    <div className="flex justify-between">
+                      <span className="text-muted-foreground mx-0.5">｜</span>
                       <span className="text-muted-foreground">此档总人工成本</span>
                       <span>{formatMoney(tierCost)}</span>
                     </div>

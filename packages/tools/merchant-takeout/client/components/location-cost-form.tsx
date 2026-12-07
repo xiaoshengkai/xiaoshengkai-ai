@@ -185,16 +185,28 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
       </div>
 
       {/* 月度成本合计 */}
-      <div className="brutal bg-muted/40 p-3 text-xs space-y-1 font-mono">
-        <div className="flex justify-between"><span>月租金（年租金/12）</span><span>{fmt(monthlyRent)}</span></div>
-        <div className="flex justify-between"><span>月水费</span><span>{fmt(monthlyWater)}</span></div>
-        <div className="flex justify-between"><span>月电费</span><span>{fmt(monthlyElectricity)}</span></div>
-        <div className="flex justify-between"><span>月燃气费</span><span>{fmt(monthlyGas)}</span></div>
-        <div className="flex justify-between"><span>水电燃气月合计</span><span>{fmt(utilities)}</span></div>
-        <div className="flex justify-between"><span>月物业费</span><span>{fmt(c.propertyFee)}</span></div>
-        <div className="flex justify-between border-t-2 border-border pt-1 font-bold">
-          <span>场地月成本合计</span>
-          <span>{fmt(venueMonthlyTotal)}</span>
+      <div className="brutal bg-muted/40 p-3">
+        <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono">
+          <span className="text-muted-foreground">月租金</span>
+          <span>{fmt(monthlyRent)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="text-muted-foreground">水费</span>
+          <span>{fmt(monthlyWater)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="text-muted-foreground">电费</span>
+          <span>{fmt(monthlyElectricity)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="text-muted-foreground">燃气费</span>
+          <span>{fmt(monthlyGas)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="text-muted-foreground">水电燃气合计</span>
+          <span>{fmt(utilities)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="text-muted-foreground">物业费</span>
+          <span>{fmt(c.propertyFee)}</span>
+          <span className="text-muted-foreground mx-0.5">｜</span>
+          <span className="font-bold text-foreground">场地月成本合计</span>
+          <span className="font-bold text-foreground">{fmt(venueMonthlyTotal)}</span>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Trash2, Store, MapPin, LineChart, Gamepad2 } from "lucide-react";
+import { ArrowRight, Trash2, Store, MapPin, LineChart, Gamepad2, Copy } from "lucide-react";
 import type { MerchantStore } from "../../lib/types";
 import { getEffectiveCompletedLevels, LEVELS } from "../../lib/game";
 import { STATUS_META } from "./meta";
@@ -11,6 +11,7 @@ interface StoreListProps {
   onOpenGame: (id: string) => void;
   onDelete: (id: string) => void;
   onCreate: () => void;
+  onCopy: (store: MerchantStore) => void;
 }
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
@@ -27,7 +28,7 @@ const STEPS = [
   { icon: LineChart, label: "利润沙盘" },
 ] as const;
 
-export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCreate }: StoreListProps) {
+export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCreate, onCopy }: StoreListProps) {
   if (stores.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full py-10">
@@ -129,6 +130,12 @@ export default function StoreList({ stores, onOpen, onOpenGame, onDelete, onCrea
                   className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
                 >
                   数据 <ArrowRight className="w-3 h-3" />
+                </button>
+                <button
+                  onClick={() => onCopy(store)}
+                  className="brutal-sm bg-card text-foreground px-2 py-0.5 text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" /> 复制
                 </button>
                 <button
                   onClick={() => onDelete(store.id)}

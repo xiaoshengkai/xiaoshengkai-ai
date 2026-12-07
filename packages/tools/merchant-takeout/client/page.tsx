@@ -8,6 +8,7 @@ import { Plus } from "lucide-react";
 import type { MerchantStore } from "../lib/types";
 import StoreList from "./components/store-list";
 import StoreSetup from "./components/store-setup";
+import StoreCopyDialog from "./components/store-copy-dialog";
 import { useToolsUi } from "../../client/ui";
 
 export default function MerchantTakeoutPage() {
@@ -17,6 +18,7 @@ export default function MerchantTakeoutPage() {
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [copySource, setCopySource] = useState<MerchantStore | null>(null);
 
   const fetchStores = useCallback(async () => {
     try {
@@ -92,11 +94,16 @@ export default function MerchantTakeoutPage() {
             onOpenGame={(id) => router.push(`/tools/merchant-takeout/${id}?view=game`)}
             onDelete={setDeleteId}
             onCreate={() => setCreateOpen(true)}
+            onCopy={setCopySource}
           />
         )}
       </div>
 
       <StoreSetup open={createOpen} onClose={() => setCreateOpen(false)} />
+
+      {copySource && (
+        <StoreCopyDialog key={copySource.id} source={copySource} onClose={() => setCopySource(null)} />
+      )}
 
       <ConfirmDialog
         open={!!deleteId}

@@ -249,7 +249,7 @@ export function buildNeighborhood(center: { lng: number; lat: number }, pois: Ne
 export function resolveNpcAudience(store: MerchantStore, location: StoreLocation | undefined): AudienceMix {
   const confirmed = store.profile?.audience;
   if (confirmed?.confirmed && isMixComplete(confirmed)) return confirmed;
-  return inferAudienceMix(location).audience;
+  return inferAudienceMix(location, store.profile?.category ?? "").audience;
 }
 
 /** 按 mix 权重生成本次会话的路人 NPC（数量钳制 6..10，确定性分配） */

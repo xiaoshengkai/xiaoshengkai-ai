@@ -21,7 +21,7 @@ export default function AudienceMixEditor({
   onChange: (profile: StoreProfile) => void;
 }) {
   const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
-  const inferred = inferAudienceMix(loc);
+  const inferred = inferAudienceMix(loc, store.profile.category);
   const audience = store.profile.audience ?? {
     students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false,
   };

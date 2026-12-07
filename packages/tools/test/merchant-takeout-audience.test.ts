@@ -8,7 +8,7 @@ function loc(poi: string[], poiStats?: StoreLocation["poiStats"]): StoreLocation
   return {
     id: "l1", name: "店", address: "", lng: 0, lat: 0, deliveryRadius: 3,
     poi, poiStats, competitors: "", competitorList: [], selected: true,
-    costs: { annualRent: 0, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" },
+    costs: { annualRent: 0, rentPaymentMonths: 1, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" },
   };
 }
 
@@ -38,6 +38,58 @@ test("inferAudienceMix 无数据返回全 0 低可信", () => {
   const r = inferAudienceMix(loc([]));
   assert.equal(r.confidence, "low");
   assert.equal(r.audience.students + r.audience.workers + r.audience.residents + r.audience.shoppers + r.audience.other, 0);
+});
+
+test("1 个高校 + 大量住宅/写字楼：大学生占比下限 40%", () => {
+  const r = inferAudienceMix(loc(["学校·中山大学"], { residential: 20, office: 10, school: 1, mall: 0, restaurant: 5 }));
+  assert.ok(isMixComplete(r.audience), "占比合计应为 100");
+  assert.ok(r.audience.students >= 40, `大学生占比应不低于 40，实际 ${r.audience.students}`);
+});
+
+test("学生偏好品类 +8，非偏好品类不加成", () => {
+  const poi = loc(["学校·中山大学"], { residential: 20, office: 10, school: 1, mall: 0, restaurant: 5 });
+  const foodie = inferAudienceMix(poi, "炸鸡汉堡").audience;
+  const coffee = inferAudienceMix(poi, "咖啡烘焙").audience;
+  assert.equal(foodie.students - coffee.students, 8, "学生偏好品类应比非偏好品类高 8 个百分点");
+  assert.ok(isMixComplete(foodie) && isMixComplete(coffee));
+});
+
+test("2 个高校或大学城：大学生占比下限 50%", () => {
+  const two = inferAudienceMix(loc(["学校·中山大学", "学校·杭州电子科技大学"], { residential: 20, office: 10, school: 2, mall: 0, restaurant: 5 }));
+  assert.ok(two.audience.students >= 50, `两所高校应不低于 50，实际 ${two.audience.students}`);
+
+  const town = inferAudienceMix(loc(["学校·某某大学城"], { residential: 20, office: 10, school: 2, mall: 0, restaurant: 5 }));
+  assert.ok(town.audience.students >= 50, `大学城应不低于 50，实际 ${town.audience.students}`);
+});
+
+test("品类加成上限 65%，原始信号高于 65% 不降低", () => {
+  // 原始信号 60% 学生（3 学生 vs 2 上班族），+8 应被钳到 65
+  const capped = inferAudienceMix(loc(["大学A", "大学B", "大学C", "写字楼A", "写字楼B"]), "炸鸡汉堡");
+  assert.equal(capped.audience.students, 65, `加成后应钳制在 65，实际 ${capped.audience.students}`);
+
+  // 原始信号 100% 学生（仅高校 POI），不因规则降低
+  const raw = inferAudienceMix(loc(["大学A", "大学B", "大学C"]), "炸鸡汉堡");
+  assert.equal(raw.audience.students, 100);
+});
+
+test("中小学不触发大学生下限", () => {
+  const r = inferAudienceMix(loc(["学校·某中学"], { residential: 3, office: 3, school: 2, mall: 0, restaurant: 0 }));
+  assert.equal(r.audience.students, 0, "中学不应触发大学生占比");
+});
+
+test("有 poiStats 时名称样本不重复计数（住宅/写字楼/商场）", () => {
+  // 名称含住宅，但 stats 住宅=0：不应再计入住民
+  const r = inferAudienceMix(loc(["住宅·阳光小区"], { residential: 0, office: 4, school: 0, mall: 0, restaurant: 0 }));
+  assert.equal(r.audience.residents, 0, "名称样本不应与分类统计重复累计");
+  assert.ok(r.audience.workers > 0);
+});
+
+test("无 poiStats 时名称分类仍可用（兼容旧数据）", () => {
+  const r = inferAudienceMix(loc(["住宅·阳光小区", "写字楼A", "大学A", "大学B"]));
+  assert.ok(r.audience.residents > 0);
+  assert.ok(r.audience.workers > 0);
+  assert.ok(r.audience.students >= 40);
+  assert.ok(isMixComplete(r.audience));
 });
 
 test("normalizeMix 余数归给最大项", () => {

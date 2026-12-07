@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2, AlertTriangle } from "lucide-react";
+import { Plus, Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
 import type { BasketItem, PlatformRules, StoreActivities, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
 import { calculateBasket } from "../../lib/calculate";
 import { hasCompleteMenu } from "../../lib/materials";
@@ -42,10 +42,26 @@ const emptyBasket = (): StoreBasket => ({ id: uid(), name: "", items: [], orderS
 /** 典型购物篮：一单买了哪些菜单商品；成本与实付直接复用 calculateBasket（单一真源） */
 export default function BasketEditor({ baskets, products, materials, platformRules, activities, onChange }: BasketEditorProps) {
   const [calcError, setCalcError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  const toggleExpanded = (id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const expandAll = () => setExpanded(new Set(baskets.map((b) => b.id)));
+  const collapseAll = () => setExpanded(new Set());
 
   const patch = (id: string, b: Partial<StoreBasket>) =>
     onChange(baskets.map((x) => (x.id === id ? { ...x, ...b } : x)));
-  const add = () => onChange([...baskets, emptyBasket()]);
+  const add = () => {
+    const b = emptyBasket();
+    setExpanded((prev) => new Set([...prev, b.id])); // 新增自动展开
+    onChange([...baskets, b]);
+  };
   const remove = (id: string) => onChange(baskets.filter((x) => x.id !== id));
 
   const addItem = (basketId: string) => {
@@ -99,11 +115,54 @@ export default function BasketEditor({ baskets, products, materials, platformRul
           还没有购物篮。点击「添加购物篮」配置典型下单组合。
         </div>
       ) : (
-        <ul className="space-y-2">
+        <>
+          {baskets.length > 1 && (
+            <div className="flex justify-end gap-1.5">
+              <button type="button" onClick={expandAll} className="brutal-btn px-2 py-1 text-xs font-bold bg-card text-foreground">
+                全部展开
+              </button>
+              <button type="button" onClick={collapseAll} className="brutal-btn px-2 py-1 text-xs font-bold bg-card text-foreground">
+                全部收起
+              </button>
+            </div>
+          )}
+          <ul className="space-y-2">
           {baskets.map((b) => {
             const s = summary(b);
             return (
               <li key={b.id} className="brutal bg-card p-2.5 space-y-2">
+                {/* 摘要行：默认收起只显示一行，点击展开编辑 */}
+                <button
+                  type="button"
+                  onClick={() => toggleExpanded(b.id)}
+                  className="w-full flex items-center gap-2 text-left"
+                  aria-expanded={expanded.has(b.id)}
+                  aria-label={`展开或收起 ${b.name || "未命名购物篮"}`}
+                >
+                  {expanded.has(b.id) ? (
+                    <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                  )}
+                  <span className="flex-1 min-w-0 text-sm font-bold text-foreground truncate">
+                    {b.name || "未命名购物篮"}
+                  </span>
+                  <span className="text-[11px] font-mono text-foreground shrink-0">占比 {b.orderShare}%</span>
+                  <span className="text-[11px] font-mono text-muted-foreground shrink-0 hidden sm:inline">{b.items.length} 项商品</span>
+                  {s.r ? (
+                    <span className="text-[11px] font-mono text-muted-foreground shrink-0 hidden sm:inline">贡献 {fmt(s.r.contribution)}</span>
+                  ) : (
+                    <span className="text-[11px] text-orange shrink-0 hidden sm:inline">金额待配齐</span>
+                  )}
+                  {s.r ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-lime shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 text-orange shrink-0" />
+                  )}
+                </button>
+
+                {expanded.has(b.id) && (
+                  <>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -210,11 +269,14 @@ export default function BasketEditor({ baskets, products, materials, platformRul
                       <span className="font-bold text-foreground">{fmt(s.r.contribution)}</span>
                     </div>
                   </div>
-                ) : null}
+                 ) : null}
+                  </>
+                )}
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </>
       )}
 
       <button

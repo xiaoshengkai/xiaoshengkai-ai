@@ -172,17 +172,21 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
                   <span className="text-[11px] font-bold text-foreground">热销商品（销量前三；活动后到手价，不含包装/配送）</span>
                 </div>
                 {(c.hotProducts ?? []).map((h) => (
-                  <div key={h.id} className="grid grid-cols-[1fr_96px_96px_1fr_28px] gap-2 items-center">
-                    <input
-                      type="text"
-                      value={h.name}
-                      onChange={(e) => patchHot(c.id, h.id, { name: e.target.value })}
-                      placeholder="商品名（如：香辣鸡腿饭）"
-                      aria-label="热销商品名称"
-                      className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
-                    />
+                  <div key={h.id} className="grid grid-cols-[1fr_104px_104px_1fr_28px] gap-2 items-end">
                     <div>
-                      <label htmlFor={`hot-price-${h.id}`} className="sr-only">实付价</label>
+                      <label htmlFor={`hot-name-${h.id}`} className="sr-only">商品名</label>
+                      <input
+                        id={`hot-name-${h.id}`}
+                        type="text"
+                        value={h.name}
+                        onChange={(e) => patchHot(c.id, h.id, { name: e.target.value })}
+                        placeholder="商品名（如：香辣鸡腿饭）"
+                        aria-label="热销商品名称"
+                        className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`hot-price-${h.id}`} className="text-[11px] text-muted-foreground block mb-0.5">到手价（元）</label>
                       <NumberField
                         id={`hot-price-${h.id}`}
                         value={h.actualPrice}
@@ -192,7 +196,7 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
                       />
                     </div>
                     <div>
-                      <label htmlFor={`hot-sales-${h.id}`} className="sr-only">月销量</label>
+                      <label htmlFor={`hot-sales-${h.id}`} className="text-[11px] text-muted-foreground block mb-0.5">月销量（单）</label>
                       <NumberField
                         id={`hot-sales-${h.id}`}
                         value={h.monthlySales}
@@ -200,14 +204,18 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
                         ariaLabel="月销量"
                       />
                     </div>
-                    <input
-                      type="text"
-                      value={h.note}
-                      onChange={(e) => patchHot(c.id, h.id, { note: e.target.value })}
-                      placeholder="备注（可见内容/分量等）"
-                      aria-label="热销商品备注"
-                      className="w-full px-2 py-1.5 text-xs border-2 border-border bg-card"
-                    />
+                    <div>
+                      <label htmlFor={`hot-note-${h.id}`} className="sr-only">备注</label>
+                      <input
+                        id={`hot-note-${h.id}`}
+                        type="text"
+                        value={h.note}
+                        onChange={(e) => patchHot(c.id, h.id, { note: e.target.value })}
+                        placeholder="备注（可见内容/分量等）"
+                        aria-label="热销商品备注"
+                        className="w-full px-2 py-1.5 text-xs border-2 border-border bg-card"
+                      />
+                    </div>
                     <button
                       onClick={() => removeHot(c.id, h.id)}
                       className="brutal-btn p-1.5 text-muted-foreground"

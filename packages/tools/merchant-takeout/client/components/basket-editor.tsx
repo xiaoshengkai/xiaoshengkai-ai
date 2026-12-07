@@ -183,7 +183,7 @@ export default function BasketEditor({ baskets, products, materials, platformRul
                     <span>{s.error}，补齐配方后显示单笔金额</span>
                   </div>
                 ) : s.r ? (
-                  <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5">
+                  <div className="text-xs font-mono space-y-0.5 border-t-2 border-border pt-1.5 max-w-xs">
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">商品原价</span>
                       <span>{fmt(s.r.grossProduct)}</span>
@@ -234,7 +234,7 @@ export default function BasketEditor({ baskets, products, materials, platformRul
       </button>
 
       {baskets.length > 0 && (
-        <div className="brutal bg-muted/40 p-3 text-xs font-mono flex items-center justify-between">
+        <div className="brutal bg-muted/40 p-3 text-xs font-mono flex items-center justify-between max-w-xs">
           <span className="text-muted-foreground">订单占比合计</span>
           <span className={Math.abs(shareDiff) > 1e-9 ? "text-orange font-bold" : "text-lime font-bold"}>
             {shareSum.toFixed(1)}%{Math.abs(shareDiff) > 1e-9 ? `（差额 ${shareDiff > 0 ? "+" : ""}${shareDiff.toFixed(1)}%）` : " ✓"}

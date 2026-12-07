@@ -17,6 +17,7 @@ import type {
 } from "./types";
 import { baseOrderRange, computeConfidence, clampPromotionBudget, competitorMedian, averageTicket } from "./predict-sales";
 import { rampFactor, audienceFactor, categoryFactor, hoursFactor, seasonTags } from "./seasonality";
+import { basketPriceAcceptance } from "./market-menu";
 
 const r2 = (n: number) => Math.round(n);
 
@@ -56,6 +57,7 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
   const hours = hoursFactor(config.businessHours ?? []);
   const audience = config.audience;
   const category = store.profile.category || "";
+  const priceAcc = basketPriceAcceptance(store); // 周边价格接受度（竞店热销数据驱动）
 
   return Array.from({ length: 12 }, (_, i) => {
     const monthIndex = (i + 1) as MonthIndex;
@@ -65,16 +67,17 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
     const ramp = rampFactor(i + 1);
     const aud = weightedAudienceFactor(audience, calendarNum);
     const cat = categoryFactor(category, calendarNum);
-    const factor = ramp * aud * cat * hours;
-
-    const baseline = Math.max(0, r2(base.baseline * factor));
-    const conservative = Math.max(0, r2(base.conservative * factor));
-    const optimistic = Math.max(0, r2(base.optimistic * factor));
+    const factor = ramp * aud * cat * hours * priceAcc.factor;
     const tags = seasonTags(calendarNum, category, audience ?? { students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false });
     const reasons = [
       ...(tags.length > 0 ? [`${cal} 属于${tags.join("、")}`] : []),
       `爬坡系数 ${ramp.toFixed(2)}，客群系数 ${aud.toFixed(2)}，品类系数 ${cat.toFixed(2)}`,
+      ...(priceAcc.reason ? [priceAcc.reason] : []),
     ];
+
+    const baseline = Math.max(0, r2(base.baseline * factor));
+    const conservative = Math.max(0, r2(base.conservative * factor));
+    const optimistic = Math.max(0, r2(base.optimistic * factor));
 
     return {
       monthIndex,
@@ -187,6 +190,7 @@ function buildContext(store: MerchantStore, config: AnnualForecastConfig): strin
   const ticket = averageTicket(loc?.competitorList ?? []);
   const base = baseOrderRange(store);
   const a = config.audience;
+  const priceAcc = basketPriceAcceptance(store);
   return [
     `品类：${store.profile.category || "未填"}，城市：${store.profile.city || "未填"}`,
     `计划开业月：${config.openMonth}`,
@@ -195,6 +199,7 @@ function buildContext(store: MerchantStore, config: AnnualForecastConfig): strin
     `竞店中位月售 ${med}，平均客单价 ${ticket} 元`,
     `确定性基础区间（保守/基准/乐观）：${base.conservative} / ${base.baseline} / ${base.optimistic}`,
     `月推广预算上限：${store.profile.promotionBudgetCap > 0 ? store.profile.promotionBudgetCap : "未设置"}`,
+    ...(priceAcc.reason ? [priceAcc.reason] : []),
   ].join("\n");
 }
 

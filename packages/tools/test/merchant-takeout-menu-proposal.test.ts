@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import type { MerchantStore } from "../merchant-takeout/lib/types";
+import { simpleProduct } from "./fixtures";
+import { analyzeMarket } from "../merchant-takeout/lib/market-menu";
+import { parseMenuProposalJson, medianPackagingFee } from "../merchant-takeout/lib/menu-proposal";
+import { createMenuProposalHandlers } from "../merchant-takeout/server/menu-proposal";
+
+// 隔离真实店铺数据（先设 env 再动态 import，与 store 测试同套路）
+process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-menu-"));
+const { createStore, writeStore } = await import("../merchant-takeout/lib/store");
+
+test.after(() => {
+  rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true });
+});
+
+function baseStore(): MerchantStore {
+  const s = createStore("菜单店");
+  const p1 = simpleProduct(s, "p1", "现有商品", 20, 5, 0, 1, 2);
+  s.products = [p1];
+  s.baskets = [{ id: "b1", name: "篮", items: [{ productId: p1.id, quantity: 1 }], orderShare: 100 }];
+  return writeStore(s);
+}
+
+function aiJson(products: unknown[], suggestedShare?: number): string {
+  return JSON.stringify({ suggestedShare, products });
+}
+
+function validProduct(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    name: "香辣鸡腿饭",
+    type: "single",
+    price: 18.5,
+    weight: 8,
+    reason: "贴近主力价",
+    recipe: [{ materialId: "p1-ing", quantity: 1 }],
+    ...over,
+  };
+}
+
+test("parseMenuProposalJson：合法提案通过，包装费沿用中位数", () => {
+  const s = baseStore();
+  const market = null;
+  const r = parseMenuProposalJson(aiJson([validProduct()], 30), s, market)!;
+  assert.ok(r, "应解析成功");
+  assert.equal(r.proposals.length, 1);
+  const p = r.proposals[0];
+  assert.equal(p.product.name, "香辣鸡腿饭");
+  assert.equal(p.product.packagingFee, 2, "沿用现有商品包装费中位数");
+  assert.equal(p.product.price, 18.5);
+  assert.equal(p.weight, 8);
+  assert.ok(p.contribution > 0, "贡献利润应为正");
+  assert.ok(p.cost > 0);
+  assert.equal(r.suggestedShare, 20, "无市场数据（低可信）回落 20");
+});
+
+test("parseMenuProposalJson：非法项被拒并给出说明", () => {
+  const s = baseStore();
+  const json = aiJson([
+    validProduct(), // 通过
+    validProduct({ name: "现有商品" }), // 同名
+    validProduct({ name: "坏配方", recipe: [{ materialId: "不存在", quantity: 1 }] }), // 失效引用
+    validProduct({ name: "零价", price: 0 }), // 售价非正
+    validProduct({ name: "赔本货", price: 0.01 }), // 贡献利润不为正
+    { name: "没配方", price: 10, recipe: [] }, // 空配方
+  ]);
+  const r = parseMenuProposalJson(json, s, null)!;
+  assert.equal(r.proposals.length, 1);
+  assert.equal(r.notes.length, 5);
+  assert.ok(r.notes.some((n) => n.includes("同名")));
+  assert.ok(r.notes.some((n) => n.includes("配方")));
+  assert.ok(r.notes.some((n) => n.includes("售价")));
+  assert.ok(r.notes.some((n) => n.includes("贡献利润")));
+});
+
+test("parseMenuProposalJson：偏离价格带过远被拒；份额建议钳 10~50", () => {
+  const s = baseStore();
+  // 市场带：2 店 6 商品，价格 10~30 → p25=10, p75=30（可用）
+  const market = analyzeMarket({
+    id: "l1", name: "店", address: "", lng: 0, lat: 0, deliveryRadius: 3, poi: [],
+    competitors: "", competitorList: [
+      { id: "c1", name: "A店", distance: 0.5, category: "快餐", monthlyOrders: 100, avgTicket: 20, rating: 4.5, activities: "", hours: "", note: "", hotProducts: [
+        { id: "h1", name: "甲", actualPrice: 10, monthlySales: 10, note: "" },
+        { id: "h2", name: "乙", actualPrice: 20, monthlySales: 10, note: "" },
+        { id: "h3", name: "丙", actualPrice: 30, monthlySales: 10, note: "" },
+      ] },
+      { id: "c2", name: "B店", distance: 0.5, category: "快餐", monthlyOrders: 100, avgTicket: 20, rating: 4.5, activities: "", hours: "", note: "", hotProducts: [
+        { id: "h4", name: "丁", actualPrice: 10, monthlySales: 10, note: "" },
+        { id: "h5", name: "戊", actualPrice: 20, monthlySales: 10, note: "" },
+        { id: "h6", name: "己", actualPrice: 30, monthlySales: 10, note: "" },
+      ] },
+    ], selected: true,
+    costs: { annualRent: 0, rentPaymentMonths: 1, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" },
+  })!;
+  assert.ok(market);
+  assert.equal(market.p75, 30);
+
+  const r = parseMenuProposalJson(
+    aiJson([
+      validProduct({ price: 25 }),
+      validProduct({ name: "天价", price: 200 }), // > 30×3=90 拒绝
+    ], 80),
+    s,
+    market,
+  )!;
+  assert.equal(r.proposals.length, 1);
+  assert.ok(r.notes.some((n) => n.includes("偏离")));
+  assert.equal(r.suggestedShare, 50, "AI 建议 80 应钳到 50");
+});
+
+test("parseMenuProposalJson：非 JSON 返回 null", () => {
+  assert.equal(parseMenuProposalJson("抱歉我无法输出", baseStore(), null), null);
+});
+
+test("medianPackagingFee：无商品为 0", () => {
+  const s = createStore("空店");
+  assert.equal(medianPackagingFee(s), 0);
+});
+
+function makePostReq(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/tools/merchant-takeout/menu-proposal", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+const failModel = () => {
+  throw new Error("no model");
+};
+
+test("POST menu-proposal：店铺不存在 404；无食材 400", async () => {
+  const handlers = createMenuProposalHandlers(failModel);
+
+  const notFound = await handlers.POST(makePostReq({ storeId: "not-a-uuid", count: 5 }));
+  assert.equal(notFound.status, 404);
+
+  const empty = createStore("无食材店");
+  const noMaterials = await handlers.POST(makePostReq({ storeId: empty.id, count: 5 }));
+  assert.equal(noMaterials.status, 400);
+});
+
+test("POST menu-proposal：模型失败降级为稳定错误", async () => {
+  const s = baseStore();
+  const handlers = createMenuProposalHandlers(failModel);
+  const res = await handlers.POST(makePostReq({ storeId: s.id, count: 5 }));
+  assert.equal(res.status, 500);
+  const data = await res.json();
+  assert.equal(data.ok, false);
+  assert.equal(typeof data.error, "string");
+});

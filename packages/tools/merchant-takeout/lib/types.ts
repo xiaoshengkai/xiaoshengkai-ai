@@ -68,6 +68,15 @@ export interface LocationCosts {
   conditions: string; // 排烟/消防/用电/餐饮经营条件
 }
 
+/** 竞店热销商品（人工从外卖平台采集：活动后商品到手价，不含包装费与配送费） */
+export interface CompetitorHotProduct {
+  id: string;
+  name: string;
+  actualPrice: number; // 活动后商品到手价（元，不含包装/配送）
+  monthlySales: number; // 月销量
+  note: string; // 备注（页面可见内容/分量/口味等）
+}
+
 /** 结构化竞店卡片（单家竞店的公开可观察指标） */
 export interface Competitor {
   id: string;
@@ -80,6 +89,7 @@ export interface Competitor {
   activities: string; // 活动说明
   hours: string; // 营业时间
   note: string; // 备注
+  hotProducts?: CompetitorHotProduct[]; // 热销商品（销量前三等；可选，旧数据按空数组处理）
 }
 
 /** 周边 POI 分类统计（配送半径内五类数量） */

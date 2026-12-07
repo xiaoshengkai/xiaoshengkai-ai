@@ -1,7 +1,7 @@
 "use client";
 
-import { Plus, Trash2 } from "lucide-react";
-import type { Competitor } from "../../lib/types";
+import { Plus, Trash2, Flame } from "lucide-react";
+import type { Competitor, CompetitorHotProduct } from "../../lib/types";
 import NumberField from "./number-field";
 
 const uid = () =>
@@ -19,6 +19,14 @@ const emptyCompetitor = (): Competitor => ({
   rating: 0,
   activities: "",
   hours: "",
+  note: "",
+});
+
+const emptyHotProduct = (): CompetitorHotProduct => ({
+  id: uid(),
+  name: "",
+  actualPrice: 0,
+  monthlySales: 0,
   note: "",
 });
 
@@ -78,6 +86,17 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
 
   const add = () => onChange([...competitors, emptyCompetitor()]);
   const remove = (id: string) => onChange(competitors.filter((x) => x.id !== id));
+
+  const patchHot = (cptId: string, hotId: string, p: Partial<CompetitorHotProduct>) =>
+    patch(cptId, {
+      hotProducts: (competitors.find((x) => x.id === cptId)?.hotProducts ?? []).map((h) =>
+        h.id === hotId ? { ...h, ...p } : h,
+      ),
+    });
+  const addHot = (cptId: string) =>
+    patch(cptId, { hotProducts: [...(competitors.find((x) => x.id === cptId)?.hotProducts ?? []), emptyHotProduct()] });
+  const removeHot = (cptId: string, hotId: string) =>
+    patch(cptId, { hotProducts: (competitors.find((x) => x.id === cptId)?.hotProducts ?? []).filter((h) => h.id !== hotId) });
 
   return (
     <div className="space-y-2">
@@ -144,6 +163,67 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
                   <label htmlFor={`cpt-note-${c.id}`} className="text-[11px] text-muted-foreground block mb-0.5">备注</label>
                   <TextInput id={`cpt-note-${c.id}`} value={c.note} onChange={(v) => patch(c.id, { note: v })} />
                 </div>
+              </div>
+
+              {/* 热销商品：人工从外卖平台采集（活动后到手价，不含包装/配送） */}
+              <div className="border-t-2 border-border pt-2 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-orange" />
+                  <span className="text-[11px] font-bold text-foreground">热销商品（销量前三；活动后到手价，不含包装/配送）</span>
+                </div>
+                {(c.hotProducts ?? []).map((h) => (
+                  <div key={h.id} className="grid grid-cols-[1fr_96px_96px_1fr_28px] gap-2 items-center">
+                    <input
+                      type="text"
+                      value={h.name}
+                      onChange={(e) => patchHot(c.id, h.id, { name: e.target.value })}
+                      placeholder="商品名（如：香辣鸡腿饭）"
+                      aria-label="热销商品名称"
+                      className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
+                    />
+                    <div>
+                      <label htmlFor={`hot-price-${h.id}`} className="sr-only">实付价</label>
+                      <NumberField
+                        id={`hot-price-${h.id}`}
+                        value={h.actualPrice}
+                        onChange={(v) => patchHot(c.id, h.id, { actualPrice: v })}
+                        money
+                        ariaLabel="活动后到手价"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`hot-sales-${h.id}`} className="sr-only">月销量</label>
+                      <NumberField
+                        id={`hot-sales-${h.id}`}
+                        value={h.monthlySales}
+                        onChange={(v) => patchHot(c.id, h.id, { monthlySales: v })}
+                        ariaLabel="月销量"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={h.note}
+                      onChange={(e) => patchHot(c.id, h.id, { note: e.target.value })}
+                      placeholder="备注（可见内容/分量等）"
+                      aria-label="热销商品备注"
+                      className="w-full px-2 py-1.5 text-xs border-2 border-border bg-card"
+                    />
+                    <button
+                      onClick={() => removeHot(c.id, h.id)}
+                      className="brutal-btn p-1.5 text-muted-foreground"
+                      aria-label="删除热销商品"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => addHot(c.id)}
+                  className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
+                >
+                  <Plus className="w-3 h-3" /> 添加热销商品
+                </button>
               </div>
             </li>
           ))}

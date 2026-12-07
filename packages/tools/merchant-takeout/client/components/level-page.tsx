@@ -13,6 +13,7 @@ import CostEditor from "./cost-editor";
 import StaffEditor from "./staff-editor";
 import MaterialEditor from "./material-editor";
 import ProductEditor from "./product-editor";
+import MenuAssistantPanel from "./menu-assistant-panel";
 import BasketEditor from "./basket-editor";
 import PlatformRulesEditor from "./platform-rules-editor";
 import ActivityEditor from "./activity-editor";
@@ -87,6 +88,7 @@ function LevelBody({
             baskets={store.baskets}
             onChange={(products) => set({ products })}
           />
+          <MenuAssistantPanel store={store} onChange={onChange} />
           <BasketEditor
             baskets={store.baskets}
             products={store.products}

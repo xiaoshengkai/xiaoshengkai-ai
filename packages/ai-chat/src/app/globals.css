@@ -274,3 +274,34 @@
 .fp-svg [data-id] { cursor: pointer; }
 .fp-svg .fp-hl { filter: drop-shadow(0 0 5px #fa8c16) drop-shadow(0 0 2px #fa8c16); }
 .fp-svg line.fp-hl { stroke-width: 14px; }
+
+/* ── 外卖开店模拟器：经营报告打印样式（printable-report.tsx） ── */
+@media print {
+  /* 只打印报告本身：隐藏所有非报告内容 */
+  body > *:not(:has(.print-report)):not(script):not(style) { display: none !important; }
+  body { background: white !important; }
+
+  /* A4 纵向、边距 */
+  @page { size: A4 portrait; margin: 12mm; }
+
+  /* 强制打印背景色 */
+  .print-report * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+
+  /* 卡片/章节不被从中间断开 */
+  .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+
+  /* 月度表：跨页重复表头 */
+  .print-repeat-header { break-inside: auto; }
+  .print-fit-table thead { display: table-header-group; }
+  .print-fit-table tr { break-inside: avoid; page-break-inside: avoid; }
+
+  /* 超宽月度表缩放适配纸宽 */
+  .print-fit-table { font-size: 8px !important; }
+  .print-fit-table th, .print-fit-table td { padding: 2px 3px; white-space: nowrap; }
+
+  /* 隐藏助手悬浮按钮和遮罩 */
+  .fixed { display: none !important; }
+
+  /* 隐藏打印按钮 */
+  .print\:hidden { display: none !important; }
+}

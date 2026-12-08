@@ -13,6 +13,7 @@ import LevelResult from "./level-result";
 import BusinessResult from "./business-result";
 import GameWorkbench from "./game-workbench";
 import StoreAdvisor from "./store-advisor";
+import PrintableReport from "./printable-report";
 
 type ViewMode = "form" | "game";
 
@@ -144,6 +145,11 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
   }
 
   const advisor = <StoreAdvisor storeId={store.id} storeName={store.profile.name} />;
+
+  // ── 打印报告模式：?result=1&print=1 → 只渲染报告 + 自动触发打印 ──
+  if (view.kind === "result" && params.get("print") === "1") {
+    return <PrintableReport store={store} />;
+  }
 
   // ── 表单数据模式（原工作流） ──
   if (view.kind === "result") {

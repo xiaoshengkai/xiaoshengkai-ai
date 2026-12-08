@@ -4,10 +4,12 @@ import { useCallback, useState } from "react";
 import { Sparkles, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
-import type { MerchantStore, AudienceBasketPreferences } from "../../lib/types";
+import type { MerchantStore, AudienceBasketPreferences, AudienceBucket } from "../../lib/types";
 import NumberField from "./number-field";
 
-const BUCKET_LABELS: Record<string, string> = {
+const BUCKETS: AudienceBucket[] = ["students", "workers", "residents", "shoppers", "other"];
+
+const BUCKET_LABELS: Record<AudienceBucket, string> = {
   students: "大学生",
   workers: "上班族",
   residents: "居民",
@@ -20,10 +22,24 @@ interface BasketPrefMatrixProps {
   onChange: (store: MerchantStore) => void;
 }
 
+/** 购物篮摘要：商品名 × 数量（最多 2 个 + 省略） */
+function basketSummary(store: MerchantStore, basketId: string): string {
+  const b = store.baskets.find((x) => x.id === basketId);
+  if (!b) return "";
+  return b.items
+    .slice(0, 2)
+    .map((item) => {
+      const p = store.products.find((x) => x.id === item.productId);
+      return p ? `${p.name}×${item.quantity}` : "";
+    })
+    .filter(Boolean)
+    .join(" + ") + (b.items.length > 2 ? "…" : "");
+}
+
 /**
  * 客群购物篮偏好矩阵（第 6 关·流量决战）：
- * AI 根据购物篮特征和客群结构建议占比 → 用户确认后参与利润分布计算。
- * 未确认时回退全店购物篮占比。
+ * 行 = 购物篮（名称+摘要），列 = 客群；每列表示该客群 100 笔订单的购物篮分配。
+ * AI 只给建议；用户逐列调整至 100% 后确认，参与利润分布计算。
  */
 export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixProps) {
   const [prefs, setPrefs] = useState<AudienceBasketPreferences | null>(store.deliveryDemand?.basketPreferences ?? null);
@@ -43,11 +59,10 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
       if (data.preferences && Object.keys(data.preferences).length > 0) {
         setPrefs(data.preferences);
         setPrefsConfirmed(false);
-        toast("🟢 AI 已生成购物篮偏好建议，请确认后生效");
+        toast("🟢 AI 已生成购物篮偏好建议，请逐列调整至 100% 后确认");
       } else {
         toast("⚠️ AI 未给出有效建议，请手动调整");
       }
-      if (data.notes?.length) data.notes.forEach((n: string) => toast(`ℹ️ ${n}`));
     } catch (e) {
       toast(`🔴 ${e instanceof Error ? e.message : "获取失败"}`);
     } finally {
@@ -55,26 +70,32 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
     }
   }, [store.id]);
 
-  const setPref = (bucket: string, basketId: string, value: number) => {
+  const setPref = (bucket: AudienceBucket, basketId: string, value: number) => {
     setPrefs((prev) => {
       const next = { ...(prev ?? {}) };
-      const bucketPrefs = { ...(next[bucket as keyof AudienceBasketPreferences] ?? {}) };
+      const bucketPrefs = { ...(next[bucket] ?? {}) };
       bucketPrefs[basketId] = value / 100;
-      next[bucket as keyof AudienceBasketPreferences] = bucketPrefs;
+      next[bucket] = bucketPrefs;
       return next;
     });
     setPrefsConfirmed(false);
   };
 
-  const prefTotal = (bucket: string): number => {
-    const p = prefs?.[bucket as keyof AudienceBasketPreferences];
+  const prefTotal = (bucket: AudienceBucket): number => {
+    const p = prefs?.[bucket];
     if (!p) return 0;
     return Math.round(Object.values(p).reduce((s, n) => s + n, 0) * 100);
   };
 
+  const allComplete = BUCKETS.every((b) => Math.abs(prefTotal(b) - 100) < 1);
+
   const applyConfirmed = () => {
     if (!store.deliveryDemand) {
       toast("请先在第 2 关完成配送覆盖分析");
+      return;
+    }
+    if (!allComplete) {
+      toast("🔴 每列购物篮占比必须合计 100% 才能确认");
       return;
     }
     onChange({
@@ -82,10 +103,10 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
       deliveryDemand: {
         ...store.deliveryDemand,
         basketPreferences: prefs ?? undefined,
-        preferencesConfirmed: prefsConfirmed,
+        preferencesConfirmed: true,
       },
     });
-    toast(prefsConfirmed ? "🟢 偏好已确认并写入" : "🟡 偏好已保存但未确认");
+    toast("🟢 偏好已确认并写入");
   };
 
   if (store.baskets.length === 0) return null;
@@ -97,7 +118,7 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
         <div>
           <h3 className="text-sm font-bold text-foreground">客群购物篮偏好</h3>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            不同客群偏好的购物篮不同；确认后利润分布按各客群独立计算
+            每列表示该客群 100 笔订单如何分配到不同购物篮；确认后利润分布按各客群独立计算
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -113,7 +134,8 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
               type="checkbox"
               checked={prefsConfirmed}
               onChange={() => setPrefsConfirmed(!prefsConfirmed)}
-              className="accent-foreground"
+              disabled={!allComplete}
+              className="accent-foreground disabled:opacity-40"
             />
             <span className={prefsConfirmed ? "text-lime font-bold" : "text-muted-foreground"}>
               {prefsConfirmed ? "✓ 已确认" : "待确认"}
@@ -124,49 +146,92 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
 
       {!prefsConfirmed && (
         <div className="text-[10px] text-muted-foreground">
-          未确认时利润分布使用全店购物篮占比；确认后每类客群独立使用偏好占比
+          未确认时利润分布使用全店购物篮占比；每列调整至 100% 后可勾选确认
         </div>
       )}
 
-      {prefs && store.baskets.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          {(["students", "workers", "residents", "shoppers", "other"] as const).map((bucket) => {
-            const bucketPrefs = prefs[bucket];
-            if (!bucketPrefs) return null;
-            const total = prefTotal(bucket);
-            return (
-              <div key={bucket} className="brutal bg-muted/20 p-2 space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-foreground">{BUCKET_LABELS[bucket]}</span>
-                  <span className={`font-mono font-bold ${Math.abs(total - 100) < 1 ? "text-lime" : "text-orange"}`}>
-                    合计 {total}%
-                  </span>
-                </div>
-                {store.baskets.map((b) => {
-                  const pct = Math.round((bucketPrefs[b.id] ?? 0) * 100);
+      {prefs && (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs min-w-[560px]">
+            <thead>
+              <tr className="border-b-2 border-border text-left">
+                <th className="py-1.5 pr-3 text-[10px] text-muted-foreground sticky left-0 bg-card z-10">
+                  购物篮（商品 × 数量）
+                </th>
+                {BUCKETS.map((bucket) => {
+                  const total = prefTotal(bucket);
                   return (
-                    <div key={b.id} className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-muted-foreground truncate flex-1">{b.name}</span>
-                      <NumberField
-                        value={pct}
-                        onChange={(v) => setPref(bucket, b.id, v)}
-                        ariaLabel={`${BUCKET_LABELS[bucket]} × ${b.name} 占比`}
-                      />
-                    </div>
+                    <th key={bucket} className="py-1.5 px-1 text-center text-[10px] min-w-[64px]">
+                      <div className="font-bold text-foreground">{BUCKET_LABELS[bucket]}</div>
+                      <div className={`font-mono ${Math.abs(total - 100) < 1 ? "text-lime" : "text-orange"}`}>
+                        {total}%
+                      </div>
+                    </th>
                   );
                 })}
-              </div>
-            );
-          })}
+              </tr>
+            </thead>
+            <tbody>
+              {store.baskets.map((b) => {
+                const summary = basketSummary(store, b.id);
+                return (
+                  <tr key={b.id} className="border-b border-border">
+                    <td className="py-1 pr-3 sticky left-0 bg-card z-10">
+                      <div className="font-bold text-foreground text-[11px]">{b.name || "未命名"}</div>
+                      {summary && (
+                        <div className="text-[9px] text-muted-foreground truncate max-w-[200px]">{summary}</div>
+                      )}
+                    </td>
+                    {BUCKETS.map((bucket) => {
+                      const pct = Math.round((prefs[bucket]?.[b.id] ?? 0) * 100);
+                      return (
+                        <td key={bucket} className="py-1 px-1 text-center">
+                          <div className="flex items-center justify-center gap-0.5">
+                            <NumberField
+                              value={pct}
+                              onChange={(v) => setPref(bucket, b.id, v)}
+                              ariaLabel={`${BUCKET_LABELS[bucket]} × ${b.name} 占比`}
+                            />
+                            <span className="text-[9px] text-muted-foreground shrink-0">%</span>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+              <tr className="border-t-2 border-border">
+                <td className="py-1 pr-3 sticky left-0 bg-card z-10">
+                  <span className="font-bold text-foreground text-[10px]">合计</span>
+                </td>
+                {BUCKETS.map((bucket) => {
+                  const total = prefTotal(bucket);
+                  return (
+                    <td key={bucket} className="py-1 px-1 text-center">
+                      <span className={`font-mono font-black text-[11px] ${Math.abs(total - 100) < 1 ? "text-lime" : "text-orange"}`}>
+                        {total}%
+                      </span>
+                    </td>
+                  );
+                })}
+              </tr>
+            </tbody>
+          </table>
         </div>
       )}
 
       <button
         onClick={applyConfirmed}
-        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground"
+        disabled={!allComplete}
+        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground disabled:opacity-50"
       >
-        <CheckCircle2 className="w-3.5 h-3.5" /> 保存偏好设置
+        <CheckCircle2 className="w-3.5 h-3.5" /> 确认偏好设置
       </button>
+      {!allComplete && (
+        <div className="text-[10px] text-orange">
+          部分客群占比合计不是 100%，调整后才能确认
+        </div>
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import SimulationDashboard from "./simulation-dashboard";
 import ReportView from "./report-view";
 import ProfitDistributionCard from "./profit-distribution-card";
+import DeliveryMap from "./delivery-map";
 
 interface BusinessResultProps {
   store: MerchantStore;
@@ -79,6 +80,9 @@ export default function BusinessResult({ store, onBack, onUpdate }: BusinessResu
         <div className="brutal bg-card p-4">
           <div className="text-sm font-bold text-foreground mb-3">配送客群与利润分布</div>
           <ProfitDistributionCard store={store} />
+          <div className="mt-4">
+            <DeliveryMap store={store} />
+          </div>
         </div>
       )}
       <div className="brutal bg-card p-4">

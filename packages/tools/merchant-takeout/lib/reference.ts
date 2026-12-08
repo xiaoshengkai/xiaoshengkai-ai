@@ -283,8 +283,11 @@ export function getActiveEvidenceTargets(store: MerchantStore): EvidenceTarget[]
     "costs:oneTime:renovation",
     "costs:oneTime:equipment",
     "platform:commissionRate",
-    "platform:merchantDeliveryFee",
   ];
+  // 商家配送费仅固定价模式才有"单值证据"意义；距离阶梯模式由合同/规则整体确认，不再要求逐单复核
+  if (!store.platformRules.deliveryPricing || store.platformRules.deliveryPricing.mode === "fixed") {
+    targets.push("platform:merchantDeliveryFee");
+  }
   for (const l of store.locations) targets.push(`location:${l.id}:annualRent`);
   for (const m of store.staffing.base) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);
   for (const t of store.staffing.tiers) for (const m of t.members) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);

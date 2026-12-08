@@ -65,14 +65,14 @@ test("dedupeDemandDestinations：无 id 时名称+50 米内去重", () => {
 
 test("selectDemandDestinations：类型上限和总上限", () => {
   const destinations: DemandDestination[] = [];
-  // 12 个居民（上限 10）
-  for (let i = 0; i < 12; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", lng: 120.5 + i * 0.001 }));
-  // 10 个学生（上限 8）
-  for (let i = 0; i < 10; i++) destinations.push(dest({ name: `大学${i}`, kind: "students", lng: 120.51 + i * 0.001 }));
+  // 50 个居民（上限 40）
+  for (let i = 0; i < 50; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", lng: 120.5 + i * 0.001 }));
+  // 20 个学生（上限 15）
+  for (let i = 0; i < 20; i++) destinations.push(dest({ name: `大学${i}`, kind: "students", lng: 120.51 + i * 0.001 }));
   const result = selectDemandDestinations(CENTER, destinations);
   assert.equal(result.filter((d) => d.kind === "residents").length, DEMAND_KIND_LIMITS.residents);
   assert.equal(result.filter((d) => d.kind === "students").length, DEMAND_KIND_LIMITS.students);
-  assert.equal(result.length, 18, "10 居民 + 8 学生");
+  assert.equal(result.length, 55, "40 居民 + 15 学生");
   assert.ok(result.length <= DEMAND_MAX);
 });
 

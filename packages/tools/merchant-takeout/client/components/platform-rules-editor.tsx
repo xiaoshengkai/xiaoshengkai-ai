@@ -124,7 +124,12 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
           </div>
           <button
             type="button"
-            onClick={() => onChange({ ...rules, ...SHAOXING_CONTRACT })}
+            onClick={() => {
+              // 应用模板：同时清理旧固定配送费证据（多段距离模式不再需要单值复核）
+              const fe = { ...(store.fieldEvidence ?? {}) };
+              delete fe["platform:merchantDeliveryFee"];
+              updateStore({ ...store, platformRules: { ...rules, ...SHAOXING_CONTRACT }, fieldEvidence: fe });
+            }}
             className="brutal-btn px-2 py-1 text-[11px] font-bold bg-blue text-white shrink-0"
           >
             应用合同模板

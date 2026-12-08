@@ -15,16 +15,19 @@ import type {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** 类型上限 */
+/** 类型上限（默认启用数） */
 export const DEMAND_KIND_LIMITS: Record<DemandDestinationKind, number> = {
-  students: 8,
-  residents: 10,
-  workers: 8,
-  shoppers: 4,
+  students: 15,
+  residents: 40,
+  workers: 15,
+  shoppers: 10,
 };
 
-/** 总上限 */
-export const DEMAND_MAX = 30;
+/** 总上限（默认启用） */
+export const DEMAND_MAX = 80;
+
+/** 路线计算建议上限（超出提示用户分批） */
+export const ROUTE_MAX_RECOMMENDED = 100;
 
 /** 大/中/小规模权重 */
 export const SIZE_CLASS_WEIGHTS: Record<"small" | "medium" | "large", number> = {
@@ -36,12 +39,29 @@ export const SIZE_CLASS_WEIGHTS: Record<"small" | "medium" | "large", number> = 
 /** 默认（未填规模）权重 */
 export const DEFAULT_SIZE_WEIGHT = 3;
 
-/** 名称去重后缀（入口/楼栋/期数/单元/栋号，含全角和半角括号） */
-const NAME_SUFFIX_RE = /[（(]\s*(?:东门|西门|南门|北门|一期|二期|三期|四期|\d+期|\d+号楼|\d+栋|\d+单元|[东南西北]门)\s*[）)]?\s*$|[（(]\s*(?:东门|西门|南门|北门|一期|二期|三期|四期|\d+期|\d+号楼|\d+栋|\d+单元|[东南西北]门)\s*[）)].*$/;
+/**
+ * 名称规范化（两级）：
+ * 1. 去掉括号后缀（东门/西门/一期/二期/1号楼/3栋...）
+ * 2. 去掉直接结尾的楼栋/门/期/区后缀（无括号形式）
+ */
+const PAREN_SUFFIX_RE = /[（(]\s*(?:东门|西门|南门|北门|一期|二期|三期|四期|\d+期|\d+号楼|\d+栋|\d+单元|[东南西北]门|[A-Z]区|[ABCD]区)\s*[）)].*$/;
+const TRAILING_SUFFIX_RE = /[\s\-–_]*(?:东门|西门|南门|北门|一期|二期|三期|四期|五期|\d+期|\d+号楼|\d+栋|\d+幢|\d+单元|[东南西北]门|[A-Z]区|[ABCD]区)$/;
 
-/** 规范化名称（去后缀 → trim） */
+/** 规范化名称（去两级后缀 → trim） */
 function normalizeName(name: string): string {
-  return (name || "").replace(NAME_SUFFIX_RE, "").trim() || (name || "").trim();
+  const raw = (name || "").trim();
+  if (!raw) return raw;
+  let s = raw.replace(PAREN_SUFFIX_RE, "").trim();
+  if (!s) s = raw.replace(/[（(].*[）)]$/, "").trim();
+  s = s.replace(TRAILING_SUFFIX_RE, "").trim();
+  return s || raw;
+}
+
+/** 提取主体前缀（取名称前 4~10 字，用于园区级聚合） */
+function nameStem(name: string): string {
+  const n = normalizeName(name);
+  if (n.length <= 6) return n;
+  return n.slice(0, Math.min(10, Math.max(6, Math.ceil(n.length * 0.7))));
 }
 
 /** 两点平面距离（米） */
@@ -51,10 +71,11 @@ export function poiDistanceM(center: { lng: number; lat: number }, p: { lng: num
 }
 
 /**
- * 目的地去重：
- * 1. amapId 相同去重。
- * 2. 无 id 时：规范化名称相同 + 坐标 50 米内 → 同一目的地。
- * 3. 保留优先级：有规模输入 > 距离更近 > 原始顺序。
+ * 目的地去重（两级聚合）：
+ * 1. amapId 相同 → 同一 POI。
+ * 2. 规范化名称相同 + 300 米内 → 同一目的地（园区/校区级聚合，合并楼栋）。
+ * 3. 主体前缀相同 + 300 米内 → 同一园区（如"杭电绍兴产业学院1号楼/3号楼"→同一个）。
+ * 4. 保留优先级：有规模输入 > 距离更近 > 原始顺序。
  */
 export function dedupeDemandDestinations(center: { lng: number; lat: number }, destinations: DemandDestination[]): DemandDestination[] {
   const seen = new Map<string, { dest: DemandDestination; index: number }>();
@@ -62,8 +83,23 @@ export function dedupeDemandDestinations(center: { lng: number; lat: number }, d
   for (const d of destinations) {
     if (!d.name.trim() || !Number.isFinite(d.lng) || !Number.isFinite(d.lat)) continue;
 
-    const key = d.amapId ? `id:${d.amapId}` : `n:${normalizeName(d.name)}@${(d.lng).toFixed(3)},${(d.lat).toFixed(3)}`;
-    const existing = seen.get(key);
+    const normalized = normalizeName(d.name);
+    const stem = nameStem(d.name);
+
+    // 优先用精确 key，其次用 stem 聚合
+    let key = d.amapId ? `id:${d.amapId}` : `n:${normalized}@${(d.lng).toFixed(3)},${(d.lat).toFixed(3)}`;
+    let existing = seen.get(key);
+
+    // 尝试 stem 聚合：找已有项中 stem 相同且 300 米内的
+    if (!existing) {
+      for (const [k, v] of seen) {
+        if (nameStem(v.dest.name) === stem && poiDistanceM(v.dest, d) <= 300) {
+          key = k;
+          existing = v;
+          break;
+        }
+      }
+    }
 
     if (existing) {
       const hasSize = (x: DemandDestination) => x.sizeMode !== "default";

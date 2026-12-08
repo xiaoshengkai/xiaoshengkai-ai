@@ -17,6 +17,7 @@ import ProductEditor from "./product-editor";
 import MenuAssistantPanel from "./menu-assistant-panel";
 import BasketEditor from "./basket-editor";
 import DeliveryDemandPanel from "./delivery-demand-panel";
+import BasketPrefMatrix from "./basket-pref-matrix";
 import PlatformRulesEditor from "./platform-rules-editor";
 import ActivityEditor from "./activity-editor";
 import AudienceMixEditor from "./audience-mix-editor";
@@ -127,6 +128,7 @@ function LevelBody({
       return (
         <div className="space-y-4">
           <AudienceMixEditor store={store} onChange={(profile) => set({ profile })} />
+          <BasketPrefMatrix store={store} onChange={onChange} />
           <AnnualForecastPanel store={store} onUpdate={onChange} />
           <RiskTaxEditor
             loss={store.loss}

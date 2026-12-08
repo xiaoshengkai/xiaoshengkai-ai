@@ -598,6 +598,12 @@ export interface DemandDestination {
   routeDurationMin?: number;
   routeFetchedAt?: number;
   routeStatus?: "pending" | "ready" | "failed";
+  /** 骑行路线点列（最多约 100 点，Loca 粒子路径用） */
+  routePath?: Array<{ lng: number; lat: number }>;
+  /** 距离来源：riding=实际骑行 / straight-estimate=直线×1.25 / base-fallback=2.5km 基础档 */
+  routeDistanceSource?: "riding" | "straight-estimate" | "base-fallback";
+  /** 聚合前的子 POI（楼栋/入口，不参与计算，仅展示） */
+  childPois?: Array<{ name: string; lng: number; lat: number }>;
 }
 
 /** 客群 × 购物篮偏好（每类内部合计 100%） */

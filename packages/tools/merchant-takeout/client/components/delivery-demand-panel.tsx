@@ -7,10 +7,12 @@ import type { MerchantStore, DemandDestination, DemandDestinationKind } from "..
 import { loadAMap } from "./amap-loader";
 import {
   selectDemandDestinations,
+  allocateAudienceDestinations,
   deriveDistanceMix,
   demandCoverage,
   classifyDemandPoi,
   ROUTE_MAX_RECOMMENDED,
+  type DestinationAllocation,
 } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
 import NumberField from "./number-field";
@@ -31,10 +33,15 @@ const KIND_LABELS: Record<DemandDestinationKind, string> = {
 
 const KIND_SEARCH_CODES: Record<DemandDestinationKind, string> = {
   students: "141200",
-  residents: "120300",
+  residents: "120000", // 住宅大类（含小区/公寓/社区，覆盖更广）
   workers: "120200",
   shoppers: "060100",
 };
+
+/** 分析半径范围 */
+const ANALYSIS_RADIUS_MIN = 1;
+const ANALYSIS_RADIUS_MAX = 8;
+const ANALYSIS_RADIUS_DEFAULT = 4;
 
 interface DeliveryDemandPanelProps {
   store: MerchantStore;
@@ -51,10 +58,12 @@ type Phase = "idle" | "searching" | "editing" | "routing" | "done";
 export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandPanelProps) {
   const [phase, setPhase] = useState<Phase>(store.deliveryDemand ? "done" : "idle");
   const [destinations, setDestinations] = useState<DemandDestination[]>(store.deliveryDemand?.destinations ?? []);
+  const [radiusKm, setRadiusKm] = useState(store.deliveryDemand?.radiusKm ?? ANALYSIS_RADIUS_DEFAULT);
   const [searching, setSearching] = useState(false);
   const [routing, setRouting] = useState(false);
   const [routeProgress, setRouteProgress] = useState({ done: 0, total: 0 });
   const [derivedMix, setDerivedMix] = useState(store.platformRules.deliveryDistanceMix ?? null);
+  const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
 
   const location = store.locations.find((l) => l.selected);
   const audience = store.profile.audience;
@@ -94,7 +103,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     try {
       const amap = await loadAMap();
       const center = [location.lng, location.lat];
-      const radius = Math.max(location.deliveryRadius, 2) * 1000;
+      const radius = Math.max(radiusKm, ANALYSIS_RADIUS_MIN) * 1000;
       const allPois: DemandDestination[] = [];
       let rawCount = 0;
       let excludedCount = 0;
@@ -162,7 +171,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     } finally {
       setSearching(false);
     }
-  }, [location]);
+  }, [location, radiusKm]);
 
   const calculateRoutes = useCallback(async () => {
     if (!location) return;
@@ -233,25 +242,18 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         setDestinations(updated.map((d) => ({ ...d })));
       }
 
-      // 推导距离分布
+      // 推导距离分布（使用实际目的地分配，不再传空数组）
       setDestinations(updated);
       const fallback = store.platformRules.deliveryDistanceMix;
-      const mix = deriveDistanceMix(audience ?? { students: 0, workers: 0, residents: 0, shoppers: 0, other: 100, confirmed: true }, [], fallback);
-      // 手动计算分布（没有分配时直接用目的地距离）
-      const enabledDests = updated.filter((d) => d.enabled && d.routeDistanceKm !== undefined);
-      if (enabledDests.length > 0 && audience) {
-        const coverage = demandCoverage(updated);
-        // 简化：直接用推导分布（由利润分布引擎的分配逻辑在经营结算使用）
-        const mix2 = deriveDistanceMix(
-          audience,
-          // 构建一个简单的 allocation 让 deriveDistanceMix 工作
-          [],
-          fallback,
-        );
-        setDerivedMix(mix2 ?? mix);
-      } else {
-        setDerivedMix(mix);
-      }
+      const defaultAudience = { students: 0, workers: 0, residents: 0, shoppers: 0, other: 100, confirmed: true };
+      const allocs = allocateAudienceDestinations(
+        audience ?? defaultAudience,
+        updated,
+        location ? { lng: location.lng, lat: location.lat } : undefined,
+      );
+      const mix = deriveDistanceMix(audience ?? defaultAudience, allocs, fallback);
+      setDerivedMix(mix);
+      setAllocations(allocs);
       setPhase("done");
       toast(`路线计算完成（${updated.filter((d) => d.routeStatus === "ready").length}/${enabled.length} 成功）`);
     } catch (e) {
@@ -268,7 +270,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       ...store,
       deliveryDemand: {
         locationId: location.id,
-        radiusKm: location.deliveryRadius,
+        radiusKm,
         destinations,
         preferencesConfirmed: store.deliveryDemand?.preferencesConfirmed ?? false,
         basketPreferences: store.deliveryDemand?.basketPreferences,
@@ -281,7 +283,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     };
     onChange(newStore);
     toast("🟢 配送覆盖模型已确认");
-  }, [location, derivedMix, destinations, store, onChange]);
+  }, [location, radiusKm, derivedMix, destinations, store, onChange]);
 
   const coverage = demandCoverage(destinations);
 
@@ -291,13 +293,25 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         <div>
           <h3 className="text-sm font-bold text-foreground">配送覆盖分析</h3>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            以店铺为中心搜索 4km 内大学/小区/写字楼/商场，合并同一园区楼栋，计算骑行路线并推导配送距离分布
+            以店铺为中心搜索分析半径内大学/小区/写字楼/商场，合并园区楼栋，计算骑行路线并推导配送距离分布
           </p>
         </div>
       </div>
 
       {/* 操作按钮 */}
-      <div className="flex gap-2 flex-wrap">
+      <div className="flex gap-2 flex-wrap items-center">
+        <div className="flex items-center gap-1.5">
+          <label className="text-[11px] text-muted-foreground shrink-0" htmlFor="analysis-radius">分析半径</label>
+          <NumberField
+            id="analysis-radius"
+            value={radiusKm}
+            onChange={(v) => setRadiusKm(Math.min(ANALYSIS_RADIUS_MAX, Math.max(ANALYSIS_RADIUS_MIN, v)))}
+            step={0.5}
+            min={ANALYSIS_RADIUS_MIN}
+            max={ANALYSIS_RADIUS_MAX}
+          />
+          <span className="text-[10px] text-muted-foreground shrink-0">km</span>
+        </div>
         <button
           onClick={() => void searchPois()}
           disabled={searching || !location}
@@ -418,6 +432,14 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                     </select>
                   )}
                 </div>
+                {allocations.length > 0 && (() => {
+                  const alloc = allocations.find((a) => a.destination.id === d.id);
+                  return alloc ? (
+                    <span className="text-[10px] font-mono text-primary">
+                      占总订单 {(alloc.totalOrderShare * 100).toFixed(1)}%
+                    </span>
+                  ) : null;
+                })()}
               </div>
             </div>
           ))}

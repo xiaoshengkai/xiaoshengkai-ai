@@ -19,7 +19,7 @@ import type {
   LocationCosts,
   RentPaymentMonths,
 } from "./types";
-import { merchantDeliveryServiceFee } from "./delivery";
+import { merchantDeliveryServiceFee, capDeliveryFee } from "./delivery";
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -41,6 +41,7 @@ export interface BasketResult {
   lossCost: number;
   packagingCost: number;
   contribution: number;
+  cardUnstable: boolean; // 超级吃货卡档位震荡（UI 提示以结算单复核）
 }
 
 export interface MonthInput {
@@ -157,6 +158,7 @@ export function calculateBasket(
   let subtotal = grossProduct;
   let totalDiscount = 0;
   let merchantDiscountCost = 0;
+  let cardUnstable = false;
   const activityMap = new Map<string, StoreActivity>(activities.list.map((a) => [a.id, a]));
   for (const id of activities.stackOrder) {
     const act = activityMap.get(id);
@@ -177,27 +179,36 @@ export function calculateBasket(
       subtotal -= d;
       merchantCost = d * act.merchantShare;
     } else {
-      // 超级吃货卡 v2：商家阶梯补贴 + 平台触发式跟补（未达门槛/未补满档位 → 平台为 0）
+      // 超级吃货卡 v4：基础出资 + 加码 2:1；按顾客最终实付选档（固定点迭代）
       const amounts = foodieCardAmounts(act, subtotal);
       d = Math.min(amounts.total, subtotal);
       subtotal -= d;
-      merchantCost = Math.min(amounts.merchant, d);
+      merchantCost = amounts.merchantTotal;
+      cardUnstable = cardUnstable || amounts.unstable;
     }
     totalDiscount += d;
     merchantDiscountCost += merchantCost;
   }
 
   const cb = rules.commissionBase;
+  // v4 佣金基数：勾选项之和 - 商家实际活动支出（不减平台补贴）
   const commissionBase = Math.max(
     (cb.includeProduct ? grossProduct : 0) +
       (cb.includePackagingFee ? packagingIncome : 0) +
       (cb.includeDeliveryFee ? deliveryIncome : 0) -
-      (rules.discountBeforeCommission ? totalDiscount : 0),
+      (rules.discountBeforeCommission ? merchantDiscountCost : 0),
     0,
   );
   const commission = Math.max(commissionBase * (rules.commissionRate ?? 0), rules.minCommission ?? 0);
   const platformFee = commission + (rules.fixedServiceFee ?? 0);
-  const merchantDeliveryCost = merchantDeliveryServiceFee(rules, grossProduct);
+
+  // 配送费封顶基数（= 佣金基数口径：商品原价 + 包装费 - 商家活动支出）
+  const deliveryCapBase = Math.max(
+    (cb.includeProduct ? grossProduct : 0) + (cb.includePackagingFee ? packagingIncome : 0) - merchantDiscountCost,
+    0,
+  );
+  const rawDeliveryFee = merchantDeliveryServiceFee(rules, grossProduct);
+  const merchantDeliveryCost = capDeliveryFee(rawDeliveryFee, deliveryCapBase, rules.deliveryFeeCapRate);
 
   const settlement =
     grossProduct +
@@ -232,6 +243,7 @@ export function calculateBasket(
     lossCost,
     packagingCost,
     contribution,
+    cardUnstable,
   };
 }
 

@@ -1,80 +1,139 @@
 /**
- * 外卖开店模拟器 — 超级吃货卡 v2 规则（商家为主、平台为辅的联合补贴）
- * 规则来自商家后台/合同，公网无公开来源；纯函数、确定性。
+ * 外卖开店模拟器 — 超级吃货卡 v4 规则（基础出资 + 加码出资 2:1）
+ * 规则来自业务经理合同，公网无公开来源；纯函数、确定性。
  *
- * 机制：
- * 1. 券门槛 T 决定商家补贴档位上限 merchantCap(T)（阶梯左闭右开）。
- * 2. 订单商品金额达到券门槛券才生效；未达门槛双方补贴均为 0。
- * 3. 商家实际补满档位上限，平台才跟补；平台实际补贴为手填值（按后台/结算单），
- *    上限 = min(merchantCap, 12)。商家未补满/未参与 → 平台补贴强制 0。
+ * 机制（2026-12 绍兴合同确认）：
+ * 1. 选档依据 = 顾客最终商品实付价（非商品原价、非券门槛）。
+ * 2. 基础出资：商家实际 + 平台实际（均后台手填，仅做档位上限钳制）。
+ * 3. 加码出资：商家实际（后台手填，≤ 档位上限）；平台 = 商家 / 2（2:1 自动计算）。
+ * 4. 档位互斥：按实付落入唯一档；因优惠影响实付，选档用固定点迭代（最多 6 次，震荡取保守）。
  */
 
-/** 平台跟补上限封顶（规则仅列到 12 档，高档统一按 12 保守处理） */
-export const FOODIE_PLATFORM_CAP = 12;
-
 export interface FoodieCardTier {
-  /** 门槛下限（含） */
+  /** 顾客商品实付下限（含） */
   min: number;
-  /** 门槛上限（不含） */
+  /** 顾客商品实付上限（不含） */
   max: number;
-  /** 商家补贴档位上限（元） */
-  merchantCap: number;
+  /** 基础出资·商家上限（元） */
+  baseMerchantCap: number;
+  /** 基础出资·平台上限（元） */
+  basePlatformCap: number;
+  /** 加码出资·商家上限（元） */
+  boostMerchantCap: number;
 }
 
-/** 券门槛 → 商家档位上限（左闭右开；128 以上为 Infinity） */
+/** 6 档出资上限表（来自业务经理红包规则截图） */
 export const FOODIE_CARD_TIERS: FoodieCardTier[] = [
-  { min: 0, max: 20, merchantCap: 5 },
-  { min: 20, max: 28, merchantCap: 6 },
-  { min: 28, max: 38, merchantCap: 8 },
-  { min: 38, max: 48, merchantCap: 10 },
-  { min: 48, max: 58, merchantCap: 12 },
-  { min: 58, max: 68, merchantCap: 14 },
-  { min: 68, max: 88, merchantCap: 15 },
-  { min: 88, max: 128, merchantCap: 18 },
-  { min: 128, max: Infinity, merchantCap: 22 },
+  { min: 0, max: 30, baseMerchantCap: 5, basePlatformCap: 5, boostMerchantCap: 1 },
+  { min: 30, max: 50, baseMerchantCap: 8, basePlatformCap: 1, boostMerchantCap: 3 },
+  { min: 50, max: 70, baseMerchantCap: 12, basePlatformCap: 2, boostMerchantCap: 3 },
+  { min: 70, max: 90, baseMerchantCap: 14, basePlatformCap: 3, boostMerchantCap: 2 },
+  { min: 90, max: 120, baseMerchantCap: 16, basePlatformCap: 4, boostMerchantCap: 2 },
+  { min: 120, max: Infinity, baseMerchantCap: 19, basePlatformCap: 5, boostMerchantCap: 6 },
 ];
 
-/** 商家补贴档位上限（非法门槛按 <20 档处理） */
-export function foodieMerchantCap(threshold: number): number {
-  const t = Number.isFinite(threshold) ? Math.max(0, threshold) : 0;
-  const tier = FOODIE_CARD_TIERS.find((x) => t >= x.min && t < x.max);
-  return tier?.merchantCap ?? 5;
-}
-
-/** 平台跟补上限 = min(商家档位上限, 12) */
-export function foodiePlatformCap(threshold: number): number {
-  return Math.min(foodieMerchantCap(threshold), FOODIE_PLATFORM_CAP);
+/** 按顾客最终商品实付价查找档位（左闭右开）；未命中按最低档 */
+export function foodieCardTier(finalProductPayment: number): FoodieCardTier {
+  const v = Number.isFinite(finalProductPayment) ? Math.max(0, finalProductPayment) : 0;
+  return FOODIE_CARD_TIERS.find((t) => v >= t.min && v < t.max) ?? FOODIE_CARD_TIERS[0];
 }
 
 export interface FoodieCardInput {
-  threshold: number;
-  merchantSubsidy: number;
-  platformSubsidy: number;
+  threshold: number; // 券使用门槛（订单商品金额 ≥ 此值才生效）
+  baseMerchantSubsidy: number; // 基础出资·商家实际（后台手填）
+  basePlatformSubsidy: number; // 基础出资·平台实际（后台手填）
+  boostMerchantSubsidy: number; // 加码出资·商家实际（后台手填）
 }
 
 export interface FoodieCardAmounts {
-  /** 商家实际补贴（元） */
+  /** 基础出资·商家实际（钳到档位） */
   merchant: number;
-  /** 平台实际补贴（元） */
+  /** 基础出资·平台实际（钳到档位） */
   platform: number;
-  /** 总优惠 = 商家 + 平台 */
+  /** 加码出资·商家实际（钳到档位） */
+  boostMerchant: number;
+  /** 加码出资·平台实际（= boostMerchant / 2） */
+  boostPlatform: number;
+  /** 商家总承担 = 基础商家 + 加码商家 */
+  merchantTotal: number;
+  /** 平台总承担 = 基础平台 + 加码平台 */
+  platformTotal: number;
+  /** 总优惠 = 商家总 + 平台总 */
   total: number;
+  /** 震荡未收敛时为 true（UI 提示以结算单复核） */
+  unstable: boolean;
 }
 
 /**
- * 计算一单的吃货卡双方补贴：
- * - 订单商品金额 < 券门槛：双方均为 0。
- * - 商家实际补贴（钳制到档位）未补满档位上限：平台为 0。
- * - 补满档位：平台 = min(手填平台补贴, 平台上限)。
+ * 计算一单的吃货卡出资（固定点选档）。
+ * 1. 从 preDiscountAmount 所在档开始。
+ * 2. 按该档钳制出资 → 计算最终实付 → 重选档。
+ * 3. 最多 6 次；档位稳定后返回；震荡取商家承担更高的保守结果。
+ * 4. preDiscountAmount < threshold：不生效，全 0。
  */
-export function foodieCardAmounts(card: FoodieCardInput, orderAmount: number): FoodieCardAmounts {
-  const cap = foodieMerchantCap(card.threshold);
-  const platformCap = foodiePlatformCap(card.threshold);
+export function foodieCardAmounts(card: FoodieCardInput, preDiscountAmount: number): FoodieCardAmounts {
   const threshold = Number.isFinite(card.threshold) ? Math.max(0, card.threshold) : 0;
+  if (!(preDiscountAmount >= threshold)) {
+    return { merchant: 0, platform: 0, boostMerchant: 0, boostPlatform: 0, merchantTotal: 0, platformTotal: 0, total: 0, unstable: false };
+  }
 
-  if (!(orderAmount >= threshold)) return { merchant: 0, platform: 0, total: 0 };
+  const ZERO: FoodieCardAmounts = { merchant: 0, platform: 0, boostMerchant: 0, boostPlatform: 0, merchantTotal: 0, platformTotal: 0, total: 0, unstable: false };
 
-  const merchant = Math.min(Math.max(0, card.merchantSubsidy || 0), cap);
-  const platform = merchant >= cap ? Math.min(Math.max(0, card.platformSubsidy || 0), platformCap) : 0;
-  return { merchant, platform, total: merchant + platform };
+  /** 按当前档计算出资并返回最终实付 */
+  const computeForTier = (tier: FoodieCardTier): { amounts: FoodieCardAmounts; finalPayment: number } => {
+    const merchant = Math.min(Math.max(0, card.baseMerchantSubsidy || 0), tier.baseMerchantCap);
+    const platform = Math.min(Math.max(0, card.basePlatformSubsidy || 0), tier.basePlatformCap);
+    const boostMerchant = Math.min(Math.max(0, card.boostMerchantSubsidy || 0), tier.boostMerchantCap);
+    const boostPlatform = r2(boostMerchant / 2);
+    const total = merchant + platform + boostMerchant + boostPlatform;
+    // 总优惠不超过剩余商品金额
+    const cappedTotal = Math.min(total, preDiscountAmount);
+    // 按原比例分摊（简化：先扣商家后扣平台，与计算引擎的 merchant-first 一致）
+    let remaining = cappedTotal;
+    const m = Math.min(merchant + boostMerchant, remaining);
+    remaining -= m;
+    const p = Math.min(platform + boostPlatform, remaining);
+    const finalPayment = preDiscountAmount - m - p;
+    const amounts: FoodieCardAmounts = {
+      merchant: Math.min(merchant, m),
+      platform: Math.min(platform, p),
+      boostMerchant: m - Math.min(merchant, m),
+      boostPlatform: p - Math.min(platform, p),
+      merchantTotal: m,
+      platformTotal: p,
+      total: m + p,
+      unstable: false,
+    };
+    return { amounts, finalPayment };
+  };
+
+  // 固定点迭代：从活动前金额所在档开始
+  let currentTier = foodieCardTier(preDiscountAmount);
+  let current = computeForTier(currentTier);
+  const visited = new Set<string>([tierKey(currentTier)]);
+
+  for (let i = 0; i < 6; i++) {
+    const nextTier = foodieCardTier(current.finalPayment);
+    if (tierKey(nextTier) === tierKey(currentTier)) break; // 稳定
+    const key = tierKey(nextTier);
+    if (visited.has(key)) {
+      // 震荡：取保守结果（当前的与下一个中商家承担更高的）
+      const next = computeForTier(nextTier);
+      const result = next.amounts.merchantTotal > current.amounts.merchantTotal ? next : current;
+      result.amounts.unstable = true;
+      return result.amounts;
+    }
+    visited.add(key);
+    currentTier = nextTier;
+    current = computeForTier(nextTier);
+  }
+  return current.amounts;
+}
+
+function tierKey(t: FoodieCardTier): string {
+  return `${t.min}-${t.max}`;
+}
+
+function r2(n: number): number {
+  return Math.round(n * 100) / 100;
 }

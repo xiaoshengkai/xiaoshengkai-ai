@@ -44,7 +44,7 @@ function makeStore(): MerchantStore {
     fixedServiceFee: 0,
     merchantDeliveryFee: 3,
     customerDeliveryFee: 0,
-    deliveryPricing: { mode: "distance", baseDistanceKm: 2.5, baseFee: 2.2, extraStepKm: 0.1, extraFeePerStep: 0.16, maxDistanceKm: 3, roundMode: "ceil" },
+    deliveryPricing: { mode: "distance", baseDistanceKm: 2.5, baseFee: 2.2, tiers: [{ fromKm: 2.5, toKm: null, stepKm: 0.1, feePerStep: 0.16 }], maxDistanceKm: 3, roundMode: "ceil" },
     nightOrderShare: 0.2,
     commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: false },
     discountBeforeCommission: false,
@@ -117,7 +117,7 @@ test("无活动时各月资金恒等式成立", () => {
 test("有吃货卡时各月资金恒等式成立", () => {
   const s = makeStore();
   s.activities = {
-    list: [{ id: "fc1", type: "superFoodieCard", threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 }],
+    list: [{ id: "fc1", type: "superFoodieCard", threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 0, boostMerchantSubsidy: 0 }],
     stackOrder: ["fc1"],
   };
   for (const phase of buildPhases(s)) {
@@ -130,7 +130,7 @@ test("吃货卡+满减+红包叠加时资金恒等式成立", () => {
   const s = makeStore();
   s.activities = {
     list: [
-      { id: "fc1", type: "superFoodieCard", threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 },
+      { id: "fc1", type: "superFoodieCard", threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 0, boostMerchantSubsidy: 0 },
       { id: "fr1", type: "fullReduction", threshold: 20, reduction: 3, merchantShare: 1 },
       { id: "rp1", type: "redPacket", amount: 2, merchantShare: 0.5 },
     ],
@@ -145,7 +145,7 @@ test("吃货卡+满减+红包叠加时资金恒等式成立", () => {
 test("calculateBasket 层面恒等式：顾客实付+补贴-费=结算", () => {
   const s = makeStore();
   s.activities = {
-    list: [{ id: "fc1", type: "superFoodieCard", threshold: 20, merchantSubsidy: 5, platformSubsidy: 2 }],
+    list: [{ id: "fc1", type: "superFoodieCard", threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 2, boostMerchantSubsidy: 0 }],
     stackOrder: ["fc1"],
   };
   for (const b of s.baskets) {

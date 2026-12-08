@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { StoreActivities, StoreActivity } from "../../lib/types";
 import { formatMoney } from "../../lib/numbers";
-import { foodieMerchantCap, foodiePlatformCap, foodieCardAmounts } from "../../lib/foodie-card";
+import { foodieCardTier } from "../../lib/foodie-card";
 import NumberField from "./number-field";
 
 const uid = () =>
@@ -21,7 +21,7 @@ const TYPE_LABELS: Record<StoreActivity["type"], string> = {
 function newActivity(type: StoreActivity["type"], id = uid()): StoreActivity {
   if (type === "discount") return { id, type, rate: 0.9, merchantShare: 1 };
   if (type === "fullReduction") return { id, type, threshold: 0, reduction: 0, merchantShare: 1 };
-  if (type === "superFoodieCard") return { id, type, threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 };
+  if (type === "superFoodieCard") return { id, type, threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 0, boostMerchantSubsidy: 0 };
   return { id, type, amount: 0, merchantShare: 1 };
 }
 
@@ -30,9 +30,10 @@ function glance(a: StoreActivity): string {
   if (a.type === "discount") return `折后 ${(a.rate * 100).toFixed(0)}%`;
   if (a.type === "fullReduction") return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(a.reduction)}`;
   if (a.type === "redPacket") return `${formatMoney(a.amount)} 红包`;
-  const amounts = foodieCardAmounts(a, Number.POSITIVE_INFINITY);
-  const face = a.merchantSubsidy + a.platformSubsidy;
-  return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(face)}（商家 ${formatMoney(amounts.merchant)} · 平台 ${formatMoney(amounts.platform)}）`;
+  const total = a.baseMerchantSubsidy + a.basePlatformSubsidy + a.boostMerchantSubsidy + a.boostMerchantSubsidy / 2;
+  const merchant = a.baseMerchantSubsidy + a.boostMerchantSubsidy;
+  const platform = a.basePlatformSubsidy + a.boostMerchantSubsidy / 2;
+  return `满 ${formatMoney(a.threshold)} 减 ${formatMoney(total)}（商家 ${formatMoney(merchant)} · 平台 ${formatMoney(platform)}）`;
 }
 
 interface ActivityEditorProps {
@@ -40,7 +41,7 @@ interface ActivityEditorProps {
   onChange: (activities: StoreActivities) => void;
 }
 
-/** 超级吃货卡 v2 编辑器：券门槛 → 商家档位上限；商家补满档位平台才跟补（上限 min(档位,12)） */
+/** 超级吃货卡 v4 编辑器：基础出资（商家+平台手填）+ 加码出资（商家手填、平台=商家/2）；档位上限按实付选档 */
 function FoodieCardEditor({
   card,
   patch,
@@ -48,85 +49,44 @@ function FoodieCardEditor({
   card: Extract<StoreActivity, { type: "superFoodieCard" }>;
   patch: (p: Partial<StoreActivity>) => void;
 }) {
-  const merchantCap = foodieMerchantCap(card.threshold);
-  const platformCap = foodiePlatformCap(card.threshold);
-  const merchant = Math.min(Math.max(0, card.merchantSubsidy || 0), merchantCap);
-  const merchantFull = merchant >= merchantCap;
-  const platform = merchantFull ? Math.min(Math.max(0, card.platformSubsidy || 0), platformCap) : 0;
-  const face = merchant + platform;
-  const ratio = face > 0 ? Math.round((merchant / face) * 100) : null;
+  const boostPlatform = Math.round((card.boostMerchantSubsidy / 2) * 100) / 100;
+  const merchantTotal = card.baseMerchantSubsidy + card.boostMerchantSubsidy;
+  const platformTotal = card.basePlatformSubsidy + boostPlatform;
+  const face = merchantTotal + platformTotal;
+  const ratio = face > 0 ? Math.round((merchantTotal / face) * 100) : null;
 
   return (
     <div className="col-span-2 sm:col-span-4 space-y-2">
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div>
-          <label htmlFor={`act-threshold-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">券门槛（元，满此金额可用）</label>
-          <NumberField
-            id={`act-threshold-${card.id}`}
-            value={card.threshold}
-            onChange={(v) => {
-              // 门槛变化 → 档位上限变化，同步钳制双方补贴
-              const cap = foodieMerchantCap(v);
-              const pc = foodiePlatformCap(v);
-              const m = Math.min(Math.max(0, card.merchantSubsidy || 0), cap);
-              const full = m >= cap;
-              patch({ threshold: v, merchantSubsidy: m, platformSubsidy: full ? Math.min(Math.max(0, card.platformSubsidy || 0), pc) : 0 });
-            }}
-            min={0}
-            step={1}
-          />
+          <label htmlFor={`act-threshold-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">券使用门槛（元）</label>
+          <NumberField id={`act-threshold-${card.id}`} value={card.threshold} onChange={(v) => patch({ threshold: v })} min={0} step={1} />
         </div>
         <div>
-          <label htmlFor={`act-merchant-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">
-            商家补贴（元，档位上限 {merchantCap}）
-          </label>
-          <NumberField
-            id={`act-merchant-${card.id}`}
-            value={card.merchantSubsidy}
-            onChange={(v) => {
-              const m = Math.min(Math.max(0, v), merchantCap);
-              patch({ merchantSubsidy: m, platformSubsidy: m >= merchantCap ? card.platformSubsidy : 0 });
-            }}
-            min={0}
-            max={merchantCap}
-            step={0.5}
-          />
+          <label htmlFor={`act-bm-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">基础·商家出资（元）</label>
+          <NumberField id={`act-bm-${card.id}`} value={card.baseMerchantSubsidy} onChange={(v) => patch({ baseMerchantSubsidy: v })} min={0} step={0.5} />
         </div>
         <div>
-          <label htmlFor={`act-platform-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">
-            平台跟补（元，上限 {platformCap}）
-          </label>
-          <NumberField
-            id={`act-platform-${card.id}`}
-            value={card.platformSubsidy}
-            onChange={(v) => {
-              if (!merchantFull) {
-                patch({ platformSubsidy: 0 });
-                return;
-              }
-              patch({ platformSubsidy: Math.min(Math.max(0, v), platformCap) });
-            }}
-            min={0}
-            max={platformCap}
-            step={0.5}
-          />
+          <label htmlFor={`act-bp-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">基础·平台出资（元）</label>
+          <NumberField id={`act-bp-${card.id}`} value={card.basePlatformSubsidy} onChange={(v) => patch({ basePlatformSubsidy: v })} min={0} step={0.5} />
+        </div>
+        <div>
+          <label htmlFor={`act-boost-${card.id}`} className="text-[11px] text-muted-foreground block mb-0.5">加码·商家出资（元）</label>
+          <NumberField id={`act-boost-${card.id}`} value={card.boostMerchantSubsidy} onChange={(v) => patch({ boostMerchantSubsidy: v })} min={0} step={0.5} />
         </div>
       </div>
       <div className="brutal bg-muted/40 p-2 text-[11px] font-mono leading-relaxed">
         <div>
-          总券面 {formatMoney(face)}（商家 {formatMoney(merchant)} · 平台 {formatMoney(platform)}）
+          总券面 {formatMoney(face)}（商家 {formatMoney(merchantTotal)} · 平台 {formatMoney(platformTotal)}）
           {ratio !== null && ` · 商家承担 ${ratio}%`}
         </div>
         <div className="text-muted-foreground">
-          {merchantFull
-            ? "商家已补满档位，平台可跟补（实际金额以后台/结算单为准）"
-            : `商家未补满 ${merchantCap} 元档，平台不会跟补（当前平台补贴按 0 计）`}
+          加码平台 = 商家÷2（2:1 规则自动计算）= {formatMoney(boostPlatform)}
         </div>
       </div>
       <div className="brutal bg-orange-soft p-2 text-[11px] text-muted-foreground leading-relaxed">
-        商家为主、平台为辅：券门槛决定商家档位上限（20 以下 5 元 → 满 128 档 22 元）；
-        平台跟补上限 = min(商家档位, 12 元)，且商家补满档位才触发。订单未达券门槛时双方补贴均为 0。
-        佣金仍按券前原价计算，以结算单为准。
+        基础出资+加码出资（2:1）；按顾客最终商品实付价选档（6 档：&lt;30/30/50/70/90/120+）。
+        实际出资以商家后台为准，档位表仅做上限校。订单未达券门槛时双方出资均为 0。
       </div>
     </div>
   );

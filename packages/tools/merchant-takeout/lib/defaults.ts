@@ -38,19 +38,74 @@ function cleanProductEvidence(evidence: Partial<Record<EvidenceTarget, FieldEvid
   return cleaned;
 }
 
-/** 判断吃货卡是否为新模型（含 threshold 字段）；旧 base/boost/expand 模型迁移时删除 */
+/** 判断吃货卡是否为旧模型（v3：无 baseMerchantSubsidy）；v2：无 threshold */
 function isLegacyFoodieCard(a: unknown): boolean {
   const act = (a ?? {}) as Record<string, unknown>;
-  return act.type === "superFoodieCard" && !("threshold" in act);
+  return act.type === "superFoodieCard" && !("baseMerchantSubsidy" in act);
+}
+
+/** v4 迁移：v3 单段配送 → 多段 tier（保持旧结果数值不变） */
+function migrateDeliveryPricingV4(rules: Record<string, unknown>): Record<string, unknown> {
+  const pricing = rules.deliveryPricing as Record<string, unknown> | undefined;
+  if (!pricing || pricing.mode !== "distance") return rules;
+  if (Array.isArray(pricing.tiers)) return rules; // 已是 v4
+  const baseDistanceKm = Number(pricing.baseDistanceKm ?? 2.5);
+  const maxDistanceKm = Number(pricing.maxDistanceKm ?? 3);
+  const extraStepKm = Number(pricing.extraStepKm ?? 0.1);
+  const extraFeePerStep = Number(pricing.extraFeePerStep ?? 0.16);
+  return {
+    ...rules,
+    deliveryPricing: {
+      mode: "distance",
+      baseDistanceKm,
+      baseFee: pricing.baseFee,
+      tiers: [{ fromKm: baseDistanceKm, toKm: null, stepKm: extraStepKm, feePerStep: extraFeePerStep }],
+      maxDistanceKm,
+      roundMode: "ceil",
+    },
+  };
+}
+
+/** v4 迁移：nightOrderShare → timeChargeBands（21-24 档，另两档占 0） */
+function migrateTimeChargesV4(rules: Record<string, unknown>): Record<string, unknown> {
+  if (Array.isArray(rules.timeChargeBands)) return rules; // 已是 v4
+  const nightShare = Number(rules.nightOrderShare ?? 0);
+  return {
+    ...rules,
+    timeChargeBands: [
+      { startHour: 21, endHour: 24, fee: 0.5, orderShare: nightShare },
+      { startHour: 0, endHour: 3, fee: 1.0, orderShare: 0 },
+      { startHour: 3, endHour: 6, fee: 1.5, orderShare: 0 },
+    ],
+  };
+}
+
+/** v4 迁移：beyond2_5Km → from2_5To4Km + beyond4Km（旧占比全部归 2.5-4km，标为未确认） */
+function migrateDistanceMixV4(rules: Record<string, unknown>): Record<string, unknown> {
+  const mix = rules.deliveryDistanceMix as Record<string, number & { confirmed?: boolean }> | undefined;
+  if (!mix) return rules;
+  if ("from2_5To4Km" in mix) return rules; // 已是 v4
+  return {
+    ...rules,
+    deliveryDistanceMix: {
+      within1Km: mix.within1Km ?? 0,
+      within2Km: mix.within2Km ?? 0,
+      within2_5Km: mix.within2_5Km ?? 0,
+      from2_5To4Km: mix.beyond2_5Km ?? 0,
+      beyond4Km: 0,
+      confirmed: false, // 距离分布需重新确认（拆档后）
+    },
+  };
 }
 
 /**
  * 规范化店铺：
  * 1. 为缺稳定 ID 的基础人员与阶梯人员补 UUID（旧数据兼容）。
- * 2. dataVersion<2：迁移商品模型（删旧成本字段、空配方）、补 materials 数组、清理商品成本证据。
- * 3. dataVersion<3：删除旧模型（base/boost/expand）超级吃货卡——新规则为商家阶梯补贴+平台触发跟补，
- *    旧券自动换算易生成错误补贴，删除后由用户按新规则重新添加；其他活动保留。
- * 幂等：v3 数据不重复迁移；不创建 fieldEvidence、不改任何业务数值。
+ * 2. dataVersion<2：迁移商品模型。
+ * 3. dataVersion<3：删除旧模型（base/boost/expand）超级吃货卡。
+ * 4. dataVersion<4：配送单段→多段 tier；nightOrderShare→timeChargeBands；
+ *    距离分布 beyond2_5Km→from2_5To4Km+beyond4Km；删除 v3 超级吃货卡（基础+加码新模型无法自动换算）。
+ * 幂等：v4 数据不重复迁移；不创建 fieldEvidence、不改已确认业务数值。
  */
 export function normalizeStore(store: MerchantStore): MerchantStore {
   const base = (store.staffing?.base ?? []).map(withStaffId);
@@ -84,6 +139,33 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
       }
     }
     next = { ...next, dataVersion: 3 };
+  }
+  if (version < 4) {
+    // 配送：单段→多段 tier
+    let rules = migrateDeliveryPricingV4(next.platformRules as unknown as Record<string, unknown>);
+    // 时段：nightOrderShare → timeChargeBands
+    rules = migrateTimeChargesV4(rules);
+    // 距离分布：beyond2_5Km → from2_5To4Km + beyond4Km
+    rules = migrateDistanceMixV4(rules);
+    next = { ...next, platformRules: rules as unknown as MerchantStore["platformRules"] };
+
+    // 删除 v3 超级吃货卡（新基础+加码模型无法自动换算，由用户按后台重新添加）
+    const acts = next.activities;
+    if (acts && Array.isArray(acts.list)) {
+      const removedV3 = new Set(
+        acts.list.filter((a) => isLegacyFoodieCard(a)).map((a) => (a as { id: string }).id),
+      );
+      if (removedV3.size > 0) {
+        next = {
+          ...next,
+          activities: {
+            list: acts.list.filter((a) => !removedV3.has((a as { id: string }).id)),
+            stackOrder: (acts.stackOrder ?? []).filter((id) => !removedV3.has(id)),
+          },
+        };
+      }
+    }
+    next = { ...next, dataVersion: 4 };
   }
   // 防御：任何版本都保证 materials 数组存在
   if (!Array.isArray(next.materials)) next = { ...next, materials: [] };
@@ -178,6 +260,6 @@ export function createEmptyStore(name: string): MerchantStore {
         kitchen: { level: 0, waterCount: 0 },
       },
     },
-    dataVersion: 3,
+    dataVersion: 4,
   };
 }

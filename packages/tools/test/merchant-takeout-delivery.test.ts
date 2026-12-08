@@ -1,14 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { DeliveryPricing, DeliveryDistanceMix, PlatformRules } from "../merchant-takeout/lib/types";
-import { computeDeliveryFee, computeAverageDeliveryFee, normalizeDistanceMix, averageMerchantDeliveryFee, computePriceCharge, merchantDeliveryServiceFee } from "../merchant-takeout/lib/delivery";
+import type { DeliveryPricing, DeliveryDistanceMix, PlatformRules, TimeChargeBand } from "../merchant-takeout/lib/types";
+import {
+  computeDeliveryFee,
+  computeAverageDeliveryFee,
+  normalizeDistanceMix,
+  averageMerchantDeliveryFee,
+  computePriceCharge,
+  computeTimeCharges,
+  merchantDeliveryServiceFee,
+  capDeliveryFee,
+} from "../merchant-takeout/lib/delivery";
 
-const distancePricing: DeliveryPricing = {
+/** 绍兴合同多段阶梯 */
+const shaoxingPricing: DeliveryPricing = {
+  mode: "distance",
+  baseDistanceKm: 2.5,
+  baseFee: 2.8,
+  tiers: [
+    { fromKm: 2.5, toKm: 4, stepKm: 0.5, feePerStep: 0.35 },
+    { fromKm: 4, toKm: null, stepKm: 0.5, feePerStep: 0.5 },
+  ],
+  maxDistanceKm: 8,
+  roundMode: "ceil",
+};
+
+/** 旧 v3 单段（迁移后兼容） */
+const v3SingleTier: DeliveryPricing = {
   mode: "distance",
   baseDistanceKm: 2.5,
   baseFee: 2,
-  extraStepKm: 0.1,
-  extraFeePerStep: 0.16,
+  tiers: [{ fromKm: 2.5, toKm: null, stepKm: 0.1, feePerStep: 0.16 }],
   maxDistanceKm: 3,
   roundMode: "ceil",
 };
@@ -16,47 +38,86 @@ const distancePricing: DeliveryPricing = {
 function rules(over: Partial<PlatformRules> = {}): PlatformRules {
   return {
     platform: "taobao-flash",
-    commissionRate: 0.08,
-    commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
-    discountBeforeCommission: false,
+    commissionRate: 0.076,
+    commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: false },
+    discountBeforeCommission: true,
     confirmed: true,
     source: {},
     ...over,
   };
 }
 
-test("computeDeliveryFee 距离阶梯：基础/向上取整/封顶", () => {
-  assert.equal(computeDeliveryFee(distancePricing, 1), 2);
-  assert.equal(computeDeliveryFee(distancePricing, 2.5), 2);
-  assert.equal(computeDeliveryFee(distancePricing, 2.55), 2.16);
-  assert.equal(computeDeliveryFee(distancePricing, 2.6), 2.16);
-  assert.equal(computeDeliveryFee(distancePricing, 2.7), 2.32);
-  assert.equal(computeDeliveryFee(distancePricing, 3.0), 2.8);
-  assert.equal(computeDeliveryFee(distancePricing, 3.5), 2.8);
+test("绍兴多段距离：2.5km=2.80 / 3.0=3.15 / 4.0=3.85 / 4.5=4.35 / 5.0=4.85", () => {
+  assert.equal(computeDeliveryFee(shaoxingPricing, 1), 2.8);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 2.5), 2.8);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 3.0), 3.15);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 3.5), 3.5);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 4.0), 3.85);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 4.5), 4.35);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 5.0), 4.85);
+  assert.equal(computeDeliveryFee(shaoxingPricing, 8), 7.85); // 2.8+3*0.35+8*0.5
+  assert.equal(computeDeliveryFee(shaoxingPricing, 10), 7.85, "超最大半径封顶");
+});
+
+test("v3 单段迁移兼容：2.5/2.55/2.6/3.0/3.5", () => {
+  assert.equal(computeDeliveryFee(v3SingleTier, 2.5), 2);
+  assert.equal(computeDeliveryFee(v3SingleTier, 2.55), 2.16);
+  assert.equal(computeDeliveryFee(v3SingleTier, 2.6), 2.16);
+  assert.equal(computeDeliveryFee(v3SingleTier, 3.0), 2.8);
+  assert.equal(computeDeliveryFee(v3SingleTier, 3.5), 2.8);
 });
 
 test("computeDeliveryFee 固定价", () => {
   assert.equal(computeDeliveryFee({ mode: "fixed", feePerOrder: 3 }, 5), 3);
 });
 
-test("computeAverageDeliveryFee 按距离分布加权", () => {
-  const allNear: DeliveryDistanceMix = { within1Km: 100, within2Km: 0, within2_5Km: 0, beyond2_5Km: 0, confirmed: true };
-  assert.equal(computeAverageDeliveryFee(distancePricing, allNear), 2);
-
-  const allFar: DeliveryDistanceMix = { within1Km: 0, within2Km: 0, within2_5Km: 0, beyond2_5Km: 100, confirmed: true };
-  assert.equal(computeAverageDeliveryFee(distancePricing, allFar), 2.48); // 代表距离 2.75 → 2 + ceil(0.25/0.1)*0.16
+test("三档时段收费：按各自占比加权", () => {
+  const bands: TimeChargeBand[] = [
+    { startHour: 21, endHour: 24, fee: 0.5, orderShare: 0.3 },
+    { startHour: 0, endHour: 3, fee: 1.0, orderShare: 0.1 },
+    { startHour: 3, endHour: 6, fee: 1.5, orderShare: 0.05 },
+  ];
+  // 0.5×0.3 + 1.0×0.1 + 1.5×0.05 = 0.15+0.10+0.075 = 0.325
+  assert.equal(computeTimeCharges(bands), 0.33); // r2
+  assert.equal(computeTimeCharges(undefined), 0);
 });
 
-test("normalizeDistanceMix 归一化到 100", () => {
-  const m = normalizeDistanceMix({ within1Km: 20, within2Km: 30, within2_5Km: 30, beyond2_5Km: 20 });
+test("配送费封顶：min(原始费, 基数×比例)", () => {
+  assert.equal(capDeliveryFee(4.85, 20, 0.5), 4.85, "4.85 < 10 不封顶");
+  assert.equal(capDeliveryFee(4.85, 8, 0.5), 4, "4.85 > 8×0.5=4 → 封到 4");
+  assert.equal(capDeliveryFee(3, 20, 0), 3, "未设置封顶（0）不生效");
+  assert.equal(capDeliveryFee(3, 20, undefined), 3);
+});
+
+test("computeAverageDeliveryFee 按距离分布加权（绍兴多段）", () => {
+  const allNear: DeliveryDistanceMix = { within1Km: 100, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: true };
+  assert.equal(computeAverageDeliveryFee(shaoxingPricing, allNear), 2.8);
+
+  const allMid: DeliveryDistanceMix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 100, beyond4Km: 0, confirmed: true };
+  // 代表距离 3.25 → 2.8 + ceil(0.75/0.5)×0.35 = 2.8+2×0.35=3.5
+  assert.equal(computeAverageDeliveryFee(shaoxingPricing, allMid), 3.5);
+
+  const allFar: DeliveryDistanceMix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 100, confirmed: true };
+  // 代表距离 (2.5+8)/2=5.25 → 2.8+3×0.35+ceil(1.25/0.5)×0.5=2.8+1.05+3×0.5=5.35
+  assert.equal(computeAverageDeliveryFee(shaoxingPricing, allFar), 5.35);
+});
+
+test("normalizeDistanceMix 5 档归一化到 100", () => {
+  const m = normalizeDistanceMix({ within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20 });
   assert.ok(m);
-  assert.equal(m.within1Km + m.within2Km + m.within2_5Km + m.beyond2_5Km, 100);
-  assert.equal(normalizeDistanceMix({ within1Km: 0, within2Km: 0, within2_5Km: 0, beyond2_5Km: 0 }), null);
+  assert.equal(m.within1Km + m.within2Km + m.within2_5Km + m.from2_5To4Km + m.beyond4Km, 100);
+  assert.equal(normalizeDistanceMix({ within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0 }), null);
 });
 
-test("averageMerchantDeliveryFee 旧字段兼容", () => {
-  assert.equal(averageMerchantDeliveryFee(rules({ merchantDeliveryFee: 3 })), 3);
-  assert.equal(averageMerchantDeliveryFee(rules({ merchantDeliveryFee: 3, deliveryPricing: distancePricing })), 2.8);
+test("merchantDeliveryServiceFee = 距离 + 价格收费 + 时段（v4 timeChargeBands）", () => {
+  const r = rules({
+    deliveryPricing: { mode: "fixed", feePerOrder: 3 },
+    timeChargeBands: [
+      { startHour: 21, endHour: 24, fee: 0.5, orderShare: 0.5 },
+    ],
+  });
+  // 3 + 0 + 0.5×0.5 = 3.25
+  assert.equal(merchantDeliveryServiceFee(r, 25), 3.25);
 });
 
 test("computePriceCharge 版本 A 阶梯", () => {
@@ -67,13 +128,4 @@ test("computePriceCharge 版本 A 阶梯", () => {
   assert.equal(computePriceCharge(pc, 50), 4.56);
   assert.equal(computePriceCharge(pc, 56), 5.64);
   assert.equal(computePriceCharge(undefined, 100), 0);
-});
-
-test("merchantDeliveryServiceFee = 起步价 + 价格收费 + 时段收费", () => {
-  const r = rules({
-    deliveryPricing: { mode: "fixed", feePerOrder: 3 },
-    priceCharge: { freeBelow: 20, tiers: [{ upTo: null, perAmount: 1, fee: 1 }] },
-    nightOrderShare: 0.5,
-  });
-  assert.equal(merchantDeliveryServiceFee(r, 25), 8.25);
 });

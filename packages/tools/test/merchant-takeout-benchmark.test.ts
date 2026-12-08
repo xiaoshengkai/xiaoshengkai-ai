@@ -107,7 +107,7 @@ function makeWangStore(): MerchantStore {
     commissionRate: 0.08,
     fixedServiceFee: 0,
     customerDeliveryFee: 0,
-    deliveryPricing: { mode: "distance", baseDistanceKm: 2.5, baseFee: 2.2, extraStepKm: 0.1, extraFeePerStep: 0.16, maxDistanceKm: 3, roundMode: "ceil" },
+    deliveryPricing: { mode: "distance", baseDistanceKm: 2.5, baseFee: 2.2, tiers: [{ fromKm: 2.5, toKm: null, stepKm: 0.1, feePerStep: 0.16 }], maxDistanceKm: 3, roundMode: "ceil" },
     nightOrderShare: 0.2,
     commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: false },
     discountBeforeCommission: false,
@@ -151,7 +151,7 @@ test("线上基准：开业资金 ¥42,000（含首批原料 ¥2,000）", () => 
 test("线上基准：吃货卡开启后年度商家补贴约 ¥70,712", () => {
   const s = makeWangStore();
   s.activities = {
-    list: [{ id: "fc", type: "superFoodieCard", threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 }],
+    list: [{ id: "fc", type: "superFoodieCard", threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 0, boostMerchantSubsidy: 0 }],
     stackOrder: ["fc"],
   };
   // 主推 80% ≥ 20 → 触发；穷鬼 20% < 20 → 不触发
@@ -164,10 +164,14 @@ test("线上基准：吃货卡开启后年度商家补贴约 ¥70,712", () => {
 });
 
 test("线上基准：吃货卡按订单金额正确触发（22.88 触发 / 14.99 不触发）", () => {
-  const card = { threshold: 20, merchantSubsidy: 5, platformSubsidy: 0 };
-  assert.deepEqual(foodieCardAmounts(card, 22.88), { merchant: 5, platform: 0, total: 5 });
-  assert.deepEqual(foodieCardAmounts(card, 14.99), { merchant: 0, platform: 0, total: 0 });
-  assert.deepEqual(foodieCardAmounts(card, 20), { merchant: 5, platform: 0, total: 5 }); // 恰达门槛
+  const card = { threshold: 20, baseMerchantSubsidy: 5, basePlatformSubsidy: 0, boostMerchantSubsidy: 0 };
+  const r1 = foodieCardAmounts(card, 22.88);
+  assert.equal(r1.merchantTotal, 5);
+  assert.equal(r1.platformTotal, 0);
+  const r2 = foodieCardAmounts(card, 14.99);
+  assert.equal(r2.total, 0);
+  const r3 = foodieCardAmounts(card, 20);
+  assert.equal(r3.merchantTotal, 5); // 恰达门槛
 });
 
 test("线上基准：3 月手算全对账", () => {

@@ -241,6 +241,14 @@ export interface CommissionBase {
   includeDeliveryFee: boolean; // 配送费
 }
 
+/** 多段距离阶梯（v4）：0~baseDistanceKm 收起步价；超过后按 tiers 逐段加价（每段独立步长/加价） */
+export interface DeliveryDistanceTier {
+  fromKm: number; // 本段起始距离（km）
+  toKm: number | null; // 本段上限（km），null 表示无上限
+  stepKm: number; // 每步长（km）
+  feePerStep: number; // 每步加价（元）
+}
+
 /** 商家配送计价方式（签约价；非全国平台默认，须以商家后台为准） */
 export type DeliveryPricing =
   | { mode: "fixed"; feePerOrder: number }
@@ -248,8 +256,7 @@ export type DeliveryPricing =
       mode: "distance";
       baseDistanceKm: number; // 基础距离（km）
       baseFee: number; // 基础配送费（元）
-      extraStepKm: number; // 超距步长（km）
-      extraFeePerStep: number; // 每步加价（元）
+      tiers: DeliveryDistanceTier[]; // 多段超距阶梯（v4；v3 单段迁移为一档）
       maxDistanceKm: number; // 最大配送半径（km，封顶）
       roundMode: "ceil"; // 不足一步向上取整
     };
@@ -266,12 +273,21 @@ export interface PriceCharge {
   tiers: PriceChargeTier[];
 }
 
-/** 订单配送距离分布（合计 100，用户确认） */
+/** 时段收费档（v4）：跨该时段的订单按占比加权收费 */
+export interface TimeChargeBand {
+  startHour: number; // 起始小时（含）
+  endHour: number; // 结束小时（不含；24=午夜）
+  fee: number; // 该时段每单加价（元）
+  orderShare: number; // 该时段订单占比 0~1
+}
+
+/** 订单配送距离分布（合计 100，用户确认；v4 拆 2.5km+ 为 2.5-4km 和 4km+） */
 export interface DeliveryDistanceMix {
   within1Km: number; // 0-1km 占比
   within2Km: number; // 1-2km 占比
   within2_5Km: number; // 2-2.5km 占比
-  beyond2_5Km: number; // 2.5km 以上占比
+  from2_5To4Km: number; // 2.5-4km 占比
+  beyond4Km: number; // 4km+ 占比
   confirmed: boolean;
 }
 
@@ -282,13 +298,15 @@ export interface PlatformRules {
   fixedServiceFee?: number; // 平台固定服务费（元/单）
   merchantDeliveryFee?: number; // 商家承担配送费（元/单，旧字段，固定价兼容）
   customerDeliveryFee?: number; // 向顾客收取的配送费（元/单）
-  deliveryPricing?: DeliveryPricing; // 配送计价方式（起步价+距离加价；缺省按 merchantDeliveryFee 固定价）
+  deliveryPricing?: DeliveryPricing; // 配送计价方式（起步价+多段距离阶梯；缺省按 merchantDeliveryFee 固定价）
   deliveryDistanceMix?: DeliveryDistanceMix; // 订单距离分布
   priceCharge?: PriceCharge; // 配送价格收费（按活动前原价阶梯加价）
-  nightOrderShare?: number; // 深夜（21-24点）订单占比 0~1，时段收费 = 0.5 × 占比
+  nightOrderShare?: number; // 旧字段（v3，21-24点占比）；v4 迁移到 timeChargeBands 后废弃
+  timeChargeBands?: TimeChargeBand[]; // 时段收费档（v4）
+  deliveryFeeCapRate?: number; // 配送费封顶比例 0~1（分母 = 商品原价+包装费-商家活动支出）
   minCommission?: number; // 佣金保底（元/单），commission = max(基数×费率, 保底)
   commissionBase: CommissionBase; // 扣点基数勾选
-  discountBeforeCommission: boolean; // 优惠是否在扣点前扣除
+  discountBeforeCommission: boolean; // 佣金基数扣除商家活动支出（v4：减 merchantDiscountCost 而非 totalDiscount）
   confirmed: boolean; // 是否已在商家后台确认
   source: RuleSource; // 规则来源元数据
 }
@@ -301,9 +319,11 @@ export type StoreActivity =
   | {
       id: string;
       type: "superFoodieCard";
-      threshold: number; // 券门槛（最低商品金额，元）
-      merchantSubsidy: number; // 商家实际补贴（元，≤ 档位上限）
-      platformSubsidy: number; // 平台实际补贴（元，≤ min(档位上限, 12)，商家补满档位才生效）
+      threshold: number; // 券使用门槛（订单商品金额≥此值才生效）
+      baseMerchantSubsidy: number; // 基础出资·商家实际（后台手填，≤ 档位上限）
+      basePlatformSubsidy: number; // 基础出资·平台实际（后台手填，≤ 档位上限）
+      boostMerchantSubsidy: number; // 加码出资·商家实际（后台手填，≤ 档位上限）
+      // 平台加码 = boostMerchant / 2（2:1 规则自动计算，非手填）
     };
 
 /** 活动方案：活动列表 + 按 stackOrder 中的活动 id 顺序叠加 */

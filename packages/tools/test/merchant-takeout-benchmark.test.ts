@@ -107,7 +107,7 @@ function makeWangStore(): MerchantStore {
     commissionRate: 0.08,
     fixedServiceFee: 0,
     customerDeliveryFee: 0,
-    deliveryPricing: { mode: "distance", baseDistanceKm: 2.5, baseFee: 2.2, tiers: [{ fromKm: 2.5, toKm: null, stepKm: 0.1, feePerStep: 0.16 }], maxDistanceKm: 3, roundMode: "ceil" },
+    deliveryPricing: { mode: "fixed", feePerOrder: 3 },
     nightOrderShare: 0.2,
     commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: false },
     discountBeforeCommission: false,

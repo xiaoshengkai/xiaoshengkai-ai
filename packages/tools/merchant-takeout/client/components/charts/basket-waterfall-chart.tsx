@@ -38,6 +38,7 @@ export default function BasketWaterfallChart({ steps }: { steps: WaterfallStep[]
           <Tooltip
             content={
               <BrutalTooltip
+                hideKeys={["start"]}
                 formatValue={(v, name) => (name === "变化额" ? `${Number(v) >= 0 ? "+" : ""}${formatMoney(v)}` : formatMoney(v))}
               />
             }

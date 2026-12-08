@@ -50,24 +50,27 @@ export function fmtTick(v: number): string {
   return `${Math.round(v)}`;
 }
 
-/** 自定义 tooltip：中文标签 + 格式化值，保留 brutal 风格 */
+/** 自定义 tooltip：中文标签 + 格式化值，保留 brutal 风格；hideKeys 过滤内部字段（如瀑布图的 start） */
 export function BrutalTooltip({
   active,
   payload,
   label,
   formatValue,
+  hideKeys,
 }: {
   active?: boolean;
   payload?: Array<{ name?: string; value?: number | string; color?: string; dataKey?: string | number }>;
   label?: string | number;
   formatValue?: (value: number, name?: string) => string;
+  hideKeys?: string[];
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const fmt = formatValue ?? ((v: number) => formatMoney(v));
+  const visible = payload.filter((e) => !(hideKeys ?? []).includes(String(e.dataKey ?? e.name)));
   return (
     <div className="brutal bg-card px-3 py-2 text-xs border-2 border-border">
       {label !== undefined && <div className="font-bold mb-1">{label}</div>}
-      {payload.map((entry, i) => (
+      {visible.map((entry, i) => (
         <div key={i} className="flex items-center gap-2 font-mono">
           <span className="w-2 h-2 shrink-0 border border-border" style={{ background: entry.color }} />
           <span className="text-muted-foreground">{entry.name}</span>

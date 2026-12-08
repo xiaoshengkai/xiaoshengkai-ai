@@ -129,3 +129,15 @@ test("computePriceCharge 版本 A 阶梯", () => {
   assert.equal(computePriceCharge(pc, 56), 5.64);
   assert.equal(computePriceCharge(undefined, 100), 0);
 });
+
+// ── 回归：无距离分布时按基础档而非最大半径 ──
+
+test("无距离分布 → 按基础档 2.5km 计算配送费（不再按 maxDistanceKm 8km）", () => {
+  // 绍兴合同：0-2.5km ¥2.80，2.5-4 每0.5km +0.35，4km+ 每0.5km +0.50，maxDistanceKm=8
+  // 修复前：按 8km 计算 = 2.80+3×0.35+8×0.50 = ¥7.85（过度保守）
+  // 修复后：按基础档 2.5km = ¥2.80
+  assert.equal(computeAverageDeliveryFee(shaoxingPricing, undefined), 2.8, "无距离分布应按基础档 ¥2.80");
+  // 全 0 的距离分布同理
+  const zeroMix: DeliveryDistanceMix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: false };
+  assert.equal(computeAverageDeliveryFee(shaoxingPricing, zeroMix), 2.8, "全 0 距离分布应按基础档");
+});

@@ -79,9 +79,10 @@ export function computeAverageDeliveryFee(
   mix: DeliveryDistanceMix | undefined,
 ): number {
   if (!pricing) return 0;
-  if (!mix) return computeDeliveryFee(pricing, pricing.mode === "distance" ? pricing.maxDistanceKm : 2.5);
+  // 距离分布缺失时按基础档（baseDistanceKm）估算，不再按最大半径（避免误按最远 8km → ¥7.85/单）
+  if (!mix) return computeDeliveryFee(pricing, pricing.mode === "distance" ? pricing.baseDistanceKm : 2.5);
   const total = mix.within1Km + mix.within2Km + mix.within2_5Km + mix.from2_5To4Km + mix.beyond4Km;
-  if (total <= 0) return computeDeliveryFee(pricing, 2.5);
+  if (total <= 0) return computeDeliveryFee(pricing, pricing.mode === "distance" ? pricing.baseDistanceKm : 2.5);
 
   let sum = 0;
   sum += (mix.within1Km / total) * computeDeliveryFee(pricing, REP_DISTANCE.within1Km);

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Search, MapPin, Loader2, Trash2, Plus, Users, CheckCircle2, AlertTriangle, Navigation } from "lucide-react";
+import { Search, MapPin, Loader2, Trash2, Plus, Users, CheckCircle2, AlertTriangle, Navigation, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import type { MerchantStore, DemandDestination, DemandDestinationKind } from "../../lib/types";
+import { BASE } from "../../../client/base";
+import type { MerchantStore, DemandDestination, DemandDestinationKind, AudienceBasketPreferences } from "../../lib/types";
 import { loadAMap } from "./amap-loader";
 import {
   selectDemandDestinations,
@@ -55,9 +56,54 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const [distribution, setDistribution] = useState<ProfitDistribution | null>(null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
   const [derivedMix, setDerivedMix] = useState(store.platformRules.deliveryDistanceMix ?? null);
+  const [prefs, setPrefs] = useState<AudienceBasketPreferences | null>(store.deliveryDemand?.basketPreferences ?? null);
+  const [prefsLoading, setPrefsLoading] = useState(false);
+  const [prefsConfirmed, setPrefsConfirmed] = useState(store.deliveryDemand?.preferencesConfirmed ?? false);
 
   const location = store.locations.find((l) => l.selected);
   const audience = store.profile.audience;
+
+  const fetchPrefs = useCallback(async () => {
+    setPrefsLoading(true);
+    try {
+      const res = await fetch(`${BASE}/api/tools/merchant-takeout/basket-preference`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storeId: store.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "获取失败");
+      if (data.preferences && Object.keys(data.preferences).length > 0) {
+        setPrefs(data.preferences);
+        setPrefsConfirmed(false);
+        toast("🟢 AI 已生成购物篮偏好建议，请确认后生效");
+      } else {
+        toast("⚠️ AI 未给出有效建议，请手动调整");
+      }
+      if (data.notes?.length) data.notes.forEach((n: string) => toast(`ℹ️ ${n}`));
+    } catch (e) {
+      toast(`🔴 ${e instanceof Error ? e.message : "获取失败"}`);
+    } finally {
+      setPrefsLoading(false);
+    }
+  }, [store.id]);
+
+  const setPref = (bucket: string, basketId: string, value: number) => {
+    setPrefs((prev) => {
+      const next = { ...(prev ?? {}) };
+      const bucketPrefs = { ...(next[bucket as keyof AudienceBasketPreferences] ?? {}) };
+      bucketPrefs[basketId] = value / 100;
+      next[bucket as keyof AudienceBasketPreferences] = bucketPrefs;
+      return next;
+    });
+    setPrefsConfirmed(false);
+  };
+
+  const prefTotal = (bucket: string): number => {
+    const p = prefs?.[bucket as keyof AudienceBasketPreferences];
+    if (!p) return 0;
+    return Math.round(Object.values(p).reduce((s, n) => s + n, 0) * 100);
+  };
 
   const patchDest = (id: string, p: Partial<DemandDestination>) => {
     setDestinations((prev) => prev.map((d) => (d.id === id ? { ...d, ...p } : d)));
@@ -208,8 +254,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
           locationId: location.id,
           radiusKm: location.deliveryRadius,
           destinations: updated,
-          preferencesConfirmed: store.deliveryDemand?.preferencesConfirmed ?? false,
-          basketPreferences: store.deliveryDemand?.basketPreferences,
+          preferencesConfirmed: prefsConfirmed,
+          basketPreferences: prefs ?? undefined,
         },
       };
       const dist = calculateProfitDistribution(testStore);
@@ -231,7 +277,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     } finally {
       setRouting(false);
     }
-  }, [location, destinations, store, audience]);
+  }, [location, destinations, store, audience, prefsConfirmed, prefs]);
 
   const applyToModel = useCallback(() => {
     if (!location || !derivedMix) return;
@@ -241,8 +287,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         locationId: location.id,
         radiusKm: location.deliveryRadius,
         destinations,
-        preferencesConfirmed: true,
-        basketPreferences: store.deliveryDemand?.basketPreferences,
+        preferencesConfirmed: prefsConfirmed,
+        basketPreferences: prefs ?? undefined,
         analyzedAt: Date.now(),
       },
       platformRules: {
@@ -252,7 +298,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     };
     onChange(newStore);
     toast("🟢 配送客群模型已应用到经营基准");
-  }, [location, derivedMix, destinations, store, onChange]);
+  }, [location, derivedMix, destinations, store, onChange, prefsConfirmed, prefs]);
 
   const coverage = demandCoverage(destinations);
 
@@ -301,6 +347,73 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> 应用到经营模型
           </button>
+        )}
+      </div>
+
+      {/* 客群购物篮偏好 */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-bold text-foreground">客群购物篮偏好</div>
+          <div className="flex items-center gap-2">
+            {store.baskets.length > 0 && (
+              <button
+                onClick={() => void fetchPrefs()}
+                disabled={prefsLoading}
+                className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-blue text-white disabled:opacity-50"
+              >
+                {prefsLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} AI 估算偏好
+              </button>
+            )}
+            <label className="flex items-center gap-1 text-[11px] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefsConfirmed}
+                onChange={() => setPrefsConfirmed(!prefsConfirmed)}
+                className="accent-foreground"
+              />
+              <span className={prefsConfirmed ? "text-lime font-bold" : "text-muted-foreground"}>
+                {prefsConfirmed ? "✓ 已确认" : "待确认"}
+              </span>
+            </label>
+          </div>
+        </div>
+        {!prefsConfirmed && (
+          <div className="text-[10px] text-muted-foreground">
+            未确认时利润分布使用全店购物篮占比；确认后每类客群独立使用偏好占比
+          </div>
+        )}
+        {prefs && store.baskets.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {(["students", "workers", "residents", "shoppers", "other"] as const).map((bucket) => {
+              const bucketPrefs = prefs[bucket];
+              if (!bucketPrefs) return null;
+              const total = prefTotal(bucket);
+              const bucketLabel = bucket === "students" ? "大学生" : bucket === "workers" ? "上班族" : bucket === "residents" ? "居民" : bucket === "shoppers" ? "商圈" : "其他";
+              return (
+                <div key={bucket} className="brutal bg-muted/20 p-2 space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-foreground">{bucketLabel}</span>
+                    <span className={`font-mono font-bold ${Math.abs(total - 100) < 1 ? "text-lime" : "text-orange"}`}>
+                      合计 {total}%
+                    </span>
+                  </div>
+                  {store.baskets.map((b) => {
+                    const pct = Math.round((bucketPrefs[b.id] ?? 0) * 100);
+                    return (
+                      <div key={b.id} className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-muted-foreground truncate flex-1">{b.name}</span>
+                        <NumberField
+                          value={pct}
+                          onChange={(v) => setPref(bucket, b.id, v)}
+                          ariaLabel={`${bucketLabel} × ${b.name} 占比`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 

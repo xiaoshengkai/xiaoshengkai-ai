@@ -12,6 +12,8 @@ import {
   calculateBasket,
 } from "../../lib/calculate";
 import { calculateProductCost, inferProductKind } from "../../lib/materials";
+import { calculateProfitDistribution } from "../../lib/profit-distribution";
+import { demandCoverage } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
 
 const money = formatMoney;
@@ -399,6 +401,72 @@ export default function PrintableReport({ store }: { store: MerchantStore }) {
           注：食材+包装列含食材损耗；平台费列含佣金与固定服务费；配送费列为商家承担部分。
         </div>
       </section>
+
+      {/* ── 9. 配送客群与利润分布（有分析数据时展示） ── */}
+      {(() => {
+        const dist = calculateProfitDistribution(store);
+        if (!dist) return null;
+        const demand = store.deliveryDemand;
+        const coverage = demand ? demandCoverage(demand.destinations) : null;
+        return (
+          <section className="mb-5 print-avoid-break">
+            <h2 className="text-base font-black text-black border-b-2 border-gray-300 pb-1 mb-2">9. 配送客群与利润分布</h2>
+            {coverage && (
+              <div className="text-xs text-gray-600 mb-2">
+                目的地 {demand?.destinations.filter((d) => d.enabled).length ?? 0} 个 ·
+                路线覆盖 {Math.round(coverage.routeCoverage * 100)}% ·
+                规模覆盖 {Math.round(coverage.scaleCoverage * 100)}% ·
+                可信度 {coverage.confidence === "high" ? "高" : coverage.confidence === "medium" ? "中" : "低"}
+              </div>
+            )}
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b-2 border-gray-400 text-left text-xs text-gray-600">
+                  <th className="py-1">指标（每单）</th>
+                  <th className="py-1 text-right">P10</th>
+                  <th className="py-1 text-right">P50</th>
+                  <th className="py-1 text-right">P90</th>
+                  <th className="py-1 text-right">加权平均</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-gray-200">
+                  <td className="py-1">配送费</td>
+                  <td className="py-1 text-right font-mono">{money(dist.deliveryFee.p10)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.deliveryFee.p50)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.deliveryFee.p90)}</td>
+                  <td className="py-1 text-right font-mono font-bold">{money(dist.deliveryFee.weightedAvg)}</td>
+                </tr>
+                <tr className="border-b border-gray-200">
+                  <td className="py-1">贡献利润</td>
+                  <td className="py-1 text-right font-mono">{money(dist.contribution.p10)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.contribution.p50)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.contribution.p90)}</td>
+                  <td className="py-1 text-right font-mono font-bold">{money(dist.contribution.weightedAvg)}</td>
+                </tr>
+                <tr className="border-b border-gray-200">
+                  <td className="py-1">最终净利润</td>
+                  <td className="py-1 text-right font-mono">{money(dist.finalNet.p10)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.finalNet.p50)}</td>
+                  <td className="py-1 text-right font-mono">{money(dist.finalNet.p90)}</td>
+                  <td className="py-1 text-right font-mono font-bold">{money(dist.finalNet.weightedAvg)}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="mt-3 text-sm">
+              <span className="text-gray-600">首年经营情景：保守 </span>
+              <span className="font-mono font-bold">{money(dist.annualScenarios.conservative)}</span>
+              <span className="text-gray-600"> / 基准 </span>
+              <span className="font-mono font-bold">{money(dist.annualScenarios.baseline)}</span>
+              <span className="text-gray-600"> / 乐观 </span>
+              <span className="font-mono font-bold">{money(dist.annualScenarios.optimistic)}</span>
+            </div>
+            <div className="mt-2 text-[10px] text-gray-400">
+              基于 POI、规模与骑行路线的经营情景估算，不等同淘宝闪购真实调度和真实订单分布。
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── 页脚 ── */}
       <div className="border-t-2 border-gray-300 pt-2 text-[10px] text-gray-400 flex justify-between">

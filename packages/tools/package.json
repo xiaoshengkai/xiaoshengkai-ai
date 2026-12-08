@@ -20,6 +20,7 @@
     "./merchant-takeout/server/sales-prediction": "./merchant-takeout/server/sales-prediction.ts",
     "./merchant-takeout/server/menu-proposal": "./merchant-takeout/server/menu-proposal.ts",
     "./merchant-takeout/server/advisor": "./merchant-takeout/server/advisor.ts",
+    "./merchant-takeout/server/basket-preference": "./merchant-takeout/server/basket-preference.ts",
     "./merchant-takeout/server/snapshots": "./merchant-takeout/server/snapshots.ts",
     "./merchant-takeout/server/npc-chat": "./merchant-takeout/server/npc-chat.ts"
   },

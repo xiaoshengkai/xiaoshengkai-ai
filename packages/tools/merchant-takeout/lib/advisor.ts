@@ -11,6 +11,8 @@ import { buildReportContext } from "./report";
 import { analyzeMarket, basketPriceAcceptance } from "./market-menu";
 import { hasCompleteMenu } from "./materials";
 import { formatMoney } from "./numbers";
+import { calculateProfitDistribution } from "./profit-distribution";
+import { demandCoverage } from "./delivery-demand";
 import type { GetWorkflowModel } from "./model";
 
 /** 单条用户消息最大长度 */
@@ -93,6 +95,21 @@ export function buildAdvisorContext(store: MerchantStore): string {
   lines.push(
     `【平台与活动】规则${store.platformRules.confirmed ? "已确认" : "未确认"}；活动 ${store.activities.list.length} 个。`,
   );
+
+  // 配送客群与利润分布（有分析时提供）
+  const demand = store.deliveryDemand;
+  if (demand && demand.destinations.length > 0) {
+    const coverage = demandCoverage(demand.destinations);
+    lines.push(
+      `【配送客群分析】已分析 ${demand.destinations.filter((d) => d.enabled).length} 个目的地，路线覆盖 ${Math.round(coverage.routeCoverage * 100)}%，规模覆盖 ${Math.round(coverage.scaleCoverage * 100)}%，可信度 ${coverage.confidence}（POI/骑行路线估算）。`,
+    );
+    const dist = calculateProfitDistribution(store);
+    if (dist) {
+      lines.push(
+        `【利润分布（P10/P50/P90/平均）】配送费 ${formatMoney(dist.deliveryFee.p10)}/${formatMoney(dist.deliveryFee.p50)}/${formatMoney(dist.deliveryFee.p90)}/${formatMoney(dist.deliveryFee.weightedAvg)}；贡献利润 ${formatMoney(dist.contribution.p10)}/${formatMoney(dist.contribution.p50)}/${formatMoney(dist.contribution.p90)}/${formatMoney(dist.contribution.weightedAvg)}；最终净利润 ${formatMoney(dist.finalNet.p10)}/${formatMoney(dist.finalNet.p50)}/${formatMoney(dist.finalNet.p90)}/${formatMoney(dist.finalNet.weightedAvg)}。首年情景：保守 ${formatMoney(dist.annualScenarios.conservative)} / 基准 ${formatMoney(dist.annualScenarios.baseline)} / 乐观 ${formatMoney(dist.annualScenarios.optimistic)}。`,
+      );
+    }
+  }
 
   return lines.join("\n");
 }

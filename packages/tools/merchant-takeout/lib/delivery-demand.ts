@@ -70,8 +70,9 @@ export function classifyDemandPoi(name: string, amapType: string): DemandDestina
   // 学校类型但不是大学 → 排除（中小学）
   if (isSchoolType && !isStudent) return null;
 
-  // 居民：高德 120300（住宅小区）+ "公寓"不在学生关键词中
-  const isResidentialType = (amapType || "").startsWith("1203");
+  // 居民：高德 120000（住宅大类）/ 1203 开头（住宅小区），1202 是写字楼要在之前排除
+  const t = amapType || "";
+  const isResidentialType = t.startsWith("1200") && !t.startsWith("1202");
   if (isResidentialType) return "residents";
   if (n.includes("公寓") && !n.includes("学生公寓")) return "residents";
   if (n.includes("小区") || n.includes("社区")) return "residents";

@@ -17,10 +17,10 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** 类型上限（默认启用数） */
 export const DEMAND_KIND_LIMITS: Record<DemandDestinationKind, number> = {
-  students: 15,
-  residents: 40,
-  workers: 15,
-  shoppers: 10,
+  students: 20,
+  residents: 50,
+  workers: 8,
+  shoppers: 2,
 };
 
 /** 总上限（默认启用） */
@@ -28,6 +28,67 @@ export const DEMAND_MAX = 80;
 
 /** 路线计算建议上限（超出提示用户分批） */
 export const ROUTE_MAX_RECOMMENDED = 100;
+
+// ── POI 分类过滤（排除中小学/幼儿园/培训机构等） ──
+
+/** 明确排除的关键词（这些不是外卖需求来源） */
+const EXCLUDE_KEYWORDS = [
+  "幼儿园", "小学", "初中", "中学", "高中", "中职", "中专",
+  "培训", "辅导", "补习", "驾校", "培训机构",
+  "医院", "诊所", "卫生院", "康复",
+];
+
+/** 大学生目的地关键词（大学/学院/大学城/学生公寓） */
+const STUDENT_KEYWORDS = [
+  "大学", "学院", "高等专科", "职业技术", "大学城",
+  "学生公寓", "高校宿舍", "大学宿舍", "研究生院",
+];
+
+/** 检查名称是否命中排除关键词 */
+function isExcludedPoi(name: string): boolean {
+  const n = name || "";
+  return EXCLUDE_KEYWORDS.some((k) => n.includes(k));
+}
+
+/**
+ * POI 分类：判断是否应纳入配送需求分析。
+ * 返回 null 表示排除（中小学/幼儿园/培训/医院等）。
+ * 核心需求：大学+住宅；辅助需求：写字楼+商场。
+ */
+export function classifyDemandPoi(name: string, amapType: string): DemandDestinationKind | null {
+  const n = (name || "").trim();
+  if (!n) return null;
+  if (isExcludedPoi(n)) return null;
+
+  // 学生：必须明确命中大学/学院关键词（"学生公寓"归学生，"公寓"归居民）
+  const isStudent = STUDENT_KEYWORDS.some((k) => n.includes(k));
+
+  // 高德类型辅助判断：141200=学校（含大学和中小学，需名称过滤）
+  const isSchoolType = (amapType || "").startsWith("1412");
+
+  if (isStudent) return "students";
+  // 学校类型但不是大学 → 排除（中小学）
+  if (isSchoolType && !isStudent) return null;
+
+  // 居民：高德 120300（住宅小区）+ "公寓"不在学生关键词中
+  const isResidentialType = (amapType || "").startsWith("1203");
+  if (isResidentialType) return "residents";
+  if (n.includes("公寓") && !n.includes("学生公寓")) return "residents";
+  if (n.includes("小区") || n.includes("社区")) return "residents";
+
+  // 办公：高德 120200（写字楼）
+  const isOfficeType = (amapType || "").startsWith("1202");
+  if (isOfficeType) return "workers";
+  if (n.includes("写字楼") || n.includes("产业园") || n.includes("科创")) return "workers";
+
+  // 商圈：高德 060100（商场）
+  const isMallType = (amapType || "").startsWith("0601");
+  if (isMallType) return "shoppers";
+  if (n.includes("商场") || n.includes("购物中心") || n.includes("商业街")) return "shoppers";
+
+  // 无法分类 → 排除
+  return null;
+}
 
 /** 大/中/小规模权重 */
 export const SIZE_CLASS_WEIGHTS: Record<"small" | "medium" | "large", number> = {
@@ -178,30 +239,52 @@ export interface DestinationAllocation {
 }
 
 /**
+ * 目的地有效距离（用于权重和利润计算）：
+ * - 路线成功：实际骑行距离
+ * - 路线失败（坐标有效）：直线距离 × 1.25 绕行系数
+ * - 坐标无效：回退 2.5km 基础档
+ */
+export function effectiveDistanceKm(
+  center: { lng: number; lat: number },
+  dest: { lng: number; lat: number; routeDistanceKm?: number; routeStatus?: string },
+): number {
+  const route = dest.routeDistanceKm;
+  if (dest.routeStatus === "ready" && Number.isFinite(route) && (route ?? 0) > 0) {
+    return route!;
+  }
+  const straight = poiDistanceM(center, dest) / 1000;
+  if (straight > 0.05) {
+    return r2(straight * 1.25); // 直线 × 绕行系数
+  }
+  return 2.5; // 坐标无效 → 基础档
+}
+
+/**
  * 客群 → 目的地分配：
  * 1. 每类客群按目的地权重（规模 × 距离衰减）归一化到 100%。
  * 2. 总订单占比 = 客群占比 × 组内占比。
  * 3. "other" 客群不分配具体目的地（由调用方回退距离分布）。
+ * 4. 路线失败用直线×1.25，不再按 0km 加权。
  */
 export function allocateAudienceDestinations(
   audience: AudienceMix,
   destinations: DemandDestination[],
+  center?: { lng: number; lat: number },
 ): DestinationAllocation[] {
   const enabled = destinations.filter((d) => d.enabled);
   const kinds: DemandDestinationKind[] = ["students", "residents", "workers", "shoppers"];
   const result: DestinationAllocation[] = [];
+  const origin = center ?? { lng: 0, lat: 0 };
 
   for (const kind of kinds) {
     const group = enabled.filter((d) => d.kind === kind);
     if (group.length === 0) continue;
 
-    // 计算权重
+    // 计算权重（路线失败→直线×1.25，不再按 0km）
     const weights = group.map((d) => {
       const size = destinationSizeWeight(d);
-      const routeKm = d.routeDistanceKm ?? poiDistanceM({ lng: 0, lat: 0 }, { lng: 0, lat: 0 }) > 0 ? d.routeDistanceKm ?? 0 : 0;
-      // 用坐标算直线距离作为无路线时的近似
-      const approxKm = d.routeDistanceKm ?? 0;
-      return size * destinationDistanceWeight(approxKm);
+      const km = effectiveDistanceKm(origin, d);
+      return size * destinationDistanceWeight(km);
     });
     const total = weights.reduce((s, w) => s + w, 0);
     if (total <= 0) continue;

@@ -14,7 +14,7 @@ import type {
   TimeChargeBand,
 } from "./types";
 import { calculateBasket, buildPhases, calculateSimulation } from "./calculate";
-import { allocateAudienceDestinations, type DestinationAllocation } from "./delivery-demand";
+import { allocateAudienceDestinations, effectiveDistanceKm, type DestinationAllocation } from "./delivery-demand";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -139,7 +139,8 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
 
   const demand = store.deliveryDemand;
   const destinations = demand?.destinations ?? [];
-  const allocations = allocateAudienceDestinations(audience, destinations);
+  const center = { lng: location.lng, lat: location.lat };
+  const allocations = allocateAudienceDestinations(audience, destinations, center);
 
   // 时段档
   const bands = timeBands(store.platformRules);
@@ -191,8 +192,9 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
           if (comboWeight <= 0) continue;
 
           const routeKm = alloc.destination.routeDistanceKm;
+          const effectiveKm = effectiveDistanceKm(center, alloc.destination);
           const scenario = {
-            routeDistanceKm: Number.isFinite(routeKm) && (routeKm ?? 0) > 0 ? routeKm : fallbackKm,
+            routeDistanceKm: Number.isFinite(effectiveKm) && effectiveKm > 0 ? effectiveKm : fallbackKm,
             timeChargeFee: band.fee,
           };
 

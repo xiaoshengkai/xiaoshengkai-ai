@@ -20,9 +20,9 @@ export default function ProfitDistributionCard({ store }: { store: MerchantStore
   return (
     <div className="space-y-3">
       <div className="brutal bg-lime-soft/50 p-3 space-y-2">
-        <div className="text-xs font-bold text-foreground">利润分布（订单加权 P10 / P50 / P90 / 平均）</div>
+        <div className="text-xs font-bold text-foreground">单笔利润分布（订单加权 P10 / P50 / P90 / 平均）</div>
         <div className="text-[10px] text-muted-foreground">
-          基于骑行路线、规模权重和客群结构的经营情景估算，不等同实际订单预测
+          基于骑行路线、规模权重和客群结构的每单经营情景估算，不等同实际订单预测；年度利润基准见上方经营决策看板
         </div>
         <table className="w-full border-collapse text-xs font-mono">
           <thead>
@@ -58,24 +58,6 @@ export default function ProfitDistributionCard({ store }: { store: MerchantStore
             </tr>
           </tbody>
         </table>
-      </div>
-
-      <div className="brutal bg-yellow-soft/50 p-3 space-y-2">
-        <div className="text-xs font-bold text-foreground">首年经营情景</div>
-        <div className="grid grid-cols-3 gap-2 text-xs font-mono">
-          <div className="border-2 border-border p-2">
-            <div className="text-[10px] text-muted-foreground">保守</div>
-            <div className="text-sm font-black">{money(dist.annualScenarios.conservative)}</div>
-          </div>
-          <div className="border-2 border-border p-2 bg-muted/20">
-            <div className="text-[10px] text-muted-foreground">基准</div>
-            <div className="text-sm font-black">{money(dist.annualScenarios.baseline)}</div>
-          </div>
-          <div className="border-2 border-border p-2">
-            <div className="text-[10px] text-muted-foreground">乐观</div>
-            <div className="text-sm font-black">{money(dist.annualScenarios.optimistic)}</div>
-          </div>
-        </div>
       </div>
 
       {coverage && (

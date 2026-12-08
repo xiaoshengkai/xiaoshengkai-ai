@@ -9,6 +9,7 @@ import {
   selectDemandDestinations,
   deriveDistanceMix,
   demandCoverage,
+  classifyDemandPoi,
   ROUTE_MAX_RECOMMENDED,
 } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
@@ -83,7 +84,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     ]);
   };
 
-  const searchPois = useCallback(async () => {
+      const searchPois = useCallback(async () => {
     if (!location) {
       toast("请先在选址关卡选定经营地址");
       return;
@@ -96,6 +97,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       const radius = Math.max(location.deliveryRadius, 2) * 1000;
       const allPois: DemandDestination[] = [];
       let rawCount = 0;
+      let excludedCount = 0;
 
       // 每类分页搜索（最多 4 页 × 50 = 200 条原始 POI/类）
       const searchKind = async (kind: DemandDestinationKind): Promise<void> => {
@@ -111,16 +113,25 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             }
           });
           if (pois.length === 0) break;
-          rawCount += pois.length;
           for (const p of pois) {
             const lng = p.location?.lng ?? p.location?.getLng?.();
             const lat = p.location?.lat ?? p.location?.getLat?.();
             if (typeof lng !== "number" || typeof lat !== "number" || !p.name?.trim()) continue;
+            const name = String(p.name).trim();
+            const amapType = String(p.type || "");
+
+            // 分类过滤：排除中小学/幼儿园/培训/医院等
+            const classified = classifyDemandPoi(name, amapType);
+            if (!classified) {
+              excludedCount++;
+              continue;
+            }
+            rawCount++;
             allPois.push({
               id: uid(),
               amapId: String(p.id ?? ""),
-              name: String(p.name).trim(),
-              kind,
+              name,
+              kind: classified,
               address: String(p.address || ""),
               lng,
               lat,
@@ -137,14 +148,14 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
 
       const selected = selectDemandDestinations({ lng: location.lng, lat: location.lat }, allPois);
       if (selected.length === 0) {
-        toast("未搜到需求目的地，请手动添加或检查配送半径");
+        toast(excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等），请手动添加` : "未搜到需求目的地，请手动添加或检查配送半径");
         setPhase("editing");
         return;
       }
       setDestinations(selected);
       setPhase("editing");
       const merged = rawCount - selected.length;
-      toast(`原始 POI ${rawCount} → 聚合后 ${selected.length} 个（合并 ${merged > 0 ? merged : 0} 个楼栋/入口），请补规模后计算路线`);
+      toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地，请补规模后计算路线`);
     } catch (e) {
       toast(`🔴 ${e instanceof Error ? e.message : "搜索失败"}`);
       setPhase("editing");

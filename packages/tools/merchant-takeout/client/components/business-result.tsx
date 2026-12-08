@@ -72,22 +72,27 @@ export default function BusinessResult({ store, onBack, onUpdate }: BusinessResu
         </div>
       </div>
 
+      {/* 1. 经营决策看板（置顶：用户最先看到的结论） */}
       <div className="brutal bg-card p-4">
-        <div className="text-sm font-bold text-foreground mb-3">经营沙盘</div>
-        <SimulationDashboard store={store} />
+        <div className="text-sm font-bold text-foreground mb-3">经营决策看板</div>
+        <ReportView store={store} onUpdate={onUpdate} />
       </div>
+
+      {/* 2. 预计订单流向与配送利润 */}
       {store.deliveryDemand && (
         <div className="brutal bg-card p-4">
-          <div className="text-sm font-bold text-foreground mb-3">配送客群与利润分布</div>
+          <div className="text-sm font-bold text-foreground mb-3">预计订单流向与配送利润</div>
           <ProfitDistributionCard store={store} />
           <div className="mt-4">
             <DeliveryMap store={store} />
           </div>
         </div>
       )}
+
+      {/* 3. 月度经营沙盘 */}
       <div className="brutal bg-card p-4">
-        <div className="text-sm font-bold text-foreground mb-3">经营决策看板</div>
-        <ReportView store={store} onUpdate={onUpdate} />
+        <div className="text-sm font-bold text-foreground mb-3">月度经营沙盘</div>
+        <SimulationDashboard store={store} />
       </div>
     </div>
   );

@@ -65,14 +65,14 @@ test("dedupeDemandDestinations：无 id 时名称+50 米内去重", () => {
 
 test("selectDemandDestinations：类型上限和总上限", () => {
   const destinations: DemandDestination[] = [];
-  // 50 个居民（上限 40）
-  for (let i = 0; i < 50; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", lng: 120.5 + i * 0.001 }));
-  // 20 个学生（上限 15）
-  for (let i = 0; i < 20; i++) destinations.push(dest({ name: `大学${i}`, kind: "students", lng: 120.51 + i * 0.001 }));
+  // 60 个居民（上限 50）
+  for (let i = 0; i < 60; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", lng: 120.5 + i * 0.001 }));
+  // 25 个学生（上限 20）
+  for (let i = 0; i < 25; i++) destinations.push(dest({ name: `大学${i}`, kind: "students", lng: 120.51 + i * 0.001 }));
   const result = selectDemandDestinations(CENTER, destinations);
   assert.equal(result.filter((d) => d.kind === "residents").length, DEMAND_KIND_LIMITS.residents);
   assert.equal(result.filter((d) => d.kind === "students").length, DEMAND_KIND_LIMITS.students);
-  assert.equal(result.length, 55, "40 居民 + 15 学生");
+  assert.equal(result.length, 70, "50 居民 + 20 学生");
   assert.ok(result.length <= DEMAND_MAX);
 });
 
@@ -91,9 +91,9 @@ test("destinationDistanceWeight：距离增加权重下降", () => {
 });
 
 test("allocateAudienceDestinations：组内合计 100%、总占比正确", () => {
-  const d1 = dest({ name: "大学A", kind: "students", sizeMode: "exact", exactSize: 10000, routeDistanceKm: 1 });
-  const d2 = dest({ name: "大学B", kind: "students", sizeMode: "exact", exactSize: 5000, routeDistanceKm: 3 });
-  const d3 = dest({ name: "小区A", kind: "residents", sizeMode: "class", sizeClass: "large", routeDistanceKm: 2 });
+  const d1 = dest({ name: "大学A", kind: "students", sizeMode: "exact", exactSize: 10000, routeDistanceKm: 1, routeStatus: "ready" });
+  const d2 = dest({ name: "大学B", kind: "students", sizeMode: "exact", exactSize: 5000, routeDistanceKm: 3, routeStatus: "ready" });
+  const d3 = dest({ name: "小区A", kind: "residents", sizeMode: "class", sizeClass: "large", routeDistanceKm: 2, routeStatus: "ready" });
 
   const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2, d3]);
 
@@ -179,4 +179,49 @@ test("demandCoverage：高/中/低可信度", () => {
   const low = [dest({ name: "A", routeStatus: "ready", sizeMode: "default" })];
   assert.equal(demandCoverage(low).confidence, "low");
   assert.equal(demandCoverage([]).confidence, "low");
+});
+
+// ── POI 分类过滤（排除中小学/培训/医院等） ──
+
+const { classifyDemandPoi, effectiveDistanceKm } = await import("../merchant-takeout/lib/delivery-demand");
+
+test("classifyDemandPoi：大学/学院归学生，中小学/幼儿园排除", () => {
+  assert.equal(classifyDemandPoi("绍兴文理学院", "141200"), "students");
+  assert.equal(classifyDemandPoi("某某大学", "141201"), "students");
+  assert.equal(classifyDemandPoi("大学城学生公寓", "141200"), "students");
+  assert.equal(classifyDemandPoi("某小学", "141200"), null, "小学应被排除");
+  assert.equal(classifyDemandPoi("某某中学", "141200"), null, "中学应被排除");
+  assert.equal(classifyDemandPoi("某某幼儿园", "141200"), null, "幼儿园应被排除");
+  assert.equal(classifyDemandPoi("某某培训中心", "141200"), null, "培训机构应被排除");
+  assert.equal(classifyDemandPoi("某某高中", "141200"), null, "高中应被排除");
+});
+
+test("classifyDemandPoi：住宅/公寓归居民，普通公寓不算学生", () => {
+  assert.equal(classifyDemandPoi("阳光小区", "120300"), "residents");
+  assert.equal(classifyDemandPoi("某某青年公寓", "120300"), "residents", "普通公寓归居民");
+  assert.equal(classifyDemandPoi("学生公寓", "120300"), "students", "学生公寓归大学生");
+});
+
+test("classifyDemandPoi：医院/诊所默认排除", () => {
+  assert.equal(classifyDemandPoi("绍兴人民医院", "090100"), null);
+  assert.equal(classifyDemandPoi("某诊所", "090200"), null);
+});
+
+test("classifyDemandPoi：写字楼/商场归对应类型", () => {
+  assert.equal(classifyDemandPoi("某某写字楼", "120200"), "workers");
+  assert.equal(classifyDemandPoi("某某产业园", "120200"), "workers");
+  assert.equal(classifyDemandPoi("万达广场", "060100"), "shoppers");
+});
+
+// ── 路线失败距离修正 ──
+
+test("effectiveDistanceKm：路线成功用实际，失败用直线×1.25，无效回退2.5", () => {
+  const CENTER = { lng: 120.5, lat: 30.0 };
+  // 路线成功
+  assert.equal(effectiveDistanceKm(CENTER, { lng: 120.51, lat: 30.01, routeDistanceKm: 3.2, routeStatus: "ready" }), 3.2);
+  // 路线失败 → 直线距离（约 1.3km）× 1.25 ≈ 1.66km
+  const failed = effectiveDistanceKm(CENTER, { lng: 120.51, lat: 30.01, routeStatus: "failed" });
+  assert.ok(failed > 1.0 && failed < 2.2, `失败路线应为直线×1.25≈1.66，实际 ${failed}`);
+  // 坐标无效（同点） → 2.5km
+  assert.equal(effectiveDistanceKm(CENTER, { lng: 120.5, lat: 30.0 }), 2.5);
 });

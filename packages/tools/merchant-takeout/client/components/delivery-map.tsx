@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigation } from "lucide-react";
 import type { MerchantStore, DemandDestinationKind } from "../../lib/types";
-import { allocateAudienceDestinations } from "../../lib/delivery-demand";
+import { allocateAudienceDestinations, effectiveDistanceKm } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
 
 const money = formatMoney;
@@ -33,7 +33,7 @@ interface Particle {
 }
 
 interface RouteInfo {
-  dest: { id: string; name: string; kind: DemandDestinationKind; lng: number; lat: number; routeDistanceKm?: number };
+  dest: { id: string; name: string; kind: DemandDestinationKind; lng: number; lat: number; routeDistanceKm?: number; routeStatus?: string };
   share: number; // 0~1 占总订单比例
   weight: number; // polyline 粗细
   particleRate: number; // 粒子生成频率
@@ -58,7 +58,7 @@ export default function DeliveryMap({ store }: DeliveryMapProps) {
 
   const routes = useMemo(() => {
     if (!location || !audience) return [];
-    const allocs = allocateAudienceDestinations(audience, destinations);
+    const allocs = allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat });
     return allocs.map((a) => ({
       dest: a.destination,
       share: a.totalOrderShare,
@@ -224,14 +224,14 @@ export default function DeliveryMap({ store }: DeliveryMapProps) {
     <div className="space-y-2">
       {/* 图例 */}
       <div className="flex items-center gap-3 flex-wrap text-[10px] text-muted-foreground">
-        <span className="font-bold text-foreground">粒子流向</span>
+        <span className="font-bold text-foreground">预计订单流向</span>
         {(Object.keys(KIND_COLORS) as DemandDestinationKind[]).map((k) => (
           <span key={k} className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full inline-block" style={{ background: KIND_COLORS[k] }} />
             {KIND_LABELS[k]}
           </span>
         ))}
-        <span>· 点大小 = 订单权重 · 路线粗细 = 预计占比</span>
+        <span>· 点大小 = 订单权重 · 线宽 = 预计占比 · 虚线 = 方向示意</span>
       </div>
 
       {/* 画布 */}
@@ -257,8 +257,14 @@ export default function DeliveryMap({ store }: DeliveryMapProps) {
             <span className="text-muted-foreground">类型</span>
             <span style={{ color: KIND_COLORS[selected.dest.kind] }}>{KIND_LABELS[selected.dest.kind]}</span>
             <span className="text-muted-foreground mx-0.5">｜</span>
-            <span className="text-muted-foreground">骑行距离</span>
-            <span className="font-bold">{selected.dest.routeDistanceKm ?? "—"}km</span>
+            <span className="text-muted-foreground">有效距离</span>
+            <span className="font-bold">
+              {selected.dest.routeStatus === "ready" && selected.dest.routeDistanceKm
+                ? `${selected.dest.routeDistanceKm}km（骑行）`
+                : location
+                  ? `${effectiveDistanceKm({ lng: location.lng, lat: location.lat }, selected.dest)}km（估算）`
+                  : "—"}
+            </span>
             <span className="text-muted-foreground mx-0.5">｜</span>
             <span className="text-muted-foreground">占总订单</span>
             <span className="font-bold">{(selected.share * 100).toFixed(1)}%</span>

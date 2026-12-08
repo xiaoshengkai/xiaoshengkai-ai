@@ -16,6 +16,7 @@ import MaterialEditor from "./material-editor";
 import ProductEditor from "./product-editor";
 import MenuAssistantPanel from "./menu-assistant-panel";
 import BasketEditor from "./basket-editor";
+import DeliveryDemandPanel from "./delivery-demand-panel";
 import PlatformRulesEditor from "./platform-rules-editor";
 import ActivityEditor from "./activity-editor";
 import AudienceMixEditor from "./audience-mix-editor";
@@ -77,6 +78,7 @@ function LevelBody({
               }
             />
           )}
+          {selectedLocation && <DeliveryDemandPanel store={store} onChange={onChange} />}
         </div>
       );
     case 3:

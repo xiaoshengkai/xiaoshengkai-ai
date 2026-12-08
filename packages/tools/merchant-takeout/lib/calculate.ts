@@ -19,7 +19,7 @@ import type {
   LocationCosts,
   RentPaymentMonths,
 } from "./types";
-import { merchantDeliveryServiceFee, capDeliveryFee } from "./delivery";
+import { merchantDeliveryServiceFee, capDeliveryFee, computeDeliveryFee, computePriceCharge } from "./delivery";
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -121,12 +121,19 @@ export interface SimulationResult {
   cashRecoveryMonths: number | null; // 开业现金回收期（累计现金恢复到开业前总资金）
 }
 
+/** 配送场景覆盖（v4 profit-distribution：按具体目的地和时间档覆盖配送计算） */
+export interface BasketDeliveryScenario {
+  routeDistanceKm?: number; // 骑行路线距离（有值时覆盖距离分布）
+  timeChargeFee?: number; // 该时段固定费用（有值时覆盖加权时段费）
+}
+
 export function calculateBasket(
   basket: StoreBasket,
   products: StoreProduct[],
   materials: StoreMaterial[],
   rules: PlatformRules,
   activities: StoreActivities,
+  scenario?: BasketDeliveryScenario,
 ): BasketResult {
   const map = new Map(products.map((p) => [p.id, p]));
   let grossProduct = 0;
@@ -207,8 +214,16 @@ export function calculateBasket(
     (cb.includeProduct ? grossProduct : 0) + (cb.includePackagingFee ? packagingIncome : 0) - merchantDiscountCost,
     0,
   );
-  const rawDeliveryFee = merchantDeliveryServiceFee(rules, grossProduct);
-  const merchantDeliveryCost = capDeliveryFee(rawDeliveryFee, deliveryCapBase, rules.deliveryFeeCapRate);
+  const rawDeliveryFee = scenario?.routeDistanceKm !== undefined
+    ? capDeliveryFee(
+        computeDeliveryFee(rules.deliveryPricing, scenario.routeDistanceKm) +
+          (scenario?.timeChargeFee ?? 0) +
+          computePriceCharge(rules.priceCharge, grossProduct),
+        deliveryCapBase,
+        rules.deliveryFeeCapRate,
+      )
+    : merchantDeliveryServiceFee(rules, grossProduct);
+  const merchantDeliveryCost = rawDeliveryFee;
 
   const settlement =
     grossProduct +

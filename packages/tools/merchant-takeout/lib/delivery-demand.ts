@@ -1,0 +1,299 @@
+/**
+ * 外卖开店模拟器 — 配送客群与目的地分配纯函数
+ * ============================================================================
+ * 输入：已确认客群占比 + 需求目的地（POI / 手动补充）+ 规模（精确/大中小/默认）
+ * 输出：目的地去重筛选、组内权重分配（规模 × 距离衰减）、自动五档距离分布。
+ * 纯函数、无副作用、不调 AI；分析结果先预览，人工确认后才写入店铺。
+ */
+import type {
+  AudienceBucket,
+  AudienceMix,
+  DemandDestination,
+  DemandDestinationKind,
+  DeliveryDistanceMix,
+} from "./types";
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** 类型上限 */
+export const DEMAND_KIND_LIMITS: Record<DemandDestinationKind, number> = {
+  students: 8,
+  residents: 10,
+  workers: 8,
+  shoppers: 4,
+};
+
+/** 总上限 */
+export const DEMAND_MAX = 30;
+
+/** 大/中/小规模权重 */
+export const SIZE_CLASS_WEIGHTS: Record<"small" | "medium" | "large", number> = {
+  small: 1,
+  medium: 3,
+  large: 6,
+};
+
+/** 默认（未填规模）权重 */
+export const DEFAULT_SIZE_WEIGHT = 3;
+
+/** 名称去重后缀（入口/楼栋/期数/单元/栋号，含全角和半角括号） */
+const NAME_SUFFIX_RE = /[（(]\s*(?:东门|西门|南门|北门|一期|二期|三期|四期|\d+期|\d+号楼|\d+栋|\d+单元|[东南西北]门)\s*[）)]?\s*$|[（(]\s*(?:东门|西门|南门|北门|一期|二期|三期|四期|\d+期|\d+号楼|\d+栋|\d+单元|[东南西北]门)\s*[）)].*$/;
+
+/** 规范化名称（去后缀 → trim） */
+function normalizeName(name: string): string {
+  return (name || "").replace(NAME_SUFFIX_RE, "").trim() || (name || "").trim();
+}
+
+/** 两点平面距离（米） */
+export function poiDistanceM(center: { lng: number; lat: number }, p: { lng: number; lat: number }): number {
+  const cosLat = Math.cos((center.lat * Math.PI) / 180);
+  return Math.hypot((p.lng - center.lng) * 111320 * cosLat, (p.lat - center.lat) * 110540);
+}
+
+/**
+ * 目的地去重：
+ * 1. amapId 相同去重。
+ * 2. 无 id 时：规范化名称相同 + 坐标 50 米内 → 同一目的地。
+ * 3. 保留优先级：有规模输入 > 距离更近 > 原始顺序。
+ */
+export function dedupeDemandDestinations(center: { lng: number; lat: number }, destinations: DemandDestination[]): DemandDestination[] {
+  const seen = new Map<string, { dest: DemandDestination; index: number }>();
+
+  for (const d of destinations) {
+    if (!d.name.trim() || !Number.isFinite(d.lng) || !Number.isFinite(d.lat)) continue;
+
+    const key = d.amapId ? `id:${d.amapId}` : `n:${normalizeName(d.name)}@${(d.lng).toFixed(3)},${(d.lat).toFixed(3)}`;
+    const existing = seen.get(key);
+
+    if (existing) {
+      const hasSize = (x: DemandDestination) => x.sizeMode !== "default";
+      let shouldReplace = false;
+      if (hasSize(d) && !hasSize(existing.dest)) shouldReplace = true;
+      else if (hasSize(d) === hasSize(existing.dest) && poiDistanceM(center, d) < poiDistanceM(center, existing.dest)) shouldReplace = true;
+      if (shouldReplace) seen.set(key, { dest: d, index: existing.index });
+      continue;
+    }
+
+    seen.set(key, { dest: d, index: seen.size });
+  }
+
+  return [...seen.values()].sort((a, b) => a.index - b.index).map((v) => v.dest);
+}
+
+/**
+ * 按类型上限筛选目的地（同类内：有规模 > 距离近 > 顺序）。
+ * 返回总数不超过 DEMAND_MAX。
+ */
+export function selectDemandDestinations(
+  center: { lng: number; lat: number },
+  destinations: DemandDestination[],
+): DemandDestination[] {
+  const deduped = dedupeDemandDestinations(center, destinations);
+  const byKind = new Map<DemandDestinationKind, DemandDestination[]>();
+
+  for (const d of deduped) {
+    const list = byKind.get(d.kind);
+    if (list) list.push(d);
+    else byKind.set(d.kind, [d]);
+  }
+
+  // 同类内排序：有规模 > 距离近
+  const hasSize = (d: DemandDestination) => d.sizeMode !== "default";
+  for (const list of byKind.values()) {
+    list.sort((a, b) => {
+      if (hasSize(a) !== hasSize(b)) return hasSize(a) ? -1 : 1;
+      return poiDistanceM(center, a) - poiDistanceM(center, b);
+    });
+  }
+
+  // 选取：按上限截取
+  const selected: DemandDestination[] = [];
+  for (const [kind, list] of byKind) {
+    selected.push(...list.slice(0, DEMAND_KIND_LIMITS[kind]));
+  }
+
+  // 总上限截取（保序）
+  return selected.slice(0, DEMAND_MAX);
+}
+
+/** 目的地规模权重：精确值 > 大中小 > 默认中等 */
+export function destinationSizeWeight(d: DemandDestination): number {
+  if (d.sizeMode === "exact" && Number.isFinite(d.exactSize) && (d.exactSize ?? 0) > 0) {
+    return d.exactSize!;
+  }
+  if (d.sizeMode === "class" && d.sizeClass) {
+    return SIZE_CLASS_WEIGHTS[d.sizeClass];
+  }
+  return DEFAULT_SIZE_WEIGHT;
+}
+
+/** 距离衰减权重：1 / (1 + 骑行公里数) */
+export function destinationDistanceWeight(routeDistanceKm: number): number {
+  const d = Number.isFinite(routeDistanceKm) && routeDistanceKm > 0 ? routeDistanceKm : 0;
+  return 1 / (1 + d);
+}
+
+export interface DestinationAllocation {
+  destination: DemandDestination;
+  /** 同类组内占比 0~1 */
+  withinGroupShare: number;
+  /** 占总订单比例 0~1 */
+  totalOrderShare: number;
+}
+
+/**
+ * 客群 → 目的地分配：
+ * 1. 每类客群按目的地权重（规模 × 距离衰减）归一化到 100%。
+ * 2. 总订单占比 = 客群占比 × 组内占比。
+ * 3. "other" 客群不分配具体目的地（由调用方回退距离分布）。
+ */
+export function allocateAudienceDestinations(
+  audience: AudienceMix,
+  destinations: DemandDestination[],
+): DestinationAllocation[] {
+  const enabled = destinations.filter((d) => d.enabled);
+  const kinds: DemandDestinationKind[] = ["students", "residents", "workers", "shoppers"];
+  const result: DestinationAllocation[] = [];
+
+  for (const kind of kinds) {
+    const group = enabled.filter((d) => d.kind === kind);
+    if (group.length === 0) continue;
+
+    // 计算权重
+    const weights = group.map((d) => {
+      const size = destinationSizeWeight(d);
+      const routeKm = d.routeDistanceKm ?? poiDistanceM({ lng: 0, lat: 0 }, { lng: 0, lat: 0 }) > 0 ? d.routeDistanceKm ?? 0 : 0;
+      // 用坐标算直线距离作为无路线时的近似
+      const approxKm = d.routeDistanceKm ?? 0;
+      return size * destinationDistanceWeight(approxKm);
+    });
+    const total = weights.reduce((s, w) => s + w, 0);
+    if (total <= 0) continue;
+
+    const audienceShare = Math.max(0, audience[kind] ?? 0) / 100;
+    for (let i = 0; i < group.length; i++) {
+      const withinGroupShare = weights[i] / total;
+      result.push({
+        destination: group[i],
+        withinGroupShare: r2(withinGroupShare),
+        totalOrderShare: r2(audienceShare * withinGroupShare),
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 自动推导五档距离分布：
+ * - 四类已定位客群按目的地订单权重累计。
+ * - "other"：有已确认分布按原比例；否则全部进 2~2.5km 基础档。
+ * - 路线失败目的地：有确认分布按分布分摊；否则基础档。
+ * - 合计严格 100%；confirmed=false 待用户确认。
+ */
+export function deriveDistanceMix(
+  audience: AudienceMix,
+  allocations: DestinationAllocation[],
+  fallbackMix: DeliveryDistanceMix | undefined,
+): DeliveryDistanceMix {
+  const mix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0 };
+
+  const addAt = (km: number, weight: number) => {
+    if (km <= 1) mix.within1Km += weight;
+    else if (km <= 2) mix.within2Km += weight;
+    else if (km <= 2.5) mix.within2_5Km += weight;
+    else if (km <= 4) mix.from2_5To4Km += weight;
+    else mix.beyond4Km += weight;
+  };
+
+  // 已定位目的地
+  for (const alloc of allocations) {
+    const km = alloc.destination.routeDistanceKm;
+    if (Number.isFinite(km) && (km ?? 0) > 0) {
+      addAt(km!, alloc.totalOrderShare);
+    } else if (fallbackMix && fallbackMix.confirmed) {
+      // 路线失败 → 按已确认分布分摊
+      const fb = fallbackMix;
+      const fbTotal = fb.within1Km + fb.within2Km + fb.within2_5Km + fb.from2_5To4Km + fb.beyond4Km;
+      if (fbTotal > 0) {
+        mix.within1Km += (fb.within1Km / fbTotal) * alloc.totalOrderShare;
+        mix.within2Km += (fb.within2Km / fbTotal) * alloc.totalOrderShare;
+        mix.within2_5Km += (fb.within2_5Km / fbTotal) * alloc.totalOrderShare;
+        mix.from2_5To4Km += (fb.from2_5To4Km / fbTotal) * alloc.totalOrderShare;
+        mix.beyond4Km += (fb.beyond4Km / fbTotal) * alloc.totalOrderShare;
+      } else {
+        mix.within2_5Km += alloc.totalOrderShare;
+      }
+    } else {
+      // 无路线无分布 → 基础档
+      mix.within2_5Km += alloc.totalOrderShare;
+    }
+  }
+
+  // "other" 客群
+  const otherShare = Math.max(0, audience.other ?? 0) / 100;
+  if (otherShare > 0) {
+    if (fallbackMix && fallbackMix.confirmed) {
+      const fb = fallbackMix;
+      const fbTotal = fb.within1Km + fb.within2Km + fb.within2_5Km + fb.from2_5To4Km + fb.beyond4Km;
+      if (fbTotal > 0) {
+        mix.within1Km += (fb.within1Km / fbTotal) * otherShare;
+        mix.within2Km += (fb.within2Km / fbTotal) * otherShare;
+        mix.within2_5Km += (fb.within2_5Km / fbTotal) * otherShare;
+        mix.from2_5To4Km += (fb.from2_5To4Km / fbTotal) * otherShare;
+        mix.beyond4Km += (fb.beyond4Km / fbTotal) * otherShare;
+      } else {
+        mix.within2_5Km += otherShare;
+      }
+    } else {
+      mix.within2_5Km += otherShare;
+    }
+  }
+
+  // 归一化到 100（余数归最大项）
+  const total = Object.values(mix).reduce((s, n) => s + n, 0);
+  if (total <= 0) {
+    return { ...mix, within2_5Km: 100, confirmed: false };
+  }
+  const scaled: DeliveryDistanceMix = { ...mix, confirmed: false };
+  let acc = 0;
+  const keys: (keyof Omit<DeliveryDistanceMix, "confirmed">)[] = ["within1Km", "within2Km", "within2_5Km", "from2_5To4Km", "beyond4Km"];
+  for (const k of keys) {
+    scaled[k] = Math.round((mix[k] / total) * 100);
+    acc += scaled[k];
+  }
+  const largest = keys.reduce((a, b) => (scaled[a] >= scaled[b] ? a : b));
+  scaled[largest] += 100 - acc;
+
+  return scaled;
+}
+
+export interface DemandCoverage {
+  routeCoverage: number;
+  scaleCoverage: number;
+  confidence: "low" | "medium" | "high";
+  warnings: string[];
+}
+
+/** 计算覆盖率与整体可信度 */
+export function demandCoverage(destinations: DemandDestination[]): DemandCoverage {
+  const enabled = destinations.filter((d) => d.enabled);
+  if (enabled.length === 0) {
+    return { routeCoverage: 0, scaleCoverage: 0, confidence: "low", warnings: ["没有启用的目的地"] };
+  }
+
+  const routeReady = enabled.filter((d) => d.routeStatus === "ready").length;
+  const hasScale = enabled.filter((d) => d.sizeMode !== "default").length;
+  const routeCoverage = routeReady / enabled.length;
+  const scaleCoverage = hasScale / enabled.length;
+
+  const warnings: string[] = [];
+  if (routeCoverage < 1) warnings.push(`${enabled.length - routeReady} 个目的地骑行路线未获取`);
+  if (scaleCoverage < 1) warnings.push(`${enabled.length - hasScale} 个目的地未填规模（按中等估算）`);
+
+  let confidence: DemandCoverage["confidence"] = "low";
+  if (routeCoverage >= 0.9 && scaleCoverage >= 0.7) confidence = "high";
+  else if (routeCoverage >= 0.7 && scaleCoverage >= 0.4) confidence = "medium";
+
+  return { routeCoverage: r2(routeCoverage), scaleCoverage: r2(scaleCoverage), confidence, warnings };
+}

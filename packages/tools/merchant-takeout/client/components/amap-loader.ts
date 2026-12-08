@@ -30,7 +30,7 @@ export function loadAMap(): Promise<any> {
       (window as any)._AMapSecurityConfig = { securityJsCode: securityCode };
     }
     const script = document.createElement("script");
-    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.PlaceSearch,AMap.Geocoder`;
+    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.PlaceSearch,AMap.Geocoder,AMap.Riding`;
     script.async = true;
     const timer = window.setTimeout(() => {
       loading = null;
@@ -39,11 +39,11 @@ export function loadAMap(): Promise<any> {
     script.onload = () => {
       window.clearTimeout(timer);
       const A = (window as any).AMap;
-      if (A && A.PlaceSearch && A.Geocoder) {
+      if (A && A.PlaceSearch && A.Geocoder && A.Riding) {
         resolve(A);
       } else {
         loading = null;
-        reject(new Error("高德地图插件加载失败，已切换到手动输入"));
+        reject(new Error("高德插件加载失败，已切换到手动输入"));
       }
     };
     script.onerror = () => {

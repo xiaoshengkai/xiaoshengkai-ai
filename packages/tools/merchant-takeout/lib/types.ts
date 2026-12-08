@@ -565,5 +565,50 @@ export interface MerchantStore {
   gameProgress?: MerchantGameProgress;
   sceneProgress?: SceneProgress;
   fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;
+  deliveryDemand?: DeliveryDemandModel;
   dataVersion?: number;
+}
+
+// ── 配送客群与利润分布模型（v4：POI + 规模 + 骑行路线 + 确定性计算） ──
+
+/** 需求目的地类型（与客群桶对齐） */
+export type DemandDestinationKind = "students" | "residents" | "workers" | "shoppers";
+
+/** 目的地规模档（用户选择，系统给保守权重） */
+export type DestinationSizeClass = "small" | "medium" | "large";
+
+/** 单个需求目的地（POI 或手动补充） */
+export interface DemandDestination {
+  id: string;
+  amapId?: string;
+  name: string;
+  kind: DemandDestinationKind;
+  address: string;
+  lng: number;
+  lat: number;
+  enabled: boolean;
+
+  /** 规模输入方式：精确人数/户数、大中小档、未填（默认中等） */
+  sizeMode: "exact" | "class" | "default";
+  exactSize?: number;
+  sizeClass?: DestinationSizeClass;
+
+  /** 高德骑行路线（查询后写入；failed 不伪造距离） */
+  routeDistanceKm?: number;
+  routeDurationMin?: number;
+  routeFetchedAt?: number;
+  routeStatus?: "pending" | "ready" | "failed";
+}
+
+/** 客群 × 购物篮偏好（每类内部合计 100%） */
+export type AudienceBasketPreferences = Partial<Record<AudienceBucket, Record<string, number>>>;
+
+/** 配送需求模型（绑定选址；确认后自动更新五档距离分布） */
+export interface DeliveryDemandModel {
+  locationId: string;
+  radiusKm: number;
+  destinations: DemandDestination[];
+  basketPreferences?: AudienceBasketPreferences;
+  preferencesConfirmed: boolean;
+  analyzedAt?: number;
 }

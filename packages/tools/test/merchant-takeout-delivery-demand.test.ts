@@ -186,31 +186,31 @@ test("demandCoverage：高/中/低可信度", () => {
 const { classifyDemandPoi, effectiveDistanceKm } = await import("../merchant-takeout/lib/delivery-demand");
 
 test("classifyDemandPoi：大学/学院归学生，中小学/幼儿园排除", () => {
-  assert.equal(classifyDemandPoi("绍兴文理学院", "141200"), "students");
-  assert.equal(classifyDemandPoi("某某大学", "141201"), "students");
-  assert.equal(classifyDemandPoi("大学城学生公寓", "141200"), "students");
-  assert.equal(classifyDemandPoi("某小学", "141200"), null, "小学应被排除");
-  assert.equal(classifyDemandPoi("某某中学", "141200"), null, "中学应被排除");
-  assert.equal(classifyDemandPoi("某某幼儿园", "141200"), null, "幼儿园应被排除");
-  assert.equal(classifyDemandPoi("某某培训中心", "141200"), null, "培训机构应被排除");
-  assert.equal(classifyDemandPoi("某某高中", "141200"), null, "高中应被排除");
+  assert.equal(classifyDemandPoi("绍兴文理学院", "科教文化服务;学校;高等院校"), "students");
+  assert.equal(classifyDemandPoi("某某大学", "科教文化服务;学校;高等院校"), "students");
+  assert.equal(classifyDemandPoi("大学城学生公寓", "商务住宅;住宅区;宿舍"), "students");
+  assert.equal(classifyDemandPoi("某小学", "科教文化服务;学校;小学"), null, "小学应被排除");
+  assert.equal(classifyDemandPoi("某某中学", "科教文化服务;学校;中学"), null, "中学应被排除");
+  assert.equal(classifyDemandPoi("某某幼儿园", "科教文化服务;学校;幼儿园"), null, "幼儿园应被排除");
+  assert.equal(classifyDemandPoi("某某培训中心", "科教文化服务;培训"), null, "培训机构应被排除");
+  assert.equal(classifyDemandPoi("某某高中", "科教文化服务;学校;高中"), null, "高中应被排除");
 });
 
 test("classifyDemandPoi：住宅/公寓归居民，普通公寓不算学生", () => {
-  assert.equal(classifyDemandPoi("阳光小区", "120300"), "residents");
-  assert.equal(classifyDemandPoi("某某青年公寓", "120300"), "residents", "普通公寓归居民");
-  assert.equal(classifyDemandPoi("学生公寓", "120300"), "students", "学生公寓归大学生");
+  assert.equal(classifyDemandPoi("阳光小区", "商务住宅;住宅区;住宅小区"), "residents");
+  assert.equal(classifyDemandPoi("某某青年公寓", "商务住宅;住宅区;住宅小区"), "residents", "普通公寓归居民");
+  assert.equal(classifyDemandPoi("学生公寓", "商务住宅;住宅区;宿舍"), "students", "学生公寓归大学生");
 });
 
 test("classifyDemandPoi：医院/诊所默认排除", () => {
-  assert.equal(classifyDemandPoi("绍兴人民医院", "090100"), null);
-  assert.equal(classifyDemandPoi("某诊所", "090200"), null);
+  assert.equal(classifyDemandPoi("绍兴人民医院", "医疗保健服务;综合医院"), null);
+  assert.equal(classifyDemandPoi("某诊所", "医疗保健服务;诊所"), null);
 });
 
 test("classifyDemandPoi：写字楼/商场归对应类型", () => {
-  assert.equal(classifyDemandPoi("某某写字楼", "120200"), "workers");
-  assert.equal(classifyDemandPoi("某某产业园", "120200"), "workers");
-  assert.equal(classifyDemandPoi("万达广场", "060100"), "shoppers");
+  assert.equal(classifyDemandPoi("某某写字楼", "商务住宅;写字楼"), "workers");
+  assert.equal(classifyDemandPoi("某某产业园", "商务住宅;产业园区;产业园区"), "workers");
+  assert.equal(classifyDemandPoi("万达广场", "购物服务;商场;购物中心"), "shoppers");
 });
 
 // ── 路线失败距离修正 ──

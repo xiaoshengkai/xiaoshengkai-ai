@@ -57,35 +57,34 @@ function isExcludedPoi(name: string): boolean {
  */
 export function classifyDemandPoi(name: string, amapType: string): DemandDestinationKind | null {
   const n = (name || "").trim();
+  const t = (amapType || "").trim();
   if (!n) return null;
   if (isExcludedPoi(n)) return null;
 
-  // 学生：必须明确命中大学/学院关键词（"学生公寓"归学生，"公寓"归居民）
+  // 学生：必须明确命中大学/学院关键词
   const isStudent = STUDENT_KEYWORDS.some((k) => n.includes(k));
-
-  // 高德类型辅助判断：141200=学校（含大学和中小学，需名称过滤）
-  const isSchoolType = (amapType || "").startsWith("1412");
-
   if (isStudent) return "students";
-  // 学校类型但不是大学 → 排除（中小学）
-  if (isSchoolType && !isStudent) return null;
 
-  // 居民：高德 120000（住宅大类）/ 1203 开头（住宅小区），1202 是写字楼要在之前排除
-  const t = amapType || "";
-  const isResidentialType = t.startsWith("1200") && !t.startsWith("1202");
-  if (isResidentialType) return "residents";
+  // 高德 type 是文字描述（如"商务住宅;住宅区;住宅小区"），不是数字代码
+  // 学校类型但不是大学 → 排除（中小学）
+  if (t.includes("学校") && !isStudent) return null;
+
+  // 住宅：高德 type 含"住宅区"/"宿舍" 或 名称含小区/公寓/社区
+  if (t.includes("住宅区")) return "residents";
   if (n.includes("公寓") && !n.includes("学生公寓")) return "residents";
   if (n.includes("小区") || n.includes("社区")) return "residents";
+  if (n.includes("宿舍") && !isStudent) return "residents";
 
-  // 办公：高德 120200（写字楼）
-  const isOfficeType = (amapType || "").startsWith("1202");
-  if (isOfficeType) return "workers";
-  if (n.includes("写字楼") || n.includes("产业园") || n.includes("科创")) return "workers";
+  // 办公：高德 type 含"写字楼"/"产业园区" 或 名称含产业园/科创
+  if (t.includes("写字楼")) return "workers";
+  if (n.includes("产业园") || n.includes("科创")) return "workers";
 
-  // 商圈：高德 060100（商场）
-  const isMallType = (amapType || "").startsWith("0601");
-  if (isMallType) return "shoppers";
+  // 商圈：高德 type 含"商场"/"购物中心" 或 名称含商场/购物中心
+  if (t.includes("商场") || t.includes("购物中心")) return "shoppers";
   if (n.includes("商场") || n.includes("购物中心") || n.includes("商业街")) return "shoppers";
+
+  // 产业园区在住宅大类搜索中可能返回，归办公
+  if (t.includes("产业园区")) return "workers";
 
   // 无法分类 → 排除
   return null;

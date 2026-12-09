@@ -22,6 +22,11 @@ import {
   currentDeliveryDistanceMix,
   invalidateMismatchedDeliveryModel,
   finalizeRouteResult,
+  classifyAmapError,
+  createAmapRequestQueue,
+  searchDemandPoiPages,
+  calculatePendingRoutes,
+  routeAnalysisPhase,
 } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 
@@ -475,4 +480,260 @@ test("effectiveDistanceKm：路线成功用实际，失败用直线×1.25，无�
   assert.ok(failed > 1.0 && failed < 2.2, `失败路线应为直线×1.25≈1.66，实际 ${failed}`);
   // 坐标无效（同点） → 2.5km
   assert.equal(effectiveDistanceKm(CENTER, { lng: 120.5, lat: 30.0 }), 2.5);
+});
+
+function fakeTime() {
+  let now = 0;
+  return {
+    now: () => now,
+    sleep: async (ms: number) => { now += ms; },
+  };
+}
+
+test("高德错误分类兼容字符串 result、对象 info/message 和 status", () => {
+  assert.equal(classifyAmapError("error", "CUQPS_HAS_EXCEEDED_THE_LIMIT"), "rate-limit");
+  assert.equal(classifyAmapError("error", { info: "INVALID_USER_KEY" }), "auth");
+  assert.equal(classifyAmapError("error", { message: "DAILY_QUERY_OVER_LIMIT" }), "quota");
+  assert.equal(classifyAmapError("no_data", {}), "no-data");
+  assert.equal(classifyAmapError("error", { info: "SERVICE_NOT_AVAILABLE" }), "service-unavailable");
+  assert.equal(classifyAmapError("timeout", undefined), "timeout");
+  assert.equal(classifyAmapError("no_route", undefined), "no-route");
+  assert.equal(classifyAmapError("error", "something else"), "unknown");
+});
+
+test("高德真实鉴权、限流和配额错误字符串分类", () => {
+  for (const error of [
+    "INVALID_USER_SCODE", "INVALID_USER_DOMAIN", "INVALID_USER_IP", "INVALID_USER_SIGNATURE",
+    "INSUFFICIENT_PRIVILEGES", "USERKEY_PLAT_NOMATCH",
+  ]) assert.equal(classifyAmapError("error", error), "auth", error);
+  for (const error of [
+    "ACCESS_TOO_FREQUENT", "CUQPS_HAS_EXCEEDED_THE_LIMIT", "CKQPS_HAS_EXCEEDED_THE_LIMIT", "QPS_HAS_EXCEEDED_THE_LIMIT",
+  ]) assert.equal(classifyAmapError("error", error), "rate-limit", error);
+  for (const error of ["DAILY_QUERY_OVER_LIMIT", "QUOTA_PLAN_RUN_OUT"]) {
+    assert.equal(classifyAmapError("error", error), "quota", error);
+  }
+});
+
+test("共享队列请求起始间隔至少 600ms 且最大并发为 1", async () => {
+  const time = fakeTime();
+  const starts: number[] = [];
+  let active = 0;
+  let maxActive = 0;
+  const queue = createAmapRequestQueue(time);
+  const results = await Promise.all(Array.from({ length: 3 }, (_, i) => queue.run(async () => {
+      starts.push(time.now());
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await time.sleep(10);
+      active--;
+      return { ok: true as const, value: i };
+    })));
+  assert.ok(results.every((result) => result.state === "success"));
+  assert.deepEqual(starts, [0, 600, 1200]);
+  assert.equal(maxActive, 1);
+});
+
+test("共享队列 reset 后跨两组请求仍保持 600ms 起始间隔", async () => {
+  const time = fakeTime();
+  const starts: number[] = [];
+  const queue = createAmapRequestQueue(time);
+  await queue.run(async () => {
+    starts.push(time.now());
+    return { ok: true, value: 1 };
+  });
+  queue.reset();
+  await queue.run(async () => {
+    starts.push(time.now());
+    return { ok: true, value: 2 };
+  });
+  assert.deepEqual(starts, [0, 600]);
+});
+
+test("generation abort 后旧队列 sleep 结束也不发下一任务", async () => {
+  let now = 0;
+  let releaseSleep: (() => void) | undefined;
+  const queue = createAmapRequestQueue({
+    now: () => now,
+    sleep: (ms) => new Promise<void>((resolve) => {
+      now += ms;
+      releaseSleep = resolve;
+    }),
+  });
+  const controller = new AbortController();
+  let calls = 0;
+  await queue.run(async () => {
+    calls++;
+    return { ok: true, value: 1 };
+  }, { signal: controller.signal });
+  const oldRun = queue.run(async () => {
+    calls++;
+    return { ok: true, value: 2 };
+  }, { signal: controller.signal });
+  await Promise.resolve();
+  controller.abort();
+  releaseSleep?.();
+  assert.equal((await oldRun).state, "cancelled");
+  assert.equal(calls, 1);
+});
+
+test("共享队列把 no_data 当正常空结果", async () => {
+  const queue = createAmapRequestQueue(fakeTime());
+  const result = await queue.run(async () => ({ ok: false as const, kind: "no-data" as const, evidence: "no_data" }));
+  assert.equal(result.state, "empty");
+  assert.equal(queue.pauseReason, undefined);
+});
+
+test("共享队列限流退避 1500ms 后重试一次成功", async () => {
+  const time = fakeTime();
+  const starts: number[] = [];
+  const queue = createAmapRequestQueue(time);
+  const result = await queue.run(async () => {
+    starts.push(time.now());
+    return starts.length === 1
+      ? { ok: false as const, kind: "rate-limit" as const, evidence: "CUQPS_HAS_EXCEEDED_THE_LIMIT" }
+      : { ok: true as const, value: 42 };
+  });
+  assert.equal(result.state, "success");
+  assert.deepEqual(starts, [0, 1500]);
+});
+
+test("共享队列 timeout 重试 start 至少间隔 1500ms", async () => {
+  const time = fakeTime();
+  const starts: number[] = [];
+  const queue = createAmapRequestQueue(time);
+  await queue.run(async () => {
+    starts.push(time.now());
+    return starts.length === 1
+      ? { ok: false, kind: "timeout", evidence: "timeout" }
+      : { ok: true, value: 1 };
+  });
+  assert.ok(starts[1] - starts[0] >= 1500, `${starts[1] - starts[0]}ms`);
+});
+
+test("共享队列二次限流暂停，auth/quota 首次即暂停", async () => {
+  for (const kind of ["rate-limit", "auth", "quota"] as const) {
+    const queue = createAmapRequestQueue(fakeTime());
+    let calls = 0;
+    const result = await queue.run(async () => {
+      calls++;
+      return { ok: false as const, kind, evidence: kind };
+    });
+    assert.equal(result.state, "paused");
+    assert.equal(calls, kind === "rate-limit" ? 2 : 1);
+    assert.equal(queue.pauseReason, kind);
+  }
+});
+
+test("连续 3 个网络/服务最终失败后暂停", async () => {
+  const queue = createAmapRequestQueue(fakeTime());
+  for (let i = 0; i < 2; i++) {
+    const result = await queue.run(async () => ({ ok: false as const, kind: "service-unavailable" as const, evidence: "busy" }));
+    assert.equal(result.state, "failed");
+  }
+  const third = await queue.run(async () => ({ ok: false as const, kind: "timeout" as const, evidence: "timeout" }));
+  assert.equal(third.state, "paused");
+  assert.equal(queue.pauseReason, "service-unavailable");
+});
+
+test("POI 按类型和页串行，并由 count 控制最多 4 页", async () => {
+  const calls: Array<[string, number]> = [];
+  const queue = createAmapRequestQueue(fakeTime());
+  const result = await searchDemandPoiPages(["students", "residents"], queue, async (kind, page) => {
+    calls.push([kind, page]);
+    const count = kind === "students" ? 120 : 20;
+    return { ok: true, value: { pois: Array.from({ length: page === 3 ? 20 : 50 }, (_, i) => ({ id: `${kind}-${page}-${i}` })), count } };
+  });
+  assert.deepEqual(calls, [["students", 1], ["students", 2], ["students", 3], ["residents", 1]]);
+  assert.equal(result.failedByKind.size, 0);
+  assert.equal(result.pages.length, 4);
+});
+
+test("POI 非暂停失败记录具体类型和页码，no_data 不记失败", async () => {
+  const result = await searchDemandPoiPages(["students", "residents"], createAmapRequestQueue(fakeTime()), async (kind, page) => {
+    if (kind === "students") return { ok: false, kind: "unknown", evidence: "bad response" };
+    return { ok: false, kind: "no-data", evidence: "no_data" };
+  });
+  assert.deepEqual(result.failedPages, [{ kind: "students", page: 1, reason: "unknown" }]);
+});
+
+test("POI 暂停也记录具体类型和页码", async () => {
+  const result = await searchDemandPoiPages(["students"], createAmapRequestQueue(fakeTime()), async () => (
+    { ok: false, kind: "auth", evidence: "INVALID_USER_KEY" }
+  ));
+  assert.equal(result.pauseReason, "auth");
+  assert.deepEqual(result.failedPages, [{ kind: "students", page: 1, reason: "auth" }]);
+});
+
+test("路线只补算未 ready 项，暂停后剩余保持 pending", async () => {
+  const ready = dest({ id: "ready", routeStatus: "ready", routeDistanceKm: 1, routeDistanceSource: "riding", routePath: [CENTER, { lng: 120.51, lat: 30.01 }] });
+  const failed = dest({ id: "failed", routeStatus: "failed", lng: 120.51, lat: 30.01 });
+  const pending = dest({ id: "pending", routeStatus: "pending", lng: 120.52, lat: 30.02 });
+  const untouched = dest({ id: "untouched", routeStatus: "pending", lng: 120.53, lat: 30.03 });
+  let calls = 0;
+  const result = await calculatePendingRoutes(
+    CENTER,
+    [ready, failed, pending, untouched],
+    createAmapRequestQueue(fakeTime()),
+    async (destination) => {
+      calls++;
+      if (destination.id === "failed") return { ok: true, value: { distance: 2, duration: 12, path: [CENTER, destination] } };
+      return { ok: false, kind: "auth", evidence: { status: "error", info: "INVALID_USER_KEY" } };
+    },
+    123,
+  );
+  assert.equal(calls, 2, "ready 不调用，auth 暂停后不再请求剩余项");
+  assert.equal(result.destinations[0], ready, "可复用 ready 项保持原对象");
+  assert.equal(result.destinations[1].routeStatus, "ready");
+  assert.equal(result.destinations[1].routeErrorKind, undefined);
+  assert.equal(result.destinations[2].routeStatus, "failed");
+  assert.equal(result.destinations[2].routeErrorKind, "auth");
+  assert.equal(result.destinations[3].routeStatus, "pending");
+  assert.deepEqual(result.summary, { reused: 1, succeeded: 1, failed: 1, estimated: 1, pending: 1, pauseReason: "auth" });
+});
+
+test("Riding complete 但无有效路径持久化 no-route 分类", async () => {
+  const result = await calculatePendingRoutes(
+    CENTER,
+    [dest({ routeStatus: "pending", lng: 120.51, lat: 30.01 })],
+    createAmapRequestQueue(fakeTime()),
+    async () => ({ ok: true, value: { distance: 2, duration: 10, path: [] } }),
+    123,
+  );
+  assert.equal(result.destinations[0].routeStatus, "failed");
+  assert.equal(result.destinations[0].routeErrorKind, "no-route");
+});
+
+test("Riding no_data 标记 no-route、写直线估算并完成进度", async () => {
+  const progress: Array<[number, number]> = [];
+  const result = await calculatePendingRoutes(
+    CENTER,
+    [dest({ routeStatus: "pending", lng: 120.51, lat: 30.01 })],
+    createAmapRequestQueue(fakeTime()),
+    async () => ({ ok: false, kind: "no-data", evidence: "no_data" }),
+    123,
+    (done, total) => progress.push([done, total]),
+  );
+  assert.equal(result.destinations[0].routeStatus, "failed");
+  assert.equal(result.destinations[0].routeErrorKind, "no-route");
+  assert.equal(result.destinations[0].routeDistanceSource, "straight-estimate");
+  assert.ok((result.destinations[0].routeDistanceKm ?? 0) > 0);
+  assert.deepEqual(result.summary, { reused: 0, succeeded: 0, failed: 1, estimated: 1, pending: 0, pauseReason: undefined });
+  assert.deepEqual(progress, [[1, 1]]);
+});
+
+test("POI 暂停后路线成功仍保持 editing 且不可生成签名", () => {
+  assert.deepEqual(routeAnalysisPhase({ pending: 0, pauseReason: undefined }, true), { phase: "editing", confirmable: false });
+});
+
+test("POI 单页 unknown 失败后路线成功仍保持 editing 且不可生成签名", () => {
+  assert.deepEqual(routeAnalysisPhase({ pending: 0, pauseReason: undefined, failed: 0 }, true), { phase: "editing", confirmable: false });
+});
+
+test("POI 完整搜索且路线成功进入 done", () => {
+  assert.deepEqual(routeAnalysisPhase({ pending: 0, pauseReason: undefined }, false), { phase: "done", confirmable: true });
+});
+
+test("路线暂停保持 editing，普通路线失败估算仍可确认", () => {
+  assert.deepEqual(routeAnalysisPhase({ pending: 2, pauseReason: "auth" }, false), { phase: "editing", confirmable: false });
+  assert.deepEqual(routeAnalysisPhase({ pending: 0, pauseReason: undefined, failed: 2 }, false), { phase: "done", confirmable: true });
 });

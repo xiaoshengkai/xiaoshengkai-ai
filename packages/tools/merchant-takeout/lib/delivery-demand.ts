@@ -17,6 +17,139 @@ import type {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+export type AmapErrorKind = "rate-limit" | "auth" | "quota" | "no-data" | "service-unavailable" | "timeout" | "no-route" | "unknown";
+export type AmapAttempt<T> = { ok: true; value: T } | { ok: false; kind: AmapErrorKind; evidence?: unknown };
+
+function amapEvidence(status: unknown, result: unknown): string {
+  const detail = typeof result === "string"
+    ? result
+    : result && typeof result === "object"
+      ? [(result as { info?: unknown }).info, (result as { message?: unknown }).message].filter(Boolean).join(" ")
+      : "";
+  return `${String(status ?? "")} ${detail}`.trim();
+}
+
+export function classifyAmapError(status: unknown, result: unknown): AmapErrorKind {
+  const text = amapEvidence(status, result).toUpperCase();
+  if (/NO_DATA|NODATA/.test(text)) return "no-data";
+  if (/ACCESS_TOO_FREQUENT|CUQPS|CKQPS|QPS|RATE.?LIMIT|TOO.?MANY.?REQUEST/.test(text)) return "rate-limit";
+  if (/INVALID_USER_|INSUFFICIENT_PRIVILEGES|USERKEY|AUTH|SIGNATURE|SECURITYJS/.test(text)) return "auth";
+  if (/DAILY_QUERY|QUOTA_PLAN|QUOTA/.test(text)) return "quota";
+  if (/TIMEOUT|TIMED OUT/.test(text)) return "timeout";
+  if (/SERVICE_NOT_AVAILABLE|SERVICE.?BUSY|UNAVAILABLE|NETWORK/.test(text)) return "service-unavailable";
+  if (/NO_ROUTE|NOROUTE/.test(text)) return "no-route";
+  return "unknown";
+}
+
+export interface AmapQueueResult<T> {
+  state: "success" | "empty" | "failed" | "paused" | "cancelled";
+  value?: T;
+  kind?: AmapErrorKind;
+  evidence?: unknown;
+}
+
+export function createAmapRequestQueue(clock: { now: () => number; sleep: (ms: number) => Promise<void> } = {
+  now: Date.now,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  let tail = Promise.resolve();
+  let lastStarted = Number.NEGATIVE_INFINITY;
+  let consecutiveServiceFailures = 0;
+  let pauseReason: AmapErrorKind | undefined;
+  let epoch = 0;
+
+  const run = <T>(
+    request: () => Promise<AmapAttempt<T>>,
+    options: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
+  ): Promise<AmapQueueResult<T>> => {
+    const runEpoch = epoch;
+    const canContinue = () => runEpoch === epoch && !options.signal?.aborted && (options.shouldContinue?.() ?? true);
+    const execute = async (): Promise<AmapQueueResult<T>> => {
+      if (!canContinue()) return { state: "cancelled" };
+      if (pauseReason) return { state: "paused", kind: pauseReason };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const wait = Math.max(0, lastStarted + (attempt ? 1500 : 600) - clock.now());
+        if (wait) await clock.sleep(wait);
+        if (!canContinue()) return { state: "cancelled" };
+        lastStarted = clock.now();
+        const result = await request();
+        if (!canContinue()) return { state: "cancelled" };
+        if (result.ok) {
+          consecutiveServiceFailures = 0;
+          return { state: "success", value: result.value };
+        }
+        if (result.kind === "no-data") {
+          consecutiveServiceFailures = 0;
+          return { state: "empty", kind: result.kind, evidence: result.evidence };
+        }
+        if (result.kind === "auth" || result.kind === "quota") {
+          pauseReason = result.kind;
+          return { state: "paused", kind: result.kind, evidence: result.evidence };
+        }
+        if ((result.kind === "rate-limit" || result.kind === "timeout" || result.kind === "service-unavailable") && attempt === 0) continue;
+        if (result.kind === "rate-limit") {
+          pauseReason = result.kind;
+          return { state: "paused", kind: result.kind, evidence: result.evidence };
+        }
+        if (result.kind === "timeout" || result.kind === "service-unavailable") {
+          consecutiveServiceFailures++;
+          if (consecutiveServiceFailures >= 3) {
+            pauseReason = "service-unavailable";
+            return { state: "paused", kind: result.kind, evidence: result.evidence };
+          }
+        } else consecutiveServiceFailures = 0;
+        return { state: "failed", kind: result.kind, evidence: result.evidence };
+      }
+      return { state: "failed", kind: "unknown" };
+    };
+    const result = tail.then(execute, execute);
+    tail = result.then(() => undefined, () => undefined);
+    return result;
+  };
+  const reset = () => {
+    epoch++;
+    consecutiveServiceFailures = 0;
+    pauseReason = undefined;
+  };
+  return { run, reset, get pauseReason() { return pauseReason; } };
+}
+
+export type AmapRequestQueue = ReturnType<typeof createAmapRequestQueue>;
+
+export async function searchDemandPoiPages<T>(
+  kinds: DemandDestinationKind[],
+  queue: AmapRequestQueue,
+  search: (kind: DemandDestinationKind, page: number) => Promise<AmapAttempt<{ pois: T[]; count?: number }>>,
+  options: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
+) {
+  const pages: Array<{ kind: DemandDestinationKind; page: number; pois: T[] }> = [];
+  const failedByKind = new Map<AmapErrorKind, number>();
+  const failedPages: Array<{ kind: DemandDestinationKind; page: number; reason: AmapErrorKind }> = [];
+  for (const kind of kinds) {
+    let totalPages = 4;
+    for (let page = 1; page <= totalPages; page++) {
+      const result = await queue.run(() => search(kind, page), options);
+      if (result.state === "cancelled") return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: true };
+      if (result.state === "paused") {
+        failedPages.push({ kind, page, reason: result.kind ?? queue.pauseReason ?? "unknown" });
+        return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
+      }
+      if (result.state === "empty") break;
+      if (result.state === "failed" || !result.value) {
+        const reason = result.kind ?? "unknown";
+        failedByKind.set(reason, (failedByKind.get(reason) ?? 0) + 1);
+        failedPages.push({ kind, page, reason });
+        break;
+      }
+      const { pois, count } = result.value;
+      pages.push({ kind, page, pois });
+      if (page === 1 && Number.isFinite(count)) totalPages = Math.min(4, Math.max(1, Math.ceil(count! / 50)));
+      if (pois.length < 50) break;
+    }
+  }
+  return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
+}
+
 export const isCurrentGeneration = (generation: number, current: number): boolean => generation === current;
 
 /** 类型上限（默认启用数） */
@@ -378,6 +511,83 @@ export function finalizeRouteResult(
     routeDurationMin: undefined, routeFetchedAt: fetchedAt, routeStatus: "failed", routePath: undefined,
     routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
   };
+}
+
+function reusableRoute(destination: DemandDestination): boolean {
+  return destination.routeStatus === "ready"
+    && destination.routeDistanceSource === "riding"
+    && Number.isFinite(destination.routeDistanceKm)
+    && destination.routeDistanceKm! > 0
+    && (destination.routePath?.length ?? 0) >= 2;
+}
+
+export async function calculatePendingRoutes(
+  center: { lng: number; lat: number },
+  destinations: DemandDestination[],
+  queue: AmapRequestQueue,
+  search: (destination: DemandDestination) => Promise<AmapAttempt<{ distance: number; duration: number; path: Array<{ lng: number; lat: number }> }>>,
+  now = Date.now(),
+  onProgress?: (done: number, total: number) => void,
+  options: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
+) {
+  const updated = [...destinations];
+  const eligible = destinations.filter((destination) => destination.enabled && destination.name.trim() && Number.isFinite(destination.lng) && Number.isFinite(destination.lat) && (destination.lng !== 0 || destination.lat !== 0));
+  const total = eligible.length;
+  let done = 0;
+  let reused = 0;
+  let succeeded = 0;
+  let failed = 0;
+  let estimated = 0;
+  for (let i = 0; i < updated.length; i++) {
+    const destination = updated[i];
+    if (!eligible.includes(destination)) continue;
+    if (reusableRoute(destination)) {
+      reused++;
+      onProgress?.(++done, total);
+      continue;
+    }
+    const result = await queue.run(() => search(destination), options);
+    if (result.state === "cancelled") break;
+    if (result.state === "success" && result.value) {
+      const finalized = finalizeRouteResult(center, destination, result.value, now);
+      if (finalized.routeStatus === "ready") {
+        succeeded++;
+        updated[i] = { ...destination, ...finalized, routeErrorKind: undefined, routeError: undefined };
+      } else {
+        failed++;
+        estimated++;
+        updated[i] = { ...destination, ...finalized, routeErrorKind: "no-route", routeError: "complete: route path has fewer than 2 points" };
+      }
+      onProgress?.(++done, total);
+    } else if (result.state === "empty" || result.state === "failed" || result.state === "paused") {
+      failed++;
+      estimated++;
+      const baseFallback = destination.lng === center.lng && destination.lat === center.lat;
+      updated[i] = {
+        ...destination,
+        routeDistanceKm: effectiveDistanceKm(center, { ...destination, routeStatus: "failed" }),
+        routeDurationMin: undefined,
+        routeFetchedAt: now,
+        routeStatus: "failed",
+        routePath: undefined,
+        routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
+        routeErrorKind: result.state === "empty" ? "no-route" : result.kind ?? "unknown",
+        routeError: typeof result.evidence === "string" ? result.evidence : JSON.stringify(result.evidence ?? { kind: result.kind }),
+      };
+      onProgress?.(++done, total);
+      if (result.state === "paused") break;
+    }
+  }
+  const pending = updated.filter((destination) => eligible.some(({ id }) => id === destination.id) && !reusableRoute(destination) && destination.routeStatus !== "failed").length;
+  return { destinations: updated, summary: { reused, succeeded, failed, estimated, pending, pauseReason: queue.pauseReason } };
+}
+
+export function routeAnalysisPhase(
+  summary: { pending: number; pauseReason?: AmapErrorKind; failed?: number },
+  poiSearchIncomplete = false,
+): { phase: "editing" | "done"; confirmable: boolean } {
+  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0;
+  return { phase: confirmable ? "done" : "editing", confirmable };
 }
 
 /**

@@ -13,15 +13,19 @@ import {
   classifyDemandPoi,
   applyDestinationSizeSelection,
   createDeliveryAnalysisSignature,
-  effectiveDistanceKm,
   extractRoutePath,
-  finalizeRouteResult,
   manualDestinationLocation,
   isCurrentGeneration,
   invalidateDeliveryModel,
   currentDeliveryDemand,
   invalidateMismatchedDeliveryModel,
   ROUTE_MAX_RECOMMENDED,
+  calculatePendingRoutes,
+  classifyAmapError,
+  createAmapRequestQueue,
+  routeAnalysisPhase,
+  searchDemandPoiPages,
+  type AmapAttempt,
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
@@ -59,6 +63,10 @@ interface DeliveryDemandPanelProps {
 }
 
 type Phase = "idle" | "searching" | "editing" | "routing" | "done";
+type PoiSearchIncomplete = {
+  pauseReason?: string;
+  failedPages: Array<{ kind?: DemandDestinationKind; page?: number; reason: string }>;
+};
 
 /**
  * 配送覆盖模型（第 2 关·黄金选址）：只负责地理事实采集——
@@ -77,8 +85,11 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const [derivedMix, setDerivedMix] = useState(store.platformRules.deliveryDistanceMix ?? null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
   const [analysisSignature, setAnalysisSignature] = useState<string | null>(null);
+  const [poiSearchIncomplete, setPoiSearchIncomplete] = useState<PoiSearchIncomplete | null>(null);
   const searchGeneration = useRef(0);
   const routeGeneration = useRef(0);
+  const [amapQueue] = useState(createAmapRequestQueue);
+  const operationController = useRef<AbortController | null>(null);
 
   const audience = store.profile.audience;
   const busy = searching || routing;
@@ -106,14 +117,27 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       previousLocationSignature.current = locationSignature;
       setDestinations([]);
     }
+    setPoiSearchIncomplete({ failedPages: [] });
     invalidateAnalysis();
+    operationController.current?.abort();
+    amapQueue.reset();
     searchGeneration.current++;
     routeGeneration.current++;
     setSearching(false);
     setRouting(false);
     const invalidated = invalidateDeliveryModel(store);
     if (invalidated !== store) onChange(invalidated);
-  }, [inputSignature, invalidateAnalysis, store, onChange]);
+  }, [inputSignature, invalidateAnalysis, store, onChange, amapQueue]);
+
+  useEffect(() => () => operationController.current?.abort(), []);
+
+  const startOperation = () => {
+    operationController.current?.abort();
+    const controller = new AbortController();
+    operationController.current = controller;
+    amapQueue.reset();
+    return controller;
+  };
 
   const patchDest = (id: string, p: Partial<DemandDestination>) => {
     invalidateAnalysis();
@@ -150,7 +174,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     }
     const generation = ++searchGeneration.current;
     routeGeneration.current++;
+    const controller = startOperation();
     invalidateAnalysis();
+    setPoiSearchIncomplete({ failedPages: [] });
     setSearching(true);
     setPhase("searching");
     try {
@@ -160,33 +186,37 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       const allPois: DemandDestination[] = [];
       let rawCount = 0;
       let excludedCount = 0;
-      let failedPages = 0;
-
-      // 每类分页搜索（最多 4 页 × 50 = 200 条原始 POI/类）
-      const searchKind = async (kind: DemandDestinationKind): Promise<void> => {
-        for (let page = 1; page <= 4; page++) {
-          const pageResult = await new Promise<{ pois: any[]; failed: boolean }>((resolve) => {
-            const timer = window.setTimeout(() => resolve({ pois: [], failed: true }), 8000);
-            try {
-              const ps = new amap.PlaceSearch({ type: KIND_SEARCH_CODES[kind], pageSize: 50, pageIndex: page });
-              ps.searchNearBy("", center, radius, (status: string, result: any) => {
-                window.clearTimeout(timer);
-                resolve(status === "complete"
-                  ? { pois: result?.poiList?.pois ?? [], failed: false }
-                  : { pois: [], failed: true });
-              });
-            } catch {
-              window.clearTimeout(timer);
-              resolve({ pois: [], failed: true });
-            }
-          });
-          if (generation !== searchGeneration.current) return;
-          if (pageResult.failed) {
-            failedPages++;
-            continue;
+      const searchResult = await searchDemandPoiPages(
+        Object.keys(KIND_SEARCH_CODES) as DemandDestinationKind[],
+        amapQueue,
+        (kind, page) => new Promise<AmapAttempt<{ pois: any[]; count?: number }>>((resolve) => {
+          let settled = false;
+          let timer: number;
+          const finish = (result: AmapAttempt<{ pois: any[]; count?: number }>) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(result);
+          };
+          timer = window.setTimeout(() => finish({ ok: false, kind: "timeout", evidence: "PlaceSearch timeout" }), 15000);
+          try {
+            const ps = new amap.PlaceSearch({ type: KIND_SEARCH_CODES[kind], pageSize: 50, pageIndex: page });
+            ps.searchNearBy("", center, radius, (status: string, result: any) => {
+              if (status === "complete") {
+                finish({ ok: true, value: { pois: result?.poiList?.pois ?? [], count: Number(result?.poiList?.count) } });
+              } else {
+                finish({ ok: false, kind: classifyAmapError(status, result), evidence: { status, result } });
+              }
+            });
+          } catch (error) {
+            finish({ ok: false, kind: "service-unavailable", evidence: error instanceof Error ? error.message : error });
           }
-          const pois = pageResult.pois;
-          if (pois.length === 0) break;
+        }),
+        { signal: controller.signal },
+      );
+      if (generation !== searchGeneration.current) return;
+
+      for (const { pois } of searchResult.pages) {
           for (const p of pois) {
             const lng = p.location?.lng ?? p.location?.getLng?.();
             const lat = p.location?.lat ?? p.location?.getLat?.();
@@ -214,30 +244,32 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
               routeStatus: "pending",
             });
           }
-          if (pois.length < 50) break;
-        }
-      };
-
-      await Promise.all((Object.keys(KIND_SEARCH_CODES) as DemandDestinationKind[]).map((k) => searchKind(k)));
-      if (generation !== searchGeneration.current) return;
+      }
 
       const selected = selectDemandDestinations({ lng: location.lng, lat: location.lat }, allPois);
+      const failedPages = searchResult.failedPages;
+      const failures = [...searchResult.failedByKind].map(([reason, count]) => `${reason} ${count} 页`).join("、");
+      const paused = searchResult.pauseReason ? `，已暂停：${searchResult.pauseReason}` : "";
+      setPoiSearchIncomplete(searchResult.pauseReason || failedPages.length > 0 || searchResult.cancelled
+        ? { pauseReason: searchResult.pauseReason, failedPages }
+        : null);
       if (selected.length === 0) {
-        toast(`${excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等）` : "未搜到需求目的地"}${failedPages ? `，另有 ${failedPages} 页搜索失败` : ""}，请手动添加或检查分析半径`);
+        toast(`${excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等）` : "未搜到需求目的地"}${failures ? `，失败：${failures}` : ""}${paused}，请手动添加或检查分析半径`);
         setPhase("editing");
         return;
       }
       setDestinations(selected);
       setPhase("editing");
-      toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地${failedPages ? `，${failedPages} 页搜索失败` : ""}，请补规模后计算路线`);
+      toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地${failures ? `，失败：${failures}` : ""}${paused}，请补规模后计算路线`);
     } catch (e) {
       if (!isCurrentGeneration(generation, searchGeneration.current)) return;
+      setPoiSearchIncomplete({ pauseReason: e instanceof Error ? e.message : "unknown", failedPages: [{ reason: "unknown" }] });
       toast(`🔴 ${e instanceof Error ? e.message : "搜索失败"}`);
       setPhase("editing");
     } finally {
       if (isCurrentGeneration(generation, searchGeneration.current)) setSearching(false);
     }
-  }, [location, radiusKm, invalidateAnalysis]);
+  }, [location, radiusKm, invalidateAnalysis, amapQueue]);
 
   const calculateRoutes = useCallback(async () => {
     if (!location) return;
@@ -251,65 +283,52 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     }
     const generation = ++routeGeneration.current;
     searchGeneration.current++;
+    const controller = startOperation();
     invalidateAnalysis();
     setRouting(true);
     setPhase("routing");
     setRouteProgress({ done: 0, total: enabled.length });
     try {
       const amap = await loadAMap();
-      const updated = [...destinations];
-
-      // 并发 3
-      for (let i = 0; i < enabled.length; i += 3) {
-        const batch = enabled.slice(i, i + 3);
-        const results = await Promise.all(
-          batch.map(async (dest) => {
-            const idx = updated.findIndex((d) => d.id === dest.id);
-            try {
-              const riding = new amap.Riding({ policy: 0 });
-              const routeResult = await new Promise<{ distance: number; duration: number; path: Array<{ lng: number; lat: number }> }>((resolve, reject) => {
-                const timer = window.setTimeout(() => reject(new Error("timeout")), 8000);
-                riding.search(
-                  [location.lng, location.lat],
-                  [dest.lng, dest.lat],
-                  (status: string, result: any) => {
-                    window.clearTimeout(timer);
-                    if (status === "complete" && result?.routes?.[0]) {
-                      resolve({
-                        distance: result.routes[0].distance / 1000,
-                        duration: Math.round(result.routes[0].time / 60),
-                        path: extractRoutePath(result.routes[0]),
-                      });
-                    } else {
-                      reject(new Error("no route"));
-                    }
-                  },
-                );
-              });
-              return { idx, ...finalizeRouteResult(location, dest, routeResult) };
-            } catch {
-              const estimatedKm = effectiveDistanceKm(location, { ...dest, routeStatus: "failed" });
-              const baseFallback = dest.lng === location.lng && dest.lat === location.lat;
-              return {
-                idx,
-                routeDistanceKm: estimatedKm,
-                routeDurationMin: undefined,
-                routeFetchedAt: Date.now(),
-                routeStatus: "failed" as const,
-                routePath: undefined,
-                routeDistanceSource: baseFallback ? "base-fallback" as const : "straight-estimate" as const,
-              };
-            }
-          }),
-        );
-
-        if (generation !== routeGeneration.current) return;
-        for (const r of results) {
-          updated[r.idx] = { ...updated[r.idx], ...r };
-        }
-        setRouteProgress({ done: Math.min(i + 3, enabled.length), total: enabled.length });
-        setDestinations(updated.map((d) => ({ ...d })));
-      }
+      const routeResult = await calculatePendingRoutes(
+        location,
+        destinations,
+        amapQueue,
+        (dest) => new Promise((resolve) => {
+          let settled = false;
+          let timer: number;
+          const finish = (result: AmapAttempt<{ distance: number; duration: number; path: Array<{ lng: number; lat: number }> }>) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(result);
+          };
+          timer = window.setTimeout(() => finish({ ok: false, kind: "timeout", evidence: "Riding timeout" }), 15000);
+          try {
+            new amap.Riding({ policy: 0 }).search(
+              [location.lng, location.lat],
+              [dest.lng, dest.lat],
+              (status: string, result: any) => {
+                if (status === "complete" && result?.routes?.[0]) {
+                  const route = result.routes[0];
+                  finish({ ok: true, value: { distance: route.distance / 1000, duration: Math.round(route.time / 60), path: extractRoutePath(route) } });
+                } else {
+                  finish({ ok: false, kind: classifyAmapError(status, result), evidence: { status, info: result?.info, message: result?.message, result: typeof result === "string" ? result : undefined } });
+                }
+              },
+            );
+          } catch (error) {
+            finish({ ok: false, kind: "service-unavailable", evidence: error instanceof Error ? error.message : error });
+          }
+        }),
+        Date.now(),
+        (done, total) => {
+          if (!controller.signal.aborted) setRouteProgress({ done, total });
+        },
+        { signal: controller.signal },
+      );
+      if (generation !== routeGeneration.current) return;
+      const updated = routeResult.destinations;
 
       // 推导距离分布（使用实际目的地分配，不再传空数组）
       setDestinations(updated);
@@ -323,9 +342,13 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       const mix = deriveDistanceMix(audience ?? defaultAudience, allocs, location, fallback);
       setDerivedMix(mix);
       setAllocations(allocs);
-      setAnalysisSignature(createDeliveryAnalysisSignature(location, radiusKm, updated, audience));
-      setPhase("done");
-      toast(`路线计算完成（${updated.filter((d) => d.routeStatus === "ready").length}/${enabled.length} 成功）`);
+      const summary = routeResult.summary;
+      const completion = routeAnalysisPhase(summary, poiSearchIncomplete !== null);
+      setAnalysisSignature(completion.confirmable ? createDeliveryAnalysisSignature(location, radiusKm, updated, audience) : null);
+      setPhase(completion.phase);
+      toast(poiSearchIncomplete
+        ? "POI搜索不完整，请先重新搜索"
+        : `路线：复用 ${summary.reused}，新增成功 ${summary.succeeded}，仍失败 ${summary.failed}，估算 ${summary.estimated}${summary.pending ? `，待计算 ${summary.pending}` : ""}${summary.pauseReason ? `，已暂停：${summary.pauseReason}` : ""}`);
     } catch (e) {
       if (!isCurrentGeneration(generation, routeGeneration.current)) return;
       toast(`🔴 ${e instanceof Error ? e.message : "路线计算失败"}`);
@@ -333,9 +356,15 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     } finally {
       if (isCurrentGeneration(generation, routeGeneration.current)) setRouting(false);
     }
-  }, [location, radiusKm, destinations, store, audience, invalidateAnalysis]);
+  }, [location, radiusKm, destinations, store, audience, invalidateAnalysis, amapQueue, poiSearchIncomplete]);
 
   const applyToModel = useCallback(() => {
+    if (poiSearchIncomplete) {
+      toast("POI搜索不完整，请先重新搜索");
+      setPhase("editing");
+      setAnalysisSignature(null);
+      return;
+    }
     if (!location || !derivedMix || analysisSignature !== createDeliveryAnalysisSignature(location, radiusKm, destinations, audience)) {
       toast("分析输入已变化，请重新计算路线");
       invalidateAnalysis();
@@ -358,7 +387,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     };
     onChange(newStore);
     toast("🟢 配送覆盖模型已确认");
-  }, [location, radiusKm, derivedMix, analysisSignature, destinations, audience, demand, store, onChange, invalidateAnalysis]);
+  }, [location, radiusKm, derivedMix, analysisSignature, destinations, audience, demand, store, onChange, invalidateAnalysis, poiSearchIncomplete]);
 
   const coverage = demandCoverage(destinations);
 
@@ -588,9 +617,12 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       )}
 
       {/* 距离分布确认 */}
-      {phase === "done" && derivedMix && (
+      {derivedMix && (
         <div className="brutal bg-muted/40 p-3 space-y-1">
           <div className="text-xs font-bold text-foreground">推导距离分布（{derivedMix.confirmed ? "已确认" : "待确认"}）</div>
+          {poiSearchIncomplete
+            ? <div className="text-[10px] text-orange">POI搜索不完整，请先重新搜索</div>
+            : phase !== "done" && <div className="text-[10px] text-orange">路线查询已暂停，仍有目的地待计算，暂不能确认。</div>}
           <div className="text-[11px] font-mono text-muted-foreground">
             0-1km: {derivedMix.within1Km}% · 1-2km: {derivedMix.within2Km}% · 2-2.5km: {derivedMix.within2_5Km}% · 2.5-4km: {derivedMix.from2_5To4Km}% · 4km+: {derivedMix.beyond4Km}%
           </div>

@@ -599,6 +599,9 @@ export interface DemandDestination {
   routeDurationMin?: number;
   routeFetchedAt?: number;
   routeStatus?: "pending" | "ready" | "failed";
+  routeErrorKind?: "rate-limit" | "auth" | "quota" | "no-data" | "service-unavailable" | "timeout" | "no-route" | "unknown";
+  /** 原始 status/info/message 摘要，供排障。 */
+  routeError?: string;
   /** 骑行路线点列（最多约 100 点，Loca 粒子路径用） */
   routePath?: Array<{ lng: number; lat: number }>;
   /** 距离来源：riding=实际骑行 / straight-estimate=直线×1.25 / base-fallback=2.5km 基础档 */

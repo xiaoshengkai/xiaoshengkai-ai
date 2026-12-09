@@ -89,6 +89,8 @@ const deliveryDemandSchema = z.object({
     exactSize: amount.optional(), sizeClass: z.enum(["small", "medium", "large"]).optional(),
     routeDistanceKm: amount.optional(), routeDurationMin: amount.optional(), routeFetchedAt: finite.optional(),
     routeStatus: z.enum(["pending", "ready", "failed"]).optional(), routePath: z.array(pointSchema).optional(),
+    routeErrorKind: z.enum(["rate-limit", "auth", "quota", "no-data", "service-unavailable", "timeout", "no-route", "unknown"]).optional(),
+    routeError: z.string().optional(),
     routeDistanceSource: z.enum(["riding", "straight-estimate", "base-fallback"]).optional(),
     childPois: z.array(pointSchema.extend({ name: z.string() })).optional(),
   })),

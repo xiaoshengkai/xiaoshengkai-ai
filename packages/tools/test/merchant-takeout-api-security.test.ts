@@ -124,6 +124,7 @@ test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async
       destinations: [{
         id: "d1", name: "小区", kind: "residents", address: "地址", lng: 120, lat: 30,
         enabled: true, sizeMode: "class", sizeClass: "medium",
+        routeStatus: "failed", routeErrorKind: "rate-limit", routeError: "CUQPS_HAS_EXCEEDED_THE_LIMIT",
         routePath: [{ lng: 120.1, lat: 30.1 }], childPois: [{ name: "一期", lng: 120.1, lat: 30.1 }],
       }],
       basketPreferences: { residents: { [basketId]: 1 } },
@@ -158,6 +159,7 @@ test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async
   const invalidCases = [
     { deliveryDemand: [] },
     { deliveryDemand: { ...optional.deliveryDemand, destinations: [{ ...optional.deliveryDemand.destinations[0], lng: "120" }] } },
+    { deliveryDemand: { ...optional.deliveryDemand, destinations: [{ ...optional.deliveryDemand.destinations[0], routeErrorKind: "other" }] } },
     { fieldEvidence: [] },
     { fieldEvidence: { "costs:monthlyFixed:utilities": { source: "guess", status: "confirmed" } } },
     { fieldEvidence: { "unsupported:key": { source: "user", status: "confirmed" } } },

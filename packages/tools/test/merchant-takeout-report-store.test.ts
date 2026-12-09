@@ -44,6 +44,14 @@ test("reportInputHash 确定性，且排除 updatedAt/gameProgress", () => {
 
   const changed = { ...store, profile: { ...store.profile, availableCapital: 99999 } };
   assert.notEqual(reportInputHash(changed), h1, "业务数据变化应改变指纹");
+
+  const materialChanged = structuredClone(store);
+  materialChanged.materials[0].unitCost += 1;
+  assert.notEqual(reportInputHash(materialChanged), h1, "物料变化应改变指纹");
+
+  const evidenceChanged = structuredClone(store);
+  evidenceChanged.fieldEvidence = { "sales:1:naturalOrders": { source: "user", status: "confirmed", appliedValue: 1000 } };
+  assert.notEqual(reportInputHash(evidenceChanged), h1, "字段证据变化应改变指纹");
 });
 
 test("writeReport → readReport 往返一致，二次写入覆盖", () => {

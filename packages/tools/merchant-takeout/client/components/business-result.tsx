@@ -9,6 +9,7 @@ import SimulationDashboard from "./simulation-dashboard";
 import ReportView from "./report-view";
 import ProfitDistributionCard from "./profit-distribution-card";
 import DeliveryMap from "./delivery-map";
+import { currentDeliveryDemand } from "../../lib/delivery-demand";
 
 interface BusinessResultProps {
   store: MerchantStore;
@@ -79,7 +80,7 @@ export default function BusinessResult({ store, onBack, onUpdate }: BusinessResu
       </div>
 
       {/* 2. 预计订单流向与配送利润 */}
-      {store.deliveryDemand && (
+      {currentDeliveryDemand(store) && (
         <div className="brutal bg-card p-4">
           <div className="text-sm font-bold text-foreground mb-3">预计订单流向与配送利润</div>
           <ProfitDistributionCard store={store} />

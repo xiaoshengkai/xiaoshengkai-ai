@@ -2,25 +2,33 @@
  * 年度预测工具（纯函数、无 node:crypto、客户端安全）。
  * 从 annual-forecast.ts 独立出来，确保报告看板可被客户端 import。
  */
-import type { MerchantStore, AnnualSalesForecast } from "./types";
+import type { MerchantStore, AnnualForecastConfig, AnnualSalesForecast } from "./types";
 
 export type ForecastScenario = "conservative" | "baseline" | "optimistic";
+
+export function forecastConfigMatchesStore(store: MerchantStore, config: AnnualForecastConfig): boolean {
+  const audience = store.profile.audience;
+  const forecastAudience = config.audience;
+  const hours = store.profile.businessHours ?? [];
+  const forecastHours = config.businessHours ?? [];
+  return config.openMonth === (store.profile.openMonth || "")
+    && !!audience
+    && audience.students === forecastAudience.students
+    && audience.workers === forecastAudience.workers
+    && audience.residents === forecastAudience.residents
+    && audience.shoppers === forecastAudience.shoppers
+    && audience.other === forecastAudience.other
+    && audience.confirmed === forecastAudience.confirmed
+    && hours.length === forecastHours.length
+    && hours.every((hour) => forecastHours.includes(hour));
+}
 
 /** 年度预测是否已过期：关键输入（开业月/客群/营业时段）与预测时配置不一致 */
 export function isForecastStale(store: MerchantStore): boolean {
   if (!store.sales || store.sales.length < 12) return true;
   const f = store.annualForecast;
   if (!f || !f.config) return true;
-  const cfg = f.config;
-  if (cfg.openMonth !== (store.profile.openMonth || "")) return true;
-  const a = store.profile.audience;
-  const fa = cfg.audience;
-  if (!a || !fa) return true;
-  if (a.students !== fa.students || a.workers !== fa.workers || a.residents !== fa.residents || a.shoppers !== fa.shoppers || a.other !== fa.other) return true;
-  const bh = store.profile.businessHours ?? [];
-  const fbh = cfg.businessHours ?? [];
-  if (bh.length !== fbh.length || !bh.every((h) => fbh.includes(h))) return true;
-  return false;
+  return !forecastConfigMatchesStore(store, f.config);
 }
 
 /** 构建指定情景的虚拟店铺：sales[].naturalOrders 使用对应情景值 */

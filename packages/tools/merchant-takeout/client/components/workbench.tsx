@@ -7,6 +7,7 @@ import { BASE } from "../../../client/base";
 import { getLevelReadiness } from "../../lib/game";
 import { defaultSceneProgress } from "../../lib/scene-progress";
 import { useAutoSave } from "./use-auto-save";
+import { reconcileSavedStore } from "./save-queue";
 import LevelMap from "./level-map";
 import LevelPage from "./level-page";
 import LevelResult from "./level-result";
@@ -14,6 +15,8 @@ import BusinessResult from "./business-result";
 import GameWorkbench from "./game-workbench";
 import StoreAdvisor from "./store-advisor";
 import PrintableReport from "./printable-report";
+import { merchantErrorMessage, useMerchantApi } from "./api";
+import { toast } from "sonner";
 
 type ViewMode = "form" | "game";
 
@@ -44,16 +47,23 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
   const [store, setStore] = useState<MerchantStore>(initialStore);
   const [result, setResult] = useState<{ level: MerchantLevelId; baseline: MerchantStore } | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+  const api = useMerchantApi();
 
   const save = async (s: MerchantStore) => {
-    const res = await fetch(`${BASE}/api/tools/merchant-takeout?id=${s.id}`, {
+    const res = await api(`${BASE}/api/tools/merchant-takeout?id=${s.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(s),
     });
-    if (!res.ok) throw new Error("保存失败");
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(res.status === 409 ? (data.error || "店铺已被更新，请刷新后重试") : (data.error || "保存失败"));
+    }
+    return data.store as MerchantStore;
   };
-  const { status, saveNow, error } = useAutoSave(store, save);
+  const { status, saveNow, error } = useAutoSave(store, save, {
+    onSaved: (saved, requested) => setStore((current) => reconcileSavedStore(current, requested, saved)),
+  });
 
   const view = parseView(params);
 
@@ -75,11 +85,16 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
       },
     };
     try {
-      await save(nextStore);
-      setStore(nextStore);
+      const saved = await saveNow(nextStore);
+      if (!saved) {
+        toast.error(error || "通关保存失败，请重试");
+        return;
+      }
+      setStore(saved);
       setResult({ level, baseline });
-    } catch {
-      // 保存失败不盖章，保留输入；自动保存状态已在行动栏提示
+    } catch (e) {
+      const message = merchantErrorMessage(e, "通关保存失败，请重试");
+      if (message) toast.error(message);
     }
   };
 

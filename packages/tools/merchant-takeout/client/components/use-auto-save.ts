@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MerchantStore } from "../../lib/types";
+import { createSaveQueue, flushWithDirty } from "./save-queue";
+import { isMerchantAuthError } from "../../lib/client-state";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -13,62 +15,74 @@ export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
  */
 export function useAutoSave(
   value: MerchantStore,
-  save: (store: MerchantStore) => Promise<void>,
-  opts?: { delayMs?: number },
-): { status: SaveStatus; saveNow: () => Promise<void>; error: string | null } {
+  save: (store: MerchantStore) => Promise<MerchantStore>,
+  opts?: { delayMs?: number; onSaved?: (store: MerchantStore, requested: MerchantStore) => void },
+): { status: SaveStatus; saveNow: (store?: MerchantStore) => Promise<MerchantStore | undefined>; error: string | null } {
   const delayMs = opts?.delayMs ?? 800;
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const valueRef = useRef(value);
-  const seqRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
   const firstRef = useRef(true);
   const saveRef = useRef(save);
+  const onSavedRef = useRef(opts?.onSaved);
+  const acknowledgedRef = useRef<MerchantStore | null>(null);
+  const queueRef = useRef<ReturnType<typeof createSaveQueue> | null>(null);
   saveRef.current = save;
+  onSavedRef.current = opts?.onSaved;
+  if (!queueRef.current) queueRef.current = createSaveQueue((store) => saveRef.current(store));
 
-  const doSave = useCallback(async (seq: number) => {
+  const doSave = useCallback(async (store: MerchantStore) => {
+    savingRef.current = true;
     setStatus("saving");
     try {
-      await saveRef.current(valueRef.current);
-      if (seq === seqRef.current) {
-        dirtyRef.current = false;
-        setStatus("saved");
-        setError(null);
-      }
+      const { requested, saved } = await flushWithDirty(() => queueRef.current!.flush(store), dirtyRef);
+      acknowledgedRef.current = saved;
+      valueRef.current = saved;
+      setStatus("saved");
+      setError(null);
+      onSavedRef.current?.(saved, requested);
+      return saved;
     } catch (e) {
-      if (seq === seqRef.current) {
-        setStatus("error");
-        setError(e instanceof Error ? e.message : "保存失败");
-      }
+      setStatus(isMerchantAuthError(e) ? "idle" : "error");
+      setError(isMerchantAuthError(e) ? null : e instanceof Error ? e.message : "保存失败");
+      return undefined;
+    } finally {
+      savingRef.current = false;
     }
   }, []);
 
-  const saveNow = useCallback(async () => {
+  const saveNow = useCallback(async (store?: MerchantStore) => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    const seq = ++seqRef.current;
-    dirtyRef.current = false;
-    await doSave(seq);
+    return doSave(store ?? valueRef.current);
   }, [doSave]);
 
   useEffect(() => {
     valueRef.current = value;
+    if (value === acknowledgedRef.current) {
+      acknowledgedRef.current = null;
+      return;
+    }
     if (firstRef.current) {
       firstRef.current = false;
       return;
     }
     dirtyRef.current = true;
     setStatus("dirty");
+    if (savingRef.current) {
+      queueRef.current!.enqueue(value);
+      return;
+    }
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      const seq = ++seqRef.current;
-      dirtyRef.current = false;
-      void doSave(seq);
+      void doSave(valueRef.current);
     }, delayMs);
   }, [value, delayMs, doSave]);
 
@@ -76,7 +90,7 @@ export function useAutoSave(
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       // ponytail: best-effort 补存，失败忽略（页面已卸载无处提示）
-      if (dirtyRef.current) void saveRef.current(valueRef.current);
+      if (dirtyRef.current) void queueRef.current!.flush(valueRef.current);
     };
   }, []);
 

@@ -9,6 +9,7 @@ import type { MerchantStore, StoreStage } from "../../lib/types";
 import { roundMoney } from "../../lib/numbers";
 import { PLATFORM_LABELS } from "../../lib/platform";
 import { CATEGORIES, STAGE_LABELS } from "./meta";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 
 interface StoreSetupProps {
   open: boolean;
@@ -78,6 +79,7 @@ function MoneyInput({
 
 export default function StoreSetup({ open, onClose }: StoreSetupProps) {
   const router = useRouter();
+  const api = useMerchantApi();
   const fieldId = useId();
   const [step, setStep] = useState<1 | 2>(1);
   const [stage, setStage] = useState<StoreStage>("first-time");
@@ -125,15 +127,6 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
   const handleSubmit = async () => {
     setBusy(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "创建失败");
-      const store = data.store as MerchantStore;
-
       const tags: string[] = [];
       for (const t of tagsText.split(/[,，、\s]+/)) if (t.trim()) tags.push(t.trim());
       tags.push(selfOperated ? "自营" : "加盟");
@@ -142,31 +135,30 @@ export default function StoreSetup({ open, onClose }: StoreSetupProps) {
       if (hasProduct) tags.push("已有产品");
       if (hasStore) tags.push("已有门店");
 
-      const profile: MerchantStore["profile"] = {
-        ...store.profile,
-        stage,
-        name: name.trim(),
-        category,
-        tags,
-        city: city.trim(),
-        availableCapital: Number(availableCapital) || 0,
-        workingCapital: Number(workingCapital) || 0,
-        targetNetProfit: Number(targetNetProfit) || 0,
-        experience: experience.trim(),
-      };
-
-      const putRes = await fetch(`${BASE}/api/tools/merchant-takeout?id=${store.id}`, {
-        method: "PUT",
+      const res = await api(`${BASE}/api/tools/merchant-takeout`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profile, platformRules: { ...store.platformRules, platform } }),
+        body: JSON.stringify({
+          name: name.trim(),
+          profile: {
+            stage, category, tags, city: city.trim(),
+            availableCapital: Number(availableCapital) || 0,
+            workingCapital: Number(workingCapital) || 0,
+            targetNetProfit: Number(targetNetProfit) || 0,
+            experience: experience.trim(),
+          },
+          platformRules: { platform },
+        }),
       });
-      const putData = await putRes.json();
-      if (!putRes.ok || !putData.ok) throw new Error(putData.error || "保存失败");
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "创建失败");
+      const store = data.store as MerchantStore;
 
       toast("🟢 店铺创建成功");
       router.push(`/tools/merchant-takeout/${store.id}`);
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "创建失败"}`);
+      const message = merchantErrorMessage(e, "创建失败");
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setBusy(false);
     }

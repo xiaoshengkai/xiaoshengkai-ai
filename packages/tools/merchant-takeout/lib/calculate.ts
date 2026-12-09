@@ -20,6 +20,7 @@ import type {
   RentPaymentMonths,
 } from "./types";
 import { merchantDeliveryServiceFee, capDeliveryFee, computeDeliveryFee, computePriceCharge } from "./delivery";
+import { currentDeliveryDistanceMix } from "./delivery-demand";
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -131,10 +132,12 @@ export function calculateBasket(
   basket: StoreBasket,
   products: StoreProduct[],
   materials: StoreMaterial[],
-  rules: PlatformRules,
+  rulesOrStore: PlatformRules | MerchantStore,
   activities: StoreActivities,
   scenario?: BasketDeliveryScenario,
 ): BasketResult {
+  const rules = "platformRules" in rulesOrStore ? rulesOrStore.platformRules : rulesOrStore;
+  const deliveryDistanceMix = "platformRules" in rulesOrStore ? currentDeliveryDistanceMix(rulesOrStore) : undefined;
   const map = new Map(products.map((p) => [p.id, p]));
   let grossProduct = 0;
   let packagingIncome = 0;
@@ -215,15 +218,11 @@ export function calculateBasket(
     0,
   );
   const rawDeliveryFee = scenario?.routeDistanceKm !== undefined
-    ? capDeliveryFee(
-        computeDeliveryFee(rules.deliveryPricing, scenario.routeDistanceKm) +
-          (scenario?.timeChargeFee ?? 0) +
-          computePriceCharge(rules.priceCharge, grossProduct),
-        deliveryCapBase,
-        rules.deliveryFeeCapRate,
-      )
-    : merchantDeliveryServiceFee(rules, grossProduct);
-  const merchantDeliveryCost = rawDeliveryFee;
+    ? computeDeliveryFee(rules.deliveryPricing, scenario.routeDistanceKm) +
+      (scenario?.timeChargeFee ?? 0) +
+      computePriceCharge(rules.priceCharge, grossProduct)
+    : merchantDeliveryServiceFee(rules, grossProduct, deliveryDistanceMix);
+  const merchantDeliveryCost = capDeliveryFee(rawDeliveryFee, deliveryCapBase, rules.deliveryFeeCapRate);
 
   const settlement =
     grossProduct +
@@ -271,21 +270,17 @@ export function venueMonthlyCosts(store: MerchantStore): {
   total: number;
 } {
   const loc = selectedLocation(store);
-  let rent = 0;
-  let utilities = 0;
-  let property = 0;
   if (loc) {
-    rent = (loc.annualRent || 0) / 12;
-    utilities =
+    const rent = loc.annualRent / 12;
+    const utilities =
       (loc.waterPrice || 0) * (loc.waterUsage || 0) +
       (loc.electricityPrice || 0) * (loc.electricityUsage || 0) +
       (loc.gasPrice || 0) * (loc.gasUsage || 0);
-    property = loc.propertyFee || 0;
+    const property = loc.propertyFee;
+    return { rent, utilities, property, total: rent + utilities + property };
   }
-  // 旧数据兼容：选址成本为零时回退 monthlyFixed
-  if (rent === 0) rent = store.costs.monthlyFixed.rent || 0;
-  if (utilities === 0) utilities = store.costs.monthlyFixed.utilities || 0;
-  if (property === 0) property = store.costs.monthlyFixed.property || 0;
+  // 无选址数据时兼容旧 costs
+  const { rent, utilities, property } = store.costs.monthlyFixed;
   return { rent, utilities, property, total: rent + utilities + property };
 }
 
@@ -312,11 +307,11 @@ export function nonRecoverableCosts(store: MerchantStore): number {
   const c = store.costs.oneTime;
   const loc = selectedLocation(store);
   return (
-    (loc?.renovation || c.renovation) +
+    (loc ? loc.renovation : c.renovation) +
     c.equipment +
     c.franchiseFee +
-    (loc?.transferFee || c.transferFee) +
-    (loc?.agencyFee || c.agencyFee) +
+    (loc ? loc.transferFee : c.transferFee) +
+    (loc ? loc.agencyFee : c.agencyFee) +
     c.license +
     c.initialInventory +
     c.openingPromotion
@@ -345,7 +340,7 @@ export function buildOpeningCapital(store: MerchantStore): OpeningCapital {
   const non = nonRecoverableCosts(store) + nonRefundableDeposit;
   const initialRentPayment = (annualRent / 12) * rentPaymentMonths;
 
-  const openingCashRequirement = non + initialRentPayment + deposit;
+  const openingCashRequirement = non + initialRentPayment + (nonRefundableDeposit ? 0 : deposit);
   const cashAfterOpening = store.profile.availableCapital - openingCashRequirement;
   const workingCapitalReserve = store.profile.workingCapital || 0;
 
@@ -437,7 +432,7 @@ export function calculateMonth(store: MerchantStore, input: MonthInput): MonthRe
   const totalOrders = input.naturalOrders + input.promotionOrders;
 
   const results = store.baskets.map((b) =>
-    calculateBasket(b, store.products, store.materials, store.platformRules, input.activities),
+    calculateBasket(b, store.products, store.materials, store, input.activities),
   );
   const totalShare = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
 

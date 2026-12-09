@@ -56,6 +56,7 @@ export function reportInputHash(store: MerchantStore): string {
     locations: store.locations,
     costs: store.costs,
     staffing: store.staffing,
+    materials: store.materials,
     products: store.products,
     baskets: store.baskets,
     platformRules: store.platformRules,
@@ -64,6 +65,7 @@ export function reportInputHash(store: MerchantStore): string {
     tax: store.tax,
     sales: store.sales,
     annualForecast: store.annualForecast,
+    fieldEvidence: store.fieldEvidence,
   };
   return fnv1a(JSON.stringify(sortKeys(input)));
 }

@@ -122,7 +122,7 @@ export function basketPriceAcceptance(store: MerchantStore): PriceAcceptance {
   let counted = 0;
   for (const b of store.baskets) {
     try {
-      const r = calculateBasket(b, store.products, store.materials, store.platformRules, store.activities);
+      const r = calculateBasket(b, store.products, store.materials, store, store.activities);
       const w = (b.orderShare || 0) / totalShare;
       acc += priceFactor(r.discountedProduct, band) * w;
       weightedPrice += r.discountedProduct * w;

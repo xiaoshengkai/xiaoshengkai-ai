@@ -118,6 +118,46 @@ const annualJsonSchema = z.object({
   missing: z.array(z.unknown()).optional(),
 });
 
+const forecastMonthSchema = z.object({
+  monthIndex: z.number().int().min(1).max(12),
+  calendarMonth: z.string(),
+  conservative: z.number().finite().nonnegative(),
+  baseline: z.number().finite().nonnegative(),
+  optimistic: z.number().finite().nonnegative(),
+  promotionBudget: z.number().finite().nonnegative(),
+  promotionOrders: z.number().finite().nonnegative(),
+  rampFactor: z.number().finite().nonnegative(),
+  audienceFactor: z.number().finite().nonnegative(),
+  categoryFactor: z.number().finite().nonnegative(),
+  seasonTags: z.array(z.string()),
+  reasons: z.array(z.string()),
+}).refine((m) => m.conservative <= m.baseline && m.baseline <= m.optimistic);
+
+const forecastSchema = z.object({
+  id: z.string(),
+  createdAt: z.number().finite(),
+  sourceUpdatedAt: z.number().finite().default(0),
+  config: z.object({
+    openMonth: z.string(),
+    audience: z.object({
+      students: z.number().finite(), workers: z.number().finite(), residents: z.number().finite(),
+      shoppers: z.number().finite(), other: z.number().finite(), confirmed: z.boolean(),
+    }),
+    businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"]))
+      .refine((hours) => new Set(hours).size === hours.length),
+  }),
+  months: z.array(forecastMonthSchema).length(12),
+  confidence: z.enum(["low", "medium", "high"]),
+  basis: z.array(z.string()), sources: z.array(z.string()), assumptions: z.array(z.string()), missing: z.array(z.string()),
+}).passthrough().refine((f) =>
+  f.months.every((m, i) => m.monthIndex === i + 1 && m.calendarMonth === calendarMonths(f.config.openMonth)[i]),
+);
+
+export function parseAnnualForecast(value: unknown): AnnualSalesForecast | null {
+  const parsed = forecastSchema.safeParse(value);
+  return parsed.success ? parsed.data as AnnualSalesForecast : null;
+}
+
 function stringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
@@ -232,6 +272,7 @@ export async function predictAnnualForecast(
     return {
       id: randomUUID(),
       createdAt: Date.now(),
+      sourceUpdatedAt: store.updatedAt,
       config,
       months,
       confidence: conf.confidence,
@@ -277,13 +318,15 @@ export async function predictAnnualForecast(
 
 /** 采用年度预测：写 12 个月基准到 store.sales（预算 0 时强制新增订单为 0） */
 export function applyAnnualForecast(store: MerchantStore, forecast: AnnualSalesForecast): MerchantStore {
-  const sales = forecast.months.map((m) => ({
+  const valid = parseAnnualForecast(forecast);
+  if (!valid) throw new Error("预测数据无效");
+  const months = valid.months.map((m) => ({ ...m, promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0 }));
+  const sales = months.map((m) => ({
     monthIndex: m.monthIndex,
     calendarMonth: m.calendarMonth,
     naturalOrders: m.baseline,
     promotionBudget: m.promotionBudget,
     promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0,
   }));
-  return { ...store, sales, annualForecast: { ...forecast, appliedAt: Date.now() } };
+  return { ...store, sales, annualForecast: { ...valid, months, appliedAt: Date.now() } };
 }
-

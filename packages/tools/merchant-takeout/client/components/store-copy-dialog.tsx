@@ -6,6 +6,7 @@ import { BASE } from "../../../client/base";
 import { toast } from "sonner";
 import { X, Loader2, MapPin } from "lucide-react";
 import type { MerchantStore } from "../../lib/types";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 
 interface StoreCopyDialogProps {
   source: MerchantStore | null;
@@ -15,6 +16,7 @@ interface StoreCopyDialogProps {
 /** 快速店铺：复制已有店铺的 1/3/4/5 关经营配置，重置黄金选址与流量决战，成功后直达第 2 关 */
 export default function StoreCopyDialog({ source, onClose }: StoreCopyDialogProps) {
   const router = useRouter();
+  const api = useMerchantApi();
   const [name, setName] = useState(source ? `${source.profile.name} - 副本` : "");
   const [busy, setBusy] = useState(false);
   const fieldId = "store-copy-name";
@@ -26,7 +28,7 @@ export default function StoreCopyDialog({ source, onClose }: StoreCopyDialogProp
   const handleSubmit = async () => {
     setBusy(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: name.trim(), copyFromId: source.id }),
@@ -36,7 +38,8 @@ export default function StoreCopyDialog({ source, onClose }: StoreCopyDialogProp
       toast("🟢 快速店铺创建成功");
       router.push(`/tools/merchant-takeout/${data.store.id}?level=2`);
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "复制失败"}`);
+      const message = merchantErrorMessage(e, "复制失败");
+      if (message) toast(`🔴 ${message}`);
       setBusy(false);
     }
   };

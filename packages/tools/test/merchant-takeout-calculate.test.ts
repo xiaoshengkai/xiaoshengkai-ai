@@ -9,6 +9,8 @@ import {
   calculateSimulation,
   calculateLocationMonthlyCosts,
   getReportReadiness,
+  nonRecoverableCosts,
+  venueMonthlyCosts,
 } from "../merchant-takeout/lib/calculate";
 
 function approx(actual: number, expected: number, eps = 1e-9) {
@@ -89,6 +91,17 @@ test("无活动基础订单手算一致", () => {
   assert.equal(r.lossCost, 0);
   assert.equal(r.packagingCost, 2);
   assert.equal(r.contribution, 30);
+});
+
+test("默认配送费路径也应用封顶比例", () => {
+  const store = makeStore();
+  store.products = [simpleProduct(store, "p1", "饭", 10, 0, 0, 0, 0)];
+  store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
+  store.platformRules = { ...store.platformRules, merchantDeliveryFee: 10, deliveryFeeCapRate: 0.5 };
+
+  const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
+
+  assert.equal(r.merchantDeliveryCost, 5);
 });
 
 test("食材损耗与包装计入贡献", () => {
@@ -477,6 +490,29 @@ test("calculateLocationMonthlyCosts: 月租金/水电气/物业 单一公式真�
   assert.equal(r.monthlyGas, 150);
   assert.equal(r.utilities, 1440);
   assert.equal(r.venueMonthlyTotal, 12240);
+});
+
+test("选中地址的显式零成本覆盖旧成本，仅无地址时回退", () => {
+  const store = makeStore();
+  store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 1000, utilities: 200, property: 300 };
+  store.costs.oneTime = { ...store.costs.oneTime, renovation: 400, transferFee: 500, agencyFee: 600 };
+
+  assert.deepEqual(venueMonthlyCosts(store), { rent: 1000, utilities: 200, property: 300, total: 1500 });
+  assert.equal(nonRecoverableCosts(store), 1500);
+
+  store.locations = [{
+    id: "l1", name: "零成本地址", address: "", lng: 0, lat: 0, deliveryRadius: 3,
+    poi: [], competitors: "", competitorList: [], selected: true,
+    costs: {
+      annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true,
+      transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0,
+      waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
+      gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+    },
+  }];
+
+  assert.deepEqual(venueMonthlyCosts(store), { rent: 0, utilities: 0, property: 0, total: 0 });
+  assert.equal(nonRecoverableCosts(store), 0);
 });
 
 test("超级吃货卡 v4：大额订单不降档，基础+加码全额", () => {

@@ -14,7 +14,7 @@ import type {
   TimeChargeBand,
 } from "./types";
 import { calculateBasket, buildPhases, calculateSimulation } from "./calculate";
-import { allocateAudienceDestinations, effectiveDistanceKm, type DestinationAllocation } from "./delivery-demand";
+import { allocateAudienceDestinations, currentDeliveryDemand, effectiveDistanceKm } from "./delivery-demand";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -87,8 +87,9 @@ function getBasketPrefs(
   store: MerchantStore,
   audience: AudienceBucket,
 ): Record<string, number> {
-  const prefs = store.deliveryDemand?.basketPreferences;
-  const confirmed = store.deliveryDemand?.preferencesConfirmed;
+  const demand = currentDeliveryDemand(store);
+  const prefs = demand?.basketPreferences;
+  const confirmed = demand?.preferencesConfirmed;
   if (confirmed && prefs && prefs[audience]) {
     return prefs[audience];
   }
@@ -134,10 +135,11 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
   if (!audience || !audience.confirmed) return null;
   if (store.baskets.length === 0) return null;
 
-  const sim = calculateSimulation(store, buildPhases(store));
+  const phases = buildPhases(store);
+  const sim = calculateSimulation(store, phases);
   if (sim.months.length === 0) return null;
 
-  const demand = store.deliveryDemand;
+  const demand = currentDeliveryDemand(store);
   const destinations = demand?.destinations ?? [];
   const center = { lng: location.lng, lat: location.lat };
   const allocations = allocateAudienceDestinations(audience, destinations, center);
@@ -199,7 +201,7 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
           };
 
           try {
-            const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities, scenario);
+            const r = calculateBasket(basket, store.products, store.materials, store, phases[monthIdx].activities, scenario);
             rows.push({
               weight: comboWeight,
               deliveryFee: r.merchantDeliveryCost,
@@ -234,7 +236,7 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
           };
 
           try {
-            const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities, scenario);
+            const r = calculateBasket(basket, store.products, store.materials, store, phases[monthIdx].activities, scenario);
             rows.push({
               weight: comboWeight,
               deliveryFee: r.merchantDeliveryCost,
@@ -274,7 +276,7 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
           };
 
           try {
-            const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities, scenario);
+            const r = calculateBasket(basket, store.products, store.materials, store, phases[monthIdx].activities, scenario);
             rows.push({
               weight: comboWeight,
               deliveryFee: r.merchantDeliveryCost,

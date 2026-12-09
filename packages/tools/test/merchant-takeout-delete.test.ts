@@ -116,3 +116,16 @@ test("DELETE 单店 ?id= 兼容：走级联删除", async () => {
   assert.equal(readStore(s.id), null);
   assert.equal(readReport(s.id), null);
 });
+
+test("DELETE 不存在：单删 404，批删全失败返回非 2xx 且 ok=false", async () => {
+  const missing = randomUUID();
+  const single = await merchantTakeoutHandlers.DELETE(
+    new NextRequest(`http://localhost/api/tools/merchant-takeout?id=${missing}`, { method: "DELETE" }),
+  );
+  assert.equal(single.status, 404);
+  assert.equal((await single.json()).ok, false);
+
+  const batch = await merchantTakeoutHandlers.DELETE(makeDeleteReq({ ids: [missing, randomUUID()] }, true));
+  assert.ok(batch.status >= 400);
+  assert.equal((await batch.json()).ok, false);
+});

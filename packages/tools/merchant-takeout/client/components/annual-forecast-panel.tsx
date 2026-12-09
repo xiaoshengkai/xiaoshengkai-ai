@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { Loader2, Wand2, Check, RotateCcw } from "lucide-react";
 import type { MerchantStore, BusinessHour, AnnualSalesForecast } from "../../lib/types";
 import { BASE } from "../../../client/base";
-import { useMerchantApi } from "./api";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 import AnnualForecastChart from "./charts/annual-forecast-chart";
+import { createForecastConfigKey, isCurrentRequest, mergeAppliedForecast } from "../../lib/client-state";
 
 const HOURS: { key: BusinessHour; label: string }[] = [
   { key: "lunch", label: "午市" },
@@ -19,7 +20,7 @@ export default function AnnualForecastPanel({
   onUpdate,
 }: {
   store: MerchantStore;
-  onUpdate: (next: MerchantStore) => void;
+  onUpdate: Dispatch<SetStateAction<MerchantStore>>;
 }) {
   const api = useMerchantApi();
   const [predicting, setPredicting] = useState(false);
@@ -31,6 +32,23 @@ export default function AnnualForecastPanel({
   const audience = store.profile.audience;
   const audienceReady = !!audience?.confirmed;
   const configReady = openMonth.trim() !== "" && audienceReady && businessHours.length > 0;
+  const configKey = createForecastConfigKey(openMonth, audience, businessHours);
+  const currentConfigKeyRef = useRef(configKey);
+  currentConfigKeyRef.current = configKey;
+  const forecastConfigKeyRef = useRef(
+    store.annualForecast
+      ? createForecastConfigKey(store.annualForecast.config.openMonth, store.annualForecast.config.audience, store.annualForecast.config.businessHours)
+      : "",
+  );
+  const predictGenerationRef = useRef(0);
+
+  useEffect(() => {
+    if (forecastConfigKeyRef.current && forecastConfigKeyRef.current !== configKey) {
+      predictGenerationRef.current += 1;
+      setPredicting(false);
+      setForecast(null);
+    }
+  }, [configKey]);
 
   const patchProfile = (p: Partial<MerchantStore["profile"]>) => onUpdate({ ...store, profile: { ...store.profile, ...p } });
 
@@ -41,6 +59,8 @@ export default function AnnualForecastPanel({
 
   const predict = async () => {
     if (!configReady) return;
+    const generation = ++predictGenerationRef.current;
+    const requestedConfigKey = configKey;
     setPredicting(true);
     setForecast(null);
     try {
@@ -54,16 +74,20 @@ export default function AnnualForecastPanel({
         toast.error(data.error || "预测失败，请稍后重试");
         return;
       }
+      if (!isCurrentRequest(generation, predictGenerationRef.current) || requestedConfigKey !== currentConfigKeyRef.current) return;
+      forecastConfigKeyRef.current = requestedConfigKey;
       setForecast(data.forecast);
-    } catch {
-      toast.error("预测失败，请稍后重试");
+    } catch (e) {
+      const message = merchantErrorMessage(e, "预测失败，请稍后重试");
+      if (message) toast.error(message);
     } finally {
-      setPredicting(false);
+      if (isCurrentRequest(generation, predictGenerationRef.current)) setPredicting(false);
     }
   };
 
   const apply = async () => {
-    if (!forecast) return;
+    if (!forecast || forecastConfigKeyRef.current !== configKey) return;
+    const requested = store;
     setApplying(true);
     try {
       const res = await api(`${BASE}/api/tools/merchant-takeout/sales-prediction`, {
@@ -76,10 +100,11 @@ export default function AnnualForecastPanel({
         toast.error(data.error || "采用失败，请稍后重试");
         return;
       }
-      onUpdate(data.store);
+      onUpdate((current) => mergeAppliedForecast(current, requested, data.store));
       toast("已采用年度预测，写入经营沙盘");
-    } catch {
-      toast.error("采用失败，请稍后重试");
+    } catch (e) {
+      const message = merchantErrorMessage(e, "采用失败，请稍后重试");
+      if (message) toast.error(message);
     } finally {
       setApplying(false);
     }

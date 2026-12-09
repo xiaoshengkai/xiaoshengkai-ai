@@ -15,7 +15,7 @@ const { createStore, writeStore } = await import("../merchant-takeout/lib/store"
 const { validateAdvisorRequest, buildAdvisorContext, ADVISOR_MAX_MESSAGE_LEN } = await import(
   "../merchant-takeout/lib/advisor"
 );
-const { createAdvisorHandlers } = await import("../merchant-takeout/server/advisor");
+const { createAdvisorHandlers, advisorStream } = await import("../merchant-takeout/server/advisor");
 
 test.after(() => {
   rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true });
@@ -88,6 +88,27 @@ function makeReq(body: unknown, method = "POST", url = "http://localhost/api/too
 async function sseText(res: Response): Promise<string> {
   return res.text();
 }
+
+test("advisor 流取消会 return 生成器并执行 finally", async () => {
+  let released = false;
+  async function* pending(signal: AbortSignal): AsyncGenerator<string, string, void> {
+    try {
+      yield "首段";
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      return "";
+    } finally {
+      released = true;
+    }
+  }
+  const { response, completion } = advisorStream((signal) => pending(signal), () => {
+    throw new Error("取消后不应落盘");
+  });
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  await completion;
+  assert.equal(released, true);
+});
 
 test("GET advisor：缺店 404；空会话返回空消息数组", async () => {
   const handlers = createAdvisorHandlers(failModel);

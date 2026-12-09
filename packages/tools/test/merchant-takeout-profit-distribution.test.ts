@@ -143,6 +143,21 @@ test("calculateProfitDistribution：无目的地时仍可计算（回退基础�
   assert.ok(r.totalWeight > 0.9, "权重应基本覆盖");
 });
 
+test("calculateProfitDistribution：不消费其他选址的旧配送需求", () => {
+  const s = makeStore();
+  s.deliveryDemand = {
+    locationId: "old-location",
+    radiusKm: 4,
+    destinations: [dest({ routeDistanceKm: 8, sizeMode: "exact", exactSize: 10000 })],
+    preferencesConfirmed: false,
+  };
+
+  const stale = calculateProfitDistribution(s)!;
+  delete s.deliveryDemand;
+  const fallback = calculateProfitDistribution(s)!;
+  assert.deepEqual(stale, fallback);
+});
+
 test("calculateProfitDistribution：客群购物篮偏好影响利润", () => {
   const s = makeStore();
   s.deliveryDemand = {
@@ -172,6 +187,20 @@ test("calculateProfitDistribution：客群购物篮偏好影响利润", () => {
     reversed.contribution.weightedAvg,
     "偏好反转应改变利润",
   );
+});
+
+test("calculateProfitDistribution：组合利润使用每月销量阶段活动", () => {
+  const s = makeStore();
+  const noActivity = calculateProfitDistribution(s)!;
+  const activity = {
+    list: [{ id: "half", type: "discount" as const, rate: 0.5, merchantShare: 1 }],
+    stackOrder: ["half"],
+  };
+  s.sales = s.sales.map((month) => ({ ...month, activities: activity }));
+
+  const withMonthlyActivity = calculateProfitDistribution(s)!;
+
+  assert.ok(withMonthlyActivity.contribution.weightedAvg < noActivity.contribution.weightedAvg);
 });
 
 test("calculateProfitDistribution：不完整数据返回 null", () => {

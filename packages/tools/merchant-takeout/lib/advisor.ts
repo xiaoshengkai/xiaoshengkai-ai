@@ -12,7 +12,7 @@ import { analyzeMarket, basketPriceAcceptance } from "./market-menu";
 import { hasCompleteMenu } from "./materials";
 import { formatMoney } from "./numbers";
 import { calculateProfitDistribution } from "./profit-distribution";
-import { demandCoverage } from "./delivery-demand";
+import { currentDeliveryDemand, demandCoverage } from "./delivery-demand";
 import type { GetWorkflowModel } from "./model";
 
 /** 单条用户消息最大长度 */
@@ -97,7 +97,7 @@ export function buildAdvisorContext(store: MerchantStore): string {
   );
 
   // 配送客群与利润分布（有分析时提供）
-  const demand = store.deliveryDemand;
+  const demand = currentDeliveryDemand(store);
   if (demand && demand.destinations.length > 0) {
     const coverage = demandCoverage(demand.destinations);
     lines.push(
@@ -145,12 +145,14 @@ export async function* streamAdvisorText(
   getWorkflowModel: GetWorkflowModel,
   extraPrompt: string,
   tier: "pro" | "flash" = "pro",
+  abortSignal?: AbortSignal,
 ): AsyncGenerator<string, string, void> {
   const { streamText } = await import("ai");
   const result = streamText({
     model: getWorkflowModel(tier),
     system: ADVISOR_SYSTEM_PROMPT,
     prompt: `以下是必须基于其分析的店铺确定性数据：\n\n${buildAdvisorContext(store)}\n\n${extraPrompt}`,
+    abortSignal,
   });
   let full = "";
   for await (const delta of result.textStream) {
@@ -221,8 +223,9 @@ export function normalizeAdvisorMarkdown(text: string): string {
 export function streamAdvisorCheckup(
   store: MerchantStore,
   getWorkflowModel: GetWorkflowModel,
+  abortSignal?: AbortSignal,
 ): AsyncGenerator<string, string, void> {
-  return streamAdvisorText(store, getWorkflowModel, CHECKUP_PROMPT, "flash");
+  return streamAdvisorText(store, getWorkflowModel, CHECKUP_PROMPT, "flash", abortSignal);
 }
 
 /** 普通对话：流式（pro 档=M4 max）；历史取最近 ADVISOR_MAX_TURNS 条 */
@@ -230,6 +233,7 @@ export function streamAdvisorReply(
   store: MerchantStore,
   messages: Pick<AdvisorMessage, "role" | "content">[],
   getWorkflowModel: GetWorkflowModel,
+  abortSignal?: AbortSignal,
 ): AsyncGenerator<string, string, void> {
   const history = messages
     .slice(-ADVISOR_MAX_TURNS)
@@ -239,5 +243,7 @@ export function streamAdvisorReply(
     store,
     getWorkflowModel,
     `以下是你们的对话历史：\n${history}\n\n请以开店顾问身份回复最后一句店主的话。`,
+    "pro",
+    abortSignal,
   );
 }

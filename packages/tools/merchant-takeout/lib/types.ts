@@ -391,6 +391,7 @@ export interface AnnualForecastConfig {
 export interface AnnualSalesForecast {
   id: string;
   createdAt: number;
+  sourceUpdatedAt: number; // 生成预测时的店铺版本，采用时必须完全一致
   appliedAt?: number; // 用户整体采用时间
   config: AnnualForecastConfig;
   months: AnnualForecastMonth[];
@@ -593,7 +594,7 @@ export interface DemandDestination {
   exactSize?: number;
   sizeClass?: DestinationSizeClass;
 
-  /** 高德骑行路线（查询后写入；failed 不伪造距离） */
+  /** 高德骑行路线；failed 表示路线查询失败，距离可另存直线估算或基础档回退 */
   routeDistanceKm?: number;
   routeDurationMin?: number;
   routeFetchedAt?: number;

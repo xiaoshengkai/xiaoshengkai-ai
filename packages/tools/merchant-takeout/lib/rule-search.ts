@@ -123,6 +123,16 @@ export function applyReferencesToRules(refs: RuleReference[], current: PlatformR
   return next;
 }
 
+export function referencesToRulesPatch(refs: RuleReference[], current: PlatformRules): Partial<PlatformRules> {
+  const applied = applyReferencesToRules(refs, current);
+  const patch: Partial<PlatformRules> = { confirmed: false };
+  for (const field of FIELDS) {
+    if (pickPrimary(refs, field)) patch[field] = applied[field];
+  }
+  if (applied.source?.sourceUrl) patch.source = applied.source;
+  return patch;
+}
+
 /**
  * 联网检索淘宝闪购平台规则（搜索 + 抓取 + flash 模型抽取）。
  * 任何环节失败一律降级返回 []（绝不抛错）。

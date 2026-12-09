@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
 import { Sparkles, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
 import type { MerchantStore, AudienceBasketPreferences, AudienceBucket } from "../../lib/types";
 import NumberField from "./number-field";
+import { currentDeliveryDemand } from "../../lib/delivery-demand";
+import { merchantErrorMessage, useMerchantApi } from "./api";
+import { patchBasketPreferences } from "../../lib/client-state";
 
 const BUCKETS: AudienceBucket[] = ["students", "workers", "residents", "shoppers", "other"];
 
@@ -19,7 +22,7 @@ const BUCKET_LABELS: Record<AudienceBucket, string> = {
 
 interface BasketPrefMatrixProps {
   store: MerchantStore;
-  onChange: (store: MerchantStore) => void;
+  onChange: Dispatch<SetStateAction<MerchantStore>>;
 }
 
 /** 购物篮摘要：商品名 × 数量（最多 2 个 + 省略） */
@@ -42,14 +45,16 @@ function basketSummary(store: MerchantStore, basketId: string): string {
  * AI 只给建议；用户逐列调整至 100% 后确认，参与利润分布计算。
  */
 export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixProps) {
-  const [prefs, setPrefs] = useState<AudienceBasketPreferences | null>(store.deliveryDemand?.basketPreferences ?? null);
+  const demand = currentDeliveryDemand(store);
+  const api = useMerchantApi();
+  const prefs: AudienceBasketPreferences | null = demand?.basketPreferences ?? null;
   const [prefsLoading, setPrefsLoading] = useState(false);
-  const [prefsConfirmed, setPrefsConfirmed] = useState(store.deliveryDemand?.preferencesConfirmed ?? false);
+  const prefsConfirmed = demand?.preferencesConfirmed ?? false;
 
   const fetchPrefs = useCallback(async () => {
     setPrefsLoading(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/basket-preference`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/basket-preference`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storeId: store.id }),
@@ -57,28 +62,27 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "获取失败");
       if (data.preferences && Object.keys(data.preferences).length > 0) {
-        setPrefs(data.preferences);
-        setPrefsConfirmed(false);
+        onChange((current) => patchBasketPreferences(current, data.preferences, false));
         toast("🟢 AI 已生成购物篮偏好建议，请逐列调整至 100% 后确认");
       } else {
         toast("⚠️ AI 未给出有效建议，请手动调整");
       }
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "获取失败"}`);
+      const message = merchantErrorMessage(e, "获取失败");
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setPrefsLoading(false);
     }
-  }, [store.id]);
+  }, [api, onChange, store.id]);
 
   const setPref = (bucket: AudienceBucket, basketId: string, value: number) => {
-    setPrefs((prev) => {
-      const next = { ...(prev ?? {}) };
-      const bucketPrefs = { ...(next[bucket] ?? {}) };
-      bucketPrefs[basketId] = value / 100;
-      next[bucket] = bucketPrefs;
-      return next;
+    onChange((current) => {
+      const currentPrefs = current.deliveryDemand?.basketPreferences ?? {};
+      return patchBasketPreferences(current, {
+        ...currentPrefs,
+        [bucket]: { ...(currentPrefs[bucket] ?? {}), [basketId]: value / 100 },
+      }, false);
     });
-    setPrefsConfirmed(false);
   };
 
   const prefTotal = (bucket: AudienceBucket): number => {
@@ -90,27 +94,20 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
   const allComplete = BUCKETS.every((b) => Math.abs(prefTotal(b) - 100) < 1);
 
   const applyConfirmed = () => {
-    if (!store.deliveryDemand) {
-      toast("请先在第 2 关完成配送覆盖分析");
-      return;
-    }
-    if (!allComplete) {
-      toast("🔴 每列购物篮占比必须合计 100% 才能确认");
-      return;
-    }
-    onChange({
-      ...store,
-      deliveryDemand: {
-        ...store.deliveryDemand,
-        basketPreferences: prefs ?? undefined,
-        preferencesConfirmed: true,
-      },
+    onChange((current) => {
+      const currentDemand = currentDeliveryDemand(current);
+      if (!currentDemand) return current;
+      const complete = BUCKETS.every((bucket) => {
+        const total = Object.values(currentDemand.basketPreferences?.[bucket] ?? {}).reduce((sum, weight) => sum + weight, 0);
+        return Math.abs(Math.round(total * 100) - 100) < 1;
+      });
+      if (!complete) return current;
+      return patchBasketPreferences(current, currentDemand.basketPreferences, true);
     });
-    toast("🟢 偏好已确认并写入");
   };
 
   if (store.baskets.length === 0) return null;
-  if (!store.deliveryDemand) return null;
+  if (!demand) return null;
 
   return (
     <div className="brutal bg-card p-4 space-y-3">
@@ -133,8 +130,7 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
             <input
               type="checkbox"
               checked={prefsConfirmed}
-              onChange={() => setPrefsConfirmed(!prefsConfirmed)}
-              disabled={!allComplete}
+              readOnly
               className="accent-foreground disabled:opacity-40"
             />
             <span className={prefsConfirmed ? "text-lime font-bold" : "text-muted-foreground"}>

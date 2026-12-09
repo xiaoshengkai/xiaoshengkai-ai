@@ -17,20 +17,31 @@ import { readStore } from "../lib/store";
 import { readAdvisor, appendAdvisorExchange, deleteAdvisor, type StoreAdvisorConversation } from "../lib/advisor-store";
 import { validateAdvisorRequest, streamAdvisorCheckup, streamAdvisorReply, normalizeAdvisorMarkdown } from "../lib/advisor";
 import type { GetWorkflowModel } from "../lib/model";
+import { createRequestLock } from "../lib/client-state";
+
+// ponytail: process-local per-store lock; multi-process deployment needs a shared lock if duplicate checkups become observable.
+const checkupLock = createRequestLock();
 
 /** SSE 流：data 行承载 JSON 事件；错误时补发 error 事件再结束 */
-function advisorStream(run: () => AsyncGenerator<string, string, void>, onDone: (full: string) => StoreAdvisorConversation): Response {
+export function advisorStream(
+  run: (signal: AbortSignal) => AsyncGenerator<string, string, void>,
+  onDone: (full: string) => StoreAdvisorConversation,
+): { response: Response; completion: Promise<void> } {
   const encoder = new TextEncoder();
+  const abort = new AbortController();
+  let iterator: AsyncGenerator<string, string, void> | undefined;
+  let finish!: () => void;
+  const completion = new Promise<void>((resolve) => { finish = resolve; });
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (event: unknown) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
       try {
-        const gen = run();
+        iterator = run(abort.signal);
         let full = "";
         while (true) {
-          const next = await gen.next();
+          const next = await iterator.next();
           if (next.done) {
             full = next.value;
             break;
@@ -40,20 +51,27 @@ function advisorStream(run: () => AsyncGenerator<string, string, void>, onDone: 
         }
         send({ type: "done", conversation: onDone(full) });
       } catch (e) {
-        console.error("[merchant-takeout] advisor 流式生成失败", e);
-        send({ type: "error", error: "AI 助手暂时不可用，请稍后重试" });
+        if (!abort.signal.aborted) {
+          console.error("[merchant-takeout] advisor 流式生成失败", e);
+          send({ type: "error", error: "AI 助手暂时不可用，请稍后重试" });
+        }
       } finally {
-        controller.close();
+        finish();
+        try { controller.close(); } catch { /* cancelled */ }
       }
     },
+    async cancel() {
+      abort.abort();
+      try { await iterator?.return(""); } catch { /* cancellation */ }
+    },
   });
-  return new Response(stream, {
+  return { response: new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       "X-Accel-Buffering": "no",
     },
-  });
+  }), completion };
 }
 
 export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
@@ -79,12 +97,17 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
             const emptyGen = async function* (): AsyncGenerator<string, string, void> {
               return "";
             };
-            return advisorStream(() => emptyGen(), () => existing);
+            return advisorStream(() => emptyGen(), () => existing).response;
           }
-          return advisorStream(
-            () => streamAdvisorCheckup(store, getWorkflowModel),
+          if (!checkupLock.acquire(storeId)) {
+            return NextResponse.json({ ok: false, error: "店铺体检正在生成，请稍候" }, { status: 409 });
+          }
+          const checkup = advisorStream(
+            (signal) => streamAdvisorCheckup(store, getWorkflowModel, signal),
             (full) => appendAdvisorExchange(storeId, { assistant: normalizeAdvisorMarkdown(full) }),
           );
+          void checkup.completion.finally(() => checkupLock.release(storeId));
+          return checkup.response;
         }
 
         // 普通对话：校验 → 流式生成 → 完成后整轮落盘
@@ -93,13 +116,14 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
 
         const history = readAdvisor(storeId)?.messages ?? [];
         return advisorStream(
-          () => streamAdvisorReply(
+          (signal) => streamAdvisorReply(
             store,
             [...history.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content: v.message }],
             getWorkflowModel,
+            signal,
           ),
           (full) => appendAdvisorExchange(storeId, { user: v.message, assistant: normalizeAdvisorMarkdown(full) }),
-        );
+        ).response;
       } catch (e) {
         console.error("POST /api/tools/merchant-takeout/advisor error:", e);
         return NextResponse.json({ ok: false, error: "未知错误" }, { status: 500 });

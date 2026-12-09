@@ -2099,6 +2099,8 @@ export default function StoreScene3D({
       window.removeEventListener("mt-toggle-view", onToggleView);
       window.removeEventListener("mt-simulate-order", onSimulateOrder);
       window.removeEventListener("mt-toggle-audio", onToggleAudio);
+      void audio.ctx?.close();
+      audio.ctx = null;
       engineRef.current = null;
       P.disposeTree(scene);
       renderer.dispose();

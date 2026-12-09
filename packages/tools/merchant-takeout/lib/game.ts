@@ -174,7 +174,7 @@ function basketWeighted(store: MerchantStore, pick: (r: ReturnType<typeof calcul
   if (total <= 0) return null;
   let sum = 0;
   for (const b of store.baskets) {
-    const r = calculateBasket(b, store.products, store.materials, store.platformRules, store.activities);
+    const r = calculateBasket(b, store.products, store.materials, store, store.activities);
     sum += pick(r) * ((b.orderShare || 0) / total);
   }
   return sum;

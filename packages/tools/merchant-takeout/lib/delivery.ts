@@ -94,9 +94,9 @@ export function computeAverageDeliveryFee(
 }
 
 /** 平均商家配送费：优先按计价方式 + 距离分布；缺省回退旧字段 merchantDeliveryFee */
-export function averageMerchantDeliveryFee(rules: PlatformRules): number {
+export function averageMerchantDeliveryFee(rules: PlatformRules, mix?: DeliveryDistanceMix): number {
   if (rules.deliveryPricing) {
-    return computeAverageDeliveryFee(rules.deliveryPricing, rules.deliveryDistanceMix);
+    return computeAverageDeliveryFee(rules.deliveryPricing, mix);
   }
   return r2(rules.merchantDeliveryFee ?? 0);
 }
@@ -138,8 +138,8 @@ export function legacyNightCharge(rules: PlatformRules): number {
  * v4：时段收费从 timeChargeBands 取；无 timeChargeBands 时回退 nightOrderShare 旧逻辑。
  * 配送费封顶在 calculate.ts 的 settlement 层钳制（需要订单金额和商家活动支出）。
  */
-export function merchantDeliveryServiceFee(rules: PlatformRules, orderAmount: number): number {
-  const distance = averageMerchantDeliveryFee(rules);
+export function merchantDeliveryServiceFee(rules: PlatformRules, orderAmount: number, mix?: DeliveryDistanceMix): number {
+  const distance = averageMerchantDeliveryFee(rules, mix);
   const price = computePriceCharge(rules.priceCharge, orderAmount);
   const time = rules.timeChargeBands ? computeTimeCharges(rules.timeChargeBands) : legacyNightCharge(rules);
   return r2(distance + price + time);

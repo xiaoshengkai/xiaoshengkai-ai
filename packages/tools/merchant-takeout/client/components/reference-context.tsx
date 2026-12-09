@@ -1,13 +1,13 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo } from "react";
-import type { ReactNode } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { MerchantStore, EvidenceTarget, FieldEvidence } from "../../lib/types";
 import { updateByUser, applyReference, resolveReference, type ReferenceBand } from "../../lib/reference";
 
 interface ReferenceContextValue {
   store: MerchantStore;
-  updateStore: (next: MerchantStore) => void;
+  updateStore: Dispatch<SetStateAction<MerchantStore>>;
   setUserValue: (target: EvidenceTarget, value: number) => void;
   applyBand: (target: EvidenceTarget, band: ReferenceBand) => void;
   getEvidence: (target: EvidenceTarget) => FieldEvidence | undefined;
@@ -21,7 +21,7 @@ export function ReferenceProvider({
   children,
 }: {
   store: MerchantStore;
-  updateStore: (next: MerchantStore) => void;
+  updateStore: Dispatch<SetStateAction<MerchantStore>>;
   children: ReactNode;
 }) {
   const setUserValue = useCallback(

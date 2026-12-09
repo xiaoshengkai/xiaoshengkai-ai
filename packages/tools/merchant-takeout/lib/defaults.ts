@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EvidenceTarget, FieldEvidence, MerchantStore, ProductRecipeItem, StaffMember, StaffingTier, StoreMaterial, StoreProduct } from "./types";
 import { inferProductKind } from "./materials";
+import { sanitizeBasketPreferences } from "./client-state";
 
 const withStaffId = (m: StaffMember): StaffMember => (m.id ? m : { ...m, id: randomUUID() });
 
@@ -169,6 +170,9 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
   }
   // 防御：任何版本都保证 materials 数组存在
   if (!Array.isArray(next.materials)) next = { ...next, materials: [] };
+  if (next.annualForecast && !Number.isFinite(next.annualForecast.sourceUpdatedAt)) {
+    next = { ...next, annualForecast: { ...next.annualForecast, sourceUpdatedAt: 0 } };
+  }
   // 商品类型自动判断（单一规则 inferProductKind）：固定配方或选项组有效的商品重算 type；两者皆空的旧迁移态保持不动
   if (Array.isArray(next.products)) {
     next = {
@@ -180,6 +184,10 @@ export function normalizeStore(store: MerchantStore): MerchantStore {
       ),
     };
   }
+  const basketIds = new Set(next.baskets.map((basket) => basket.id));
+  const hasDanglingPreference = Object.values(next.deliveryDemand?.basketPreferences ?? {})
+    .some((weights) => Object.keys(weights ?? {}).some((id) => !basketIds.has(id)));
+  if (hasDanglingPreference) next = sanitizeBasketPreferences(next, next.baskets);
   return next;
 }
 

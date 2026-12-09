@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { MerchantStore } from "../../lib/types";
 import { calculateProfitDistribution } from "../../lib/profit-distribution";
-import { demandCoverage } from "../../lib/delivery-demand";
+import { currentDeliveryDemand, demandCoverage } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
 
 const money = formatMoney;
@@ -11,7 +11,7 @@ const money = formatMoney;
 /** 经营结算的利润分布卡：P10/P50/P90 + 加权平均 + 首年三情景 */
 export default function ProfitDistributionCard({ store }: { store: MerchantStore }) {
   const dist = useMemo(() => calculateProfitDistribution(store), [store]);
-  const demand = store.deliveryDemand;
+  const demand = currentDeliveryDemand(store);
   const coverage = useMemo(() => (demand ? demandCoverage(demand.destinations) : null), [demand]);
 
   if (!dist) return null;

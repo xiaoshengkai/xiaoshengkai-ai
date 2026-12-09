@@ -17,7 +17,7 @@ function loc(over: Partial<StoreLocation> = {}): StoreLocation {
     poi: [], competitors: "", competitorList: [], selected: true,
     costs: {
       annualRent: 22000, rentPaymentMonths: 12, deposit: 2000, depositRefundable: true,
-      transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0,
+      transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 5000,
       waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
       gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
     },

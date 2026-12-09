@@ -3,10 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigation } from "lucide-react";
 import type { MerchantStore, DemandDestinationKind } from "../../lib/types";
-import { allocateAudienceDestinations, effectiveDistanceKm } from "../../lib/delivery-demand";
+import { allocateAudienceDestinations, currentDeliveryDemand } from "../../lib/delivery-demand";
+import {
+  buildDeliveryMapRoutes,
+  buildMapSignature,
+  buildDeliveryStaticRows,
+  createReplacingTimer,
+  deliveryAnimationCounts,
+  type DeliveryMapRoute,
+} from "../../lib/delivery-map";
 import { formatMoney } from "../../lib/numbers";
-
-const money = formatMoney;
+import { loadAMap } from "./amap-loader";
 
 const KIND_COLORS: Record<DemandDestinationKind, string> = {
   students: "#2563eb",
@@ -22,263 +29,178 @@ const KIND_LABELS: Record<DemandDestinationKind, string> = {
   shoppers: "商场",
 };
 
-interface DeliveryMapProps {
-  store: MerchantStore;
-}
-
-interface Particle {
-  routeIdx: number;
-  progress: number; // 0→1 从店铺到目的地
-  speed: number;
-}
-
-interface RouteInfo {
-  dest: { id: string; name: string; kind: DemandDestinationKind; lng: number; lat: number; routeDistanceKm?: number; routeStatus?: string };
-  share: number; // 0~1 占总订单比例
-  weight: number; // polyline 粗细
-  particleRate: number; // 粒子生成频率
-}
-
-/**
- * 粒子发散地图（经营结算）：从店铺向各需求目的地持续发射粒子。
- * 颜色 = 客群类型；路线粗细/粒子频率 = 订单权重；目的地点大小 = 规模。
- * 点击目的地显示骑行距离、订单占比和配送费。
- */
-export default function DeliveryMap({ store }: DeliveryMapProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+export default function DeliveryMap({ store }: { store: MerchantStore }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState<RouteInfo | null>(null);
-  const particlesRef = useRef<Particle[]>([]);
-  const routesRef = useRef<RouteInfo[]>([]);
-  const rafRef = useRef<number>(0);
-
-  const location = store.locations.find((l) => l.selected);
+  const [selected, setSelected] = useState<DeliveryMapRoute | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [retry, setRetry] = useState(0);
+  const location = store.locations.find((item) => item.selected);
   const audience = store.profile.audience;
-  const destinations = store.deliveryDemand?.destinations ?? [];
-
+  const destinations = currentDeliveryDemand(store)?.destinations ?? [];
   const routes = useMemo(() => {
     if (!location || !audience) return [];
-    const allocs = allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat });
-    return allocs.map((a) => ({
-      dest: a.destination,
-      share: a.totalOrderShare,
-      weight: Math.max(1, Math.round(a.totalOrderShare * 20)),
-      particleRate: Math.max(0.002, a.totalOrderShare * 0.15),
-    }));
+    return buildDeliveryMapRoutes(
+      { lng: location.lng, lat: location.lat },
+      allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat }),
+    );
   }, [location, audience, destinations]);
+  const mapSignature = location ? buildMapSignature(location, routes) : "";
+  const rows = useMemo(() => buildDeliveryStaticRows(routes), [routes]);
 
   useEffect(() => {
-    routesRef.current = routes;
-  }, [routes]);
+    if (!location || routes.length === 0 || !containerRef.current) return;
+    let disposed = false;
+    let map: any;
+    const timers = new Set<ReturnType<typeof createReplacingTimer>>();
+    const clearTimers = () => timers.forEach((timer) => timer.clear());
+    setStatus("loading");
 
-  // 画布：投影 + 粒子动画
-  useEffect(() => {
-    if (!location || routes.length === 0) return;
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
+    loadAMap().then((AMap) => {
+      if (disposed || !containerRef.current) return;
+      map = new AMap.Map(containerRef.current, { zoom: 13, center: [location.lng, location.lat] });
+      const overlays: any[] = [];
+      const storeMarker = new AMap.Marker({
+        position: [location.lng, location.lat],
+        title: location.name,
+        content: '<div style="width:18px;height:18px;border-radius:50%;background:#1c1917;border:4px solid #f59e0b"></div>',
+        offset: new AMap.Pixel(-9, -9),
+      });
+      storeMarker.setMap(map);
+      overlays.push(storeMarker);
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+      for (const route of routes) {
+        const color = KIND_COLORS[route.destination.kind];
+        const path = route.path.map((point) => [point.lng, point.lat]);
+        const line = new AMap.Polyline({
+          path,
+          strokeColor: color,
+          strokeOpacity: route.estimated ? 0.55 : 0.85,
+          strokeWeight: Math.max(2, Math.min(10, 2 + route.share * 20)),
+          strokeStyle: route.estimated ? "dashed" : "solid",
+          lineJoin: "round",
+        });
+        line.setMap(map);
+        overlays.push(line);
 
-    // 计算经纬度范围
-    const lngs = [location.lng, ...routes.map((r) => r.dest.lng)];
-    const lats = [location.lat, ...routes.map((r) => r.dest.lat)];
-    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
-    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
-    const lngRange = Math.max(maxLng - minLng, 0.001);
-    const latRange = Math.max(maxLat - minLat, 0.001);
-    const padding = 40;
-
-    const project = (lng: number, lat: number): [number, number] => {
-      const w = canvas.width, h = canvas.height;
-      const x = padding + ((lng - minLng) / lngRange) * (w - padding * 2);
-      const y = padding + (1 - (lat - minLat) / latRange) * (h - padding * 2);
-      return [x, y];
-    };
-
-    const resize = () => {
-      const rect = container.getBoundingClientRect();
-      canvas.width = rect.width;
-      canvas.height = rect.height;
-    };
-    resize();
-    const resizeObserver = new ResizeObserver(resize);
-    resizeObserver.observe(container);
-
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    let lastTime = 0;
-    let particleAcc = 0;
-
-    const animate = (time: number) => {
-      const dt = Math.min((time - lastTime) / 1000, 0.1);
-      lastTime = time;
-      const currentRoutes = routesRef.current;
-
-      // 清空
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      const [storeX, storeY] = project(location.lng, location.lat);
-
-      // 画路线（直线近似；粒子沿此移动）
-      for (const route of currentRoutes) {
-        const [dx, dy] = project(route.dest.lng, route.dest.lat);
-        ctx.strokeStyle = KIND_COLORS[route.dest.kind] + "40";
-        ctx.lineWidth = route.weight;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(storeX, storeY);
-        ctx.lineTo(dx, dy);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        const marker = new AMap.Marker({
+          position: [route.destination.lng, route.destination.lat],
+          title: route.destination.name,
+          content: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #1c1917"></div>`,
+          offset: new AMap.Pixel(-7, -7),
+        });
+        marker.on("click", () => setSelected(route));
+        marker.setMap(map);
+        overlays.push(marker);
       }
 
-      // 画店铺
-      ctx.fillStyle = "#1c1917";
-      ctx.beginPath();
-      ctx.arc(storeX, storeY, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // 画目的地
-      for (const route of currentRoutes) {
-        const [dx, dy] = project(route.dest.lng, route.dest.lat);
-        const size = 4 + Math.min(8, route.share * 40);
-        ctx.fillStyle = KIND_COLORS[route.dest.kind];
-        ctx.beginPath();
-        ctx.arc(dx, dy, size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#1c1917";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-
-      // 粒子生成与移动（尊重 reduced-motion）
-      if (!reduceMotion) {
-        for (const route of currentRoutes) {
-          particleAcc += route.particleRate * dt;
-          if (particleAcc >= 1) {
-            particleAcc -= 1;
-            particlesRef.current.push({
-              routeIdx: currentRoutes.indexOf(route),
-              progress: 0,
-              speed: 0.3 + Math.random() * 0.4,
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        deliveryAnimationCounts(routes).forEach((count, routeIndex) => {
+          const route = routes[routeIndex];
+          const path = route.path.map((point) => [point.lng, point.lat]);
+          for (let index = 0; index < count; index++) {
+            const marker = new AMap.Marker({
+              position: path[0],
+              content: `<div style="width:6px;height:6px;border-radius:50%;background:${KIND_COLORS[route.destination.kind]}"></div>`,
+              offset: new AMap.Pixel(-3, -3),
+              zIndex: 120,
             });
+            marker.setMap(map);
+            overlays.push(marker);
+            const timer = createReplacingTimer(window.setTimeout, window.clearTimeout);
+            timers.add(timer);
+            const interval = Math.max(2500, Math.min(12000, 1200 / Math.max(route.share, 0.01)));
+            const move = () => {
+              if (!disposed) marker.moveAlong(path, { duration: 4500, autoRotation: false });
+            };
+            marker.on("moveend", () => timer.schedule(move, interval));
+            timer.schedule(move, (index * interval) / Math.max(1, count));
           }
-        }
-
-        particlesRef.current = particlesRef.current.filter((p) => {
-          p.progress += p.speed * dt;
-          if (p.progress >= 1) return false;
-
-          const route = currentRoutes[p.routeIdx];
-          if (!route) return false;
-          const [dx, dy] = project(route.dest.lng, route.dest.lat);
-          const px = storeX + (dx - storeX) * p.progress;
-          const py = storeY + (dy - storeY) * p.progress;
-
-          ctx.fillStyle = KIND_COLORS[route.dest.kind];
-          ctx.beginPath();
-          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          return true;
         });
       }
 
-      rafRef.current = requestAnimationFrame(animate);
-    };
-
-    rafRef.current = requestAnimationFrame(animate);
-
-    // 点击检测
-    const onClick = (e: MouseEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      for (const route of routesRef.current) {
-        const [dx, dy] = project(route.dest.lng, route.dest.lat);
-        if (Math.hypot(x - dx, y - dy) < 15) {
-          setSelected(route);
-          return;
-        }
-      }
-      setSelected(null);
-    };
-    canvas.addEventListener("click", onClick);
+      map.setFitView(overlays, false, [36, 36, 36, 36]);
+      setStatus("ready");
+    }).catch(() => {
+      clearTimers();
+      map?.destroy();
+      map = undefined;
+      if (!disposed) setStatus("error");
+    });
 
     return () => {
-      cancelAnimationFrame(rafRef.current);
-      resizeObserver.disconnect();
-      canvas.removeEventListener("click", onClick);
-      particlesRef.current = [];
+      disposed = true;
+      clearTimers();
+      map?.destroy();
+      map = undefined;
     };
-  }, [location, routes]);
+  }, [mapSignature, retry]);
 
   if (!location || routes.length === 0) return null;
 
   return (
     <div className="space-y-2">
-      {/* 图例 */}
       <div className="flex items-center gap-3 flex-wrap text-[10px] text-muted-foreground">
         <span className="font-bold text-foreground">预计订单流向</span>
-        {(Object.keys(KIND_COLORS) as DemandDestinationKind[]).map((k) => (
-          <span key={k} className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full inline-block" style={{ background: KIND_COLORS[k] }} />
-            {KIND_LABELS[k]}
+        {(Object.keys(KIND_COLORS) as DemandDestinationKind[]).map((kind) => (
+          <span key={kind} className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full inline-block" style={{ background: KIND_COLORS[kind] }} />
+            {KIND_LABELS[kind]}
           </span>
         ))}
-        <span>· 点大小 = 订单权重 · 线宽 = 预计占比 · 虚线 = 方向示意</span>
+        <span>· 实线 = 真实骑行路线 · 虚线 = 直线估算 · 线宽 = 预计占比</span>
       </div>
 
-      {/* 画布 */}
-      <div ref={containerRef} className="relative brutal bg-muted/10 h-[320px] sm:h-[400px]">
-        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full cursor-pointer" />
-        {!selected && (
+      <div className="relative brutal bg-muted/10 h-[320px] sm:h-[400px]">
+        <div ref={containerRef} className={`absolute inset-0 ${status === "error" ? "hidden" : ""}`} />
+        {status === "loading" && (
+          <div className="absolute inset-0 grid place-items-center bg-card/80 text-sm font-bold text-foreground">高德地图加载中...</div>
+        )}
+        {status === "ready" && !selected && (
           <div className="absolute top-2 left-2 text-[10px] text-muted-foreground bg-card/80 px-2 py-1 border-2 border-border pointer-events-none">
             点击目的地查看详情
           </div>
         )}
+        {status === "error" && (
+          <div className="h-full overflow-auto p-3 bg-card">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="font-bold text-sm text-foreground">地图暂不可用，目的地列表</div>
+              <button type="button" onClick={() => setRetry((value) => value + 1)} className="brutal-btn px-2 py-1 text-xs">
+                重试加载地图
+              </button>
+            </div>
+            <div className="divide-y-2 divide-border border-2 border-border">
+              {rows.map((row) => (
+                <div key={row.id} className="grid grid-cols-[1fr_auto] gap-2 p-2 text-xs">
+                  <span className="font-bold text-foreground">{row.name} · {KIND_LABELS[row.kind]}</span>
+                  <span className="font-mono text-right">{row.distanceKm.toFixed(2)}km（{row.estimated ? "估算" : "骑行"}） · {row.sharePercent.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 选中目的地详情 */}
       {selected && (
         <div className="brutal bg-card p-2 text-xs space-y-1">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-foreground">{selected.dest.name}</span>
-            <button onClick={() => setSelected(null)} className="text-muted-foreground text-[10px]">
-              关闭
-            </button>
+            <span className="font-bold text-foreground">{selected.destination.name}</span>
+            <button onClick={() => setSelected(null)} className="text-muted-foreground text-[10px]">关闭</button>
           </div>
           <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 font-mono">
             <span className="text-muted-foreground">类型</span>
-            <span style={{ color: KIND_COLORS[selected.dest.kind] }}>{KIND_LABELS[selected.dest.kind]}</span>
+            <span style={{ color: KIND_COLORS[selected.destination.kind] }}>{KIND_LABELS[selected.destination.kind]}</span>
             <span className="text-muted-foreground mx-0.5">｜</span>
             <span className="text-muted-foreground">有效距离</span>
-            <span className="font-bold">
-              {selected.dest.routeStatus === "ready" && selected.dest.routeDistanceKm
-                ? `${selected.dest.routeDistanceKm}km（骑行）`
-                : location
-                  ? `${effectiveDistanceKm({ lng: location.lng, lat: location.lat }, selected.dest)}km（估算）`
-                  : "—"}
-            </span>
+            <span className="font-bold">{selected.distanceKm.toFixed(2)}km（{selected.estimated ? "估算" : "骑行"}）</span>
             <span className="text-muted-foreground mx-0.5">｜</span>
             <span className="text-muted-foreground">占总订单</span>
             <span className="font-bold">{(selected.share * 100).toFixed(1)}%</span>
           </div>
-          {selected.dest.routeDistanceKm && (
-            <div className="text-[10px] text-muted-foreground flex items-center gap-1">
-              <Navigation className="w-3 h-3" />
-              按骑行 {selected.dest.routeDistanceKm}km 计算，配送费约为
-              {formatMoney(
-                // 用简单估算（绍兴合同基础）
-                2.8 + Math.max(0, Math.ceil((selected.dest.routeDistanceKm - 2.5) / 0.5)) * 0.35
-              )}
-            </div>
-          )}
+          <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+            <Navigation className="w-3 h-3" />
+            按{selected.estimated ? "估算" : "骑行"} {selected.distanceKm.toFixed(2)}km 计算，配送费约为
+            {formatMoney(2.8 + Math.max(0, Math.ceil((selected.distanceKm - 2.5) / 0.5)) * 0.35)}
+          </div>
         </div>
       )}
     </div>

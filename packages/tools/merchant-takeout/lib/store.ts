@@ -27,6 +27,17 @@ function isValidId(id: string): boolean {
   return UUID_RE.test(id);
 }
 
+function readNormalized(p: string): MerchantStore {
+  const raw = JSON.parse(readFileSync(p, "utf-8")) as MerchantStore;
+  const normalized = normalizeStore(raw);
+  if (JSON.stringify(raw) !== JSON.stringify(normalized)) {
+    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(normalized, null, 2));
+    renameSync(tmp, p);
+  }
+  return normalized;
+}
+
 export function createStore(name: string): MerchantStore {
   return writeStore(createEmptyStore(name));
 }
@@ -70,17 +81,28 @@ export function readStore(id: string): MerchantStore | null {
   if (!isValidId(id)) return null;
   const p = filePath(id);
   if (!existsSync(p)) return null;
-  return normalizeStore(JSON.parse(readFileSync(p, "utf-8")) as MerchantStore);
+  return readNormalized(p);
 }
 
-export function writeStore(store: MerchantStore): MerchantStore {
+export class StoreConflictError extends Error {
+  constructor() {
+    super("店铺已被更新，请刷新后重试");
+    this.name = "StoreConflictError";
+  }
+}
+
+export function writeStore(store: MerchantStore, expectedUpdatedAt?: number): MerchantStore {
+  // ponytail: CAS 仅覆盖单 Node 进程的同步临界区；多进程部署改用数据库事务或文件锁。
   if (!isValidId(store.id)) throw new Error("非法的店铺 id");
   ensureDir();
   const existing = readStore(store.id);
+  if (expectedUpdatedAt !== undefined && existing?.updatedAt !== expectedUpdatedAt) {
+    throw new StoreConflictError();
+  }
   const record: MerchantStore = normalizeStore({
     ...store,
     createdAt: existing?.createdAt ?? store.createdAt ?? Date.now(),
-    updatedAt: Date.now(),
+    updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
   });
   const p = filePath(store.id);
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
@@ -93,7 +115,7 @@ export function listStores(): MerchantStore[] {
   ensureDir();
   return readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
-    .map((f) => normalizeStore(JSON.parse(readFileSync(path.join(DIR, f), "utf-8")) as MerchantStore))
+    .map((f) => readNormalized(path.join(DIR, f)))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 

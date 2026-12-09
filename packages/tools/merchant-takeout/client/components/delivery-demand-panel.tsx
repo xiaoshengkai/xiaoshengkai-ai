@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, MapPin, Loader2, Trash2, Plus, Users, CheckCircle2, AlertTriangle, Navigation } from "lucide-react";
 import { toast } from "sonner";
 import type { MerchantStore, DemandDestination, DemandDestinationKind } from "../../lib/types";
@@ -11,6 +11,16 @@ import {
   deriveDistanceMix,
   demandCoverage,
   classifyDemandPoi,
+  applyDestinationSizeSelection,
+  createDeliveryAnalysisSignature,
+  effectiveDistanceKm,
+  extractRoutePath,
+  finalizeRouteResult,
+  manualDestinationLocation,
+  isCurrentGeneration,
+  invalidateDeliveryModel,
+  currentDeliveryDemand,
+  invalidateMismatchedDeliveryModel,
   ROUTE_MAX_RECOMMENDED,
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
@@ -56,27 +66,68 @@ type Phase = "idle" | "searching" | "editing" | "routing" | "done";
  * 不展示利润分布（经营结算）和购物篮偏好（第 6 关）。
  */
 export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandPanelProps) {
-  const [phase, setPhase] = useState<Phase>(store.deliveryDemand ? "done" : "idle");
-  const [destinations, setDestinations] = useState<DemandDestination[]>(store.deliveryDemand?.destinations ?? []);
-  const [radiusKm, setRadiusKm] = useState(store.deliveryDemand?.radiusKm ?? ANALYSIS_RADIUS_DEFAULT);
+  const location = store.locations.find((l) => l.selected);
+  const demand = currentDeliveryDemand(store);
+  const [phase, setPhase] = useState<Phase>(demand ? "done" : "idle");
+  const [destinations, setDestinations] = useState<DemandDestination[]>(demand?.destinations ?? []);
+  const [radiusKm, setRadiusKm] = useState(demand?.radiusKm ?? ANALYSIS_RADIUS_DEFAULT);
   const [searching, setSearching] = useState(false);
   const [routing, setRouting] = useState(false);
   const [routeProgress, setRouteProgress] = useState({ done: 0, total: 0 });
   const [derivedMix, setDerivedMix] = useState(store.platformRules.deliveryDistanceMix ?? null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
+  const [analysisSignature, setAnalysisSignature] = useState<string | null>(null);
+  const searchGeneration = useRef(0);
+  const routeGeneration = useRef(0);
 
-  const location = store.locations.find((l) => l.selected);
   const audience = store.profile.audience;
+  const busy = searching || routing;
+  const locationSignature = `${location?.id ?? ""}:${location?.name ?? ""}:${location?.address ?? ""}:${location?.lng ?? ""}:${location?.lat ?? ""}:${radiusKm}`;
+  const inputSignature = `${locationSignature}:${audience?.students ?? ""}:${audience?.residents ?? ""}:${audience?.workers ?? ""}:${audience?.shoppers ?? ""}:${audience?.other ?? ""}:${audience?.confirmed ?? ""}`;
+  const previousLocationSignature = useRef(locationSignature);
+  const previousInputSignature = useRef(inputSignature);
+
+  const invalidateAnalysis = useCallback(() => {
+    setDerivedMix(null);
+    setAllocations([]);
+    setAnalysisSignature(null);
+    setPhase("editing");
+  }, []);
+
+  useEffect(() => {
+    const invalidated = invalidateMismatchedDeliveryModel(store);
+    if (invalidated !== store) onChange(invalidated);
+  }, [store, onChange]);
+
+  useEffect(() => {
+    if (previousInputSignature.current === inputSignature) return;
+    previousInputSignature.current = inputSignature;
+    if (previousLocationSignature.current !== locationSignature) {
+      previousLocationSignature.current = locationSignature;
+      setDestinations([]);
+    }
+    invalidateAnalysis();
+    searchGeneration.current++;
+    routeGeneration.current++;
+    setSearching(false);
+    setRouting(false);
+    const invalidated = invalidateDeliveryModel(store);
+    if (invalidated !== store) onChange(invalidated);
+  }, [inputSignature, invalidateAnalysis, store, onChange]);
 
   const patchDest = (id: string, p: Partial<DemandDestination>) => {
+    invalidateAnalysis();
     setDestinations((prev) => prev.map((d) => (d.id === id ? { ...d, ...p } : d)));
   };
 
   const removeDest = (id: string) => {
+    invalidateAnalysis();
     setDestinations((prev) => prev.filter((d) => d.id !== id));
   };
 
   const addDest = () => {
+    if (!location) return;
+    invalidateAnalysis();
     setDestinations((prev) => [
       ...prev,
       {
@@ -84,8 +135,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         name: "",
         kind: "residents",
         address: "",
-        lng: 0,
-        lat: 0,
+        ...manualDestinationLocation(location),
         enabled: true,
         sizeMode: "default",
         routeStatus: "pending",
@@ -93,11 +143,14 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     ]);
   };
 
-      const searchPois = useCallback(async () => {
+  const searchPois = useCallback(async () => {
     if (!location) {
       toast("请先在选址关卡选定经营地址");
       return;
     }
+    const generation = ++searchGeneration.current;
+    routeGeneration.current++;
+    invalidateAnalysis();
     setSearching(true);
     setPhase("searching");
     try {
@@ -107,20 +160,32 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       const allPois: DemandDestination[] = [];
       let rawCount = 0;
       let excludedCount = 0;
+      let failedPages = 0;
 
       // 每类分页搜索（最多 4 页 × 50 = 200 条原始 POI/类）
       const searchKind = async (kind: DemandDestinationKind): Promise<void> => {
         for (let page = 1; page <= 4; page++) {
-          const pois = await new Promise<any[]>((resolve) => {
+          const pageResult = await new Promise<{ pois: any[]; failed: boolean }>((resolve) => {
+            const timer = window.setTimeout(() => resolve({ pois: [], failed: true }), 8000);
             try {
               const ps = new amap.PlaceSearch({ type: KIND_SEARCH_CODES[kind], pageSize: 50, pageIndex: page });
               ps.searchNearBy("", center, radius, (status: string, result: any) => {
-                resolve(status === "complete" && result?.poiList?.pois ? result.poiList.pois : []);
+                window.clearTimeout(timer);
+                resolve(status === "complete"
+                  ? { pois: result?.poiList?.pois ?? [], failed: false }
+                  : { pois: [], failed: true });
               });
             } catch {
-              resolve([]);
+              window.clearTimeout(timer);
+              resolve({ pois: [], failed: true });
             }
           });
+          if (generation !== searchGeneration.current) return;
+          if (pageResult.failed) {
+            failedPages++;
+            continue;
+          }
+          const pois = pageResult.pois;
           if (pois.length === 0) break;
           for (const p of pois) {
             const lng = p.location?.lng ?? p.location?.getLng?.();
@@ -154,28 +219,29 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       };
 
       await Promise.all((Object.keys(KIND_SEARCH_CODES) as DemandDestinationKind[]).map((k) => searchKind(k)));
+      if (generation !== searchGeneration.current) return;
 
       const selected = selectDemandDestinations({ lng: location.lng, lat: location.lat }, allPois);
       if (selected.length === 0) {
-        toast(excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等），请手动添加` : "未搜到需求目的地，请手动添加或检查配送半径");
+        toast(`${excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等）` : "未搜到需求目的地"}${failedPages ? `，另有 ${failedPages} 页搜索失败` : ""}，请手动添加或检查分析半径`);
         setPhase("editing");
         return;
       }
       setDestinations(selected);
       setPhase("editing");
-      const merged = rawCount - selected.length;
-      toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地，请补规模后计算路线`);
+      toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地${failedPages ? `，${failedPages} 页搜索失败` : ""}，请补规模后计算路线`);
     } catch (e) {
+      if (!isCurrentGeneration(generation, searchGeneration.current)) return;
       toast(`🔴 ${e instanceof Error ? e.message : "搜索失败"}`);
       setPhase("editing");
     } finally {
-      setSearching(false);
+      if (isCurrentGeneration(generation, searchGeneration.current)) setSearching(false);
     }
-  }, [location, radiusKm]);
+  }, [location, radiusKm, invalidateAnalysis]);
 
   const calculateRoutes = useCallback(async () => {
     if (!location) return;
-    const enabled = destinations.filter((d) => d.enabled && d.name.trim() && Number.isFinite(d.lng) && Number.isFinite(d.lat));
+    const enabled = destinations.filter((d) => d.enabled && d.name.trim() && Number.isFinite(d.lng) && Number.isFinite(d.lat) && (d.lng !== 0 || d.lat !== 0));
     if (enabled.length === 0) {
       toast("没有启用的目的地");
       return;
@@ -183,6 +249,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     if (enabled.length > ROUTE_MAX_RECOMMENDED) {
       toast(`⚠️ ${enabled.length} 个超出建议上限 ${ROUTE_MAX_RECOMMENDED}，路线计算可能较慢`);
     }
+    const generation = ++routeGeneration.current;
+    searchGeneration.current++;
+    invalidateAnalysis();
     setRouting(true);
     setPhase("routing");
     setRouteProgress({ done: 0, total: enabled.length });
@@ -198,7 +267,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             const idx = updated.findIndex((d) => d.id === dest.id);
             try {
               const riding = new amap.Riding({ policy: 0 });
-              const routeResult = await new Promise<{ distance: number; duration: number }>((resolve, reject) => {
+              const routeResult = await new Promise<{ distance: number; duration: number; path: Array<{ lng: number; lat: number }> }>((resolve, reject) => {
                 const timer = window.setTimeout(() => reject(new Error("timeout")), 8000);
                 riding.search(
                   [location.lng, location.lat],
@@ -209,6 +278,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                       resolve({
                         distance: result.routes[0].distance / 1000,
                         duration: Math.round(result.routes[0].time / 60),
+                        path: extractRoutePath(result.routes[0]),
                       });
                     } else {
                       reject(new Error("no route"));
@@ -216,25 +286,24 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                   },
                 );
               });
-              return {
-                idx,
-                routeDistanceKm: Math.round(routeResult.distance * 100) / 100,
-                routeDurationMin: routeResult.duration,
-                routeFetchedAt: Date.now(),
-                routeStatus: "ready" as const,
-              };
+              return { idx, ...finalizeRouteResult(location, dest, routeResult) };
             } catch {
+              const estimatedKm = effectiveDistanceKm(location, { ...dest, routeStatus: "failed" });
+              const baseFallback = dest.lng === location.lng && dest.lat === location.lat;
               return {
                 idx,
-                routeDistanceKm: undefined,
+                routeDistanceKm: estimatedKm,
                 routeDurationMin: undefined,
-                routeFetchedAt: undefined,
+                routeFetchedAt: Date.now(),
                 routeStatus: "failed" as const,
+                routePath: undefined,
+                routeDistanceSource: baseFallback ? "base-fallback" as const : "straight-estimate" as const,
               };
             }
           }),
         );
 
+        if (generation !== routeGeneration.current) return;
         for (const r of results) {
           updated[r.idx] = { ...updated[r.idx], ...r };
         }
@@ -251,29 +320,35 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         updated,
         location ? { lng: location.lng, lat: location.lat } : undefined,
       );
-      const mix = deriveDistanceMix(audience ?? defaultAudience, allocs, fallback);
+      const mix = deriveDistanceMix(audience ?? defaultAudience, allocs, location, fallback);
       setDerivedMix(mix);
       setAllocations(allocs);
+      setAnalysisSignature(createDeliveryAnalysisSignature(location, radiusKm, updated, audience));
       setPhase("done");
       toast(`路线计算完成（${updated.filter((d) => d.routeStatus === "ready").length}/${enabled.length} 成功）`);
     } catch (e) {
+      if (!isCurrentGeneration(generation, routeGeneration.current)) return;
       toast(`🔴 ${e instanceof Error ? e.message : "路线计算失败"}`);
       setPhase("editing");
     } finally {
-      setRouting(false);
+      if (isCurrentGeneration(generation, routeGeneration.current)) setRouting(false);
     }
-  }, [location, destinations, store, audience]);
+  }, [location, radiusKm, destinations, store, audience, invalidateAnalysis]);
 
   const applyToModel = useCallback(() => {
-    if (!location || !derivedMix) return;
+    if (!location || !derivedMix || analysisSignature !== createDeliveryAnalysisSignature(location, radiusKm, destinations, audience)) {
+      toast("分析输入已变化，请重新计算路线");
+      invalidateAnalysis();
+      return;
+    }
     const newStore: MerchantStore = {
       ...store,
       deliveryDemand: {
         locationId: location.id,
         radiusKm,
         destinations,
-        preferencesConfirmed: store.deliveryDemand?.preferencesConfirmed ?? false,
-        basketPreferences: store.deliveryDemand?.basketPreferences,
+        preferencesConfirmed: demand?.preferencesConfirmed ?? false,
+        basketPreferences: demand?.basketPreferences,
         analyzedAt: Date.now(),
       },
       platformRules: {
@@ -283,7 +358,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     };
     onChange(newStore);
     toast("🟢 配送覆盖模型已确认");
-  }, [location, radiusKm, derivedMix, destinations, store, onChange]);
+  }, [location, radiusKm, derivedMix, analysisSignature, destinations, audience, demand, store, onChange, invalidateAnalysis]);
 
   const coverage = demandCoverage(destinations);
 
@@ -309,12 +384,13 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             step={0.5}
             min={ANALYSIS_RADIUS_MIN}
             max={ANALYSIS_RADIUS_MAX}
+            disabled={busy}
           />
           <span className="text-[10px] text-muted-foreground shrink-0">km</span>
         </div>
         <button
           onClick={() => void searchPois()}
-          disabled={searching || !location}
+          disabled={busy || !location}
           className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white disabled:opacity-50"
         >
           {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -323,7 +399,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         {destinations.length > 0 && (
           <button
             onClick={() => void calculateRoutes()}
-            disabled={routing}
+            disabled={busy}
             className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-primary text-primary-foreground disabled:opacity-50"
           >
             {routing ? (
@@ -340,7 +416,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         {phase === "done" && derivedMix && (
           <button
             onClick={applyToModel}
-            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-lime text-white"
+            disabled={busy}
+            className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-lime text-white disabled:opacity-50"
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> 确认配送覆盖模型
           </button>
@@ -366,12 +443,14 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                 <input
                   type="checkbox"
                   checked={d.enabled}
+                  disabled={busy}
                   onChange={() => patchDest(d.id, { enabled: !d.enabled })}
                   className="accent-foreground"
                   aria-label={`启用 ${d.name}`}
                 />
                 <select
                   value={d.kind}
+                  disabled={busy}
                   onChange={(e) => patchDest(d.id, { kind: e.target.value as DemandDestinationKind })}
                   className="px-1.5 py-1 text-[11px] border-2 border-border bg-card"
                   aria-label="目的地类型"
@@ -383,6 +462,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                 <input
                   type="text"
                   value={d.name}
+                  disabled={busy}
                   onChange={(e) => patchDest(d.id, { name: e.target.value })}
                   placeholder="名称"
                   className="flex-1 min-w-0 px-2 py-1 text-xs font-bold border-2 border-border bg-card"
@@ -400,6 +480,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                 )}
                 <button
                   onClick={() => removeDest(d.id)}
+                  disabled={busy}
                   className="brutal-btn p-1 text-muted-foreground shrink-0"
                   aria-label="删除目的地"
                 >
@@ -413,15 +494,28 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                     <div className="flex items-center gap-1">
                       <NumberField
                         value={d.exactSize ?? 0}
+                        disabled={busy}
                         onChange={(v) => patchDest(d.id, { exactSize: v })}
                         ariaLabel="精确规模"
                       />
                       <span className="text-[10px] text-muted-foreground">人/户</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => patchDest(d.id, applyDestinationSizeSelection(d, "medium"))}
+                        className="brutal-btn px-1.5 py-1 text-[10px] bg-card"
+                      >
+                        改用档位
+                      </button>
                     </div>
                   ) : (
                     <select
                       value={d.sizeClass ?? "medium"}
-                      onChange={(e) => patchDest(d.id, { sizeMode: "class", sizeClass: e.target.value as "small" | "medium" | "large" })}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const next = applyDestinationSizeSelection(d, e.target.value as "small" | "medium" | "large" | "exact");
+                        patchDest(d.id, next);
+                      }}
                       className="px-1.5 py-1 text-[11px] border-2 border-border bg-card"
                       aria-label="规模档"
                     >
@@ -431,6 +525,44 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                       <option value="exact">精确</option>
                     </select>
                   )}
+                </div>
+                <div className="grid grid-cols-2 gap-1 w-full">
+                  <NumberField
+                    value={d.lng}
+                    step={0.000001}
+                    min={-180}
+                    max={180}
+                    disabled={busy}
+                    ariaLabel={`${d.name || "目的地"}经度`}
+                    placeholder="经度"
+                    onChange={(lng) => patchDest(d.id, {
+                      lng,
+                      routeDistanceKm: undefined,
+                      routeDurationMin: undefined,
+                      routeFetchedAt: undefined,
+                      routePath: undefined,
+                      routeDistanceSource: undefined,
+                      routeStatus: "pending",
+                    })}
+                  />
+                  <NumberField
+                    value={d.lat}
+                    step={0.000001}
+                    min={-90}
+                    max={90}
+                    disabled={busy}
+                    ariaLabel={`${d.name || "目的地"}纬度`}
+                    placeholder="纬度"
+                    onChange={(lat) => patchDest(d.id, {
+                      lat,
+                      routeDistanceKm: undefined,
+                      routeDurationMin: undefined,
+                      routeFetchedAt: undefined,
+                      routePath: undefined,
+                      routeDistanceSource: undefined,
+                      routeStatus: "pending",
+                    })}
+                  />
                 </div>
                 {allocations.length > 0 && (() => {
                   const alloc = allocations.find((a) => a.destination.id === d.id);
@@ -447,6 +579,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
           <button
             type="button"
             onClick={addDest}
+            disabled={busy}
             className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
           >
             <Plus className="w-3 h-3" /> 手动添加目的地

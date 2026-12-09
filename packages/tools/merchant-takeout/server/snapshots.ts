@@ -9,7 +9,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import type { StoreSnapshot, MerchantStore } from "../lib/types";
+import type { StoreSnapshot } from "../lib/types";
 import {
   createSnapshot,
   readSnapshot,
@@ -19,6 +19,7 @@ import {
   buildSnapshotScenarios,
 } from "../lib/snapshots";
 import { readReport, reportInputHash } from "../lib/report-store";
+import { readStore } from "../lib/store";
 
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
@@ -44,7 +45,8 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const storeId = String(body?.storeId || "").trim();
   if (!storeId) return NextResponse.json({ ok: false, error: "缺少 storeId" }, { status: 400 });
-  const input = (body?.input ?? {}) as MerchantStore;
+  const input = readStore(storeId);
+  if (!input) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
   // 仅当存在且未过期的最新报告时冻结进快照（过期报告不附加，避免冻结错误结论）
   const storedReport = readReport(storeId);
   const report = storedReport && storedReport.inputHash === reportInputHash(input) ? storedReport.report : undefined;
@@ -64,7 +66,7 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id") || "";
   const ok = deleteSnapshot(id);
-  return NextResponse.json({ ok });
+  return NextResponse.json({ ok }, { status: ok ? 200 : 404 });
 }
 
 export const merchantSnapshotsHandlers = { GET, POST, DELETE };

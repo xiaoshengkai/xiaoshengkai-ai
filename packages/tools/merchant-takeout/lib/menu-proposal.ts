@@ -171,7 +171,7 @@ export function parseMenuProposalJson(
     const basket = { id: "tmp", name: "tmp", items: [{ productId: product.id, quantity: 1 }], orderShare: 0 };
     let contribution = -Infinity;
     try {
-      const r = calculateBasket(basket, [product, ...store.products], store.materials, store.platformRules, store.activities);
+      const r = calculateBasket(basket, [product, ...store.products], store.materials, store, store.activities);
       contribution = r.contribution;
     } catch {
       contribution = -Infinity;

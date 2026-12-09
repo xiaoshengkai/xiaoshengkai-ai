@@ -17,6 +17,7 @@ interface NumberFieldProps {
   money?: boolean;
   /** 模型存 0~1 小数，界面按百分比输入显示（如输入 6.6 存 0.066） */
   percent?: boolean;
+  disabled?: boolean;
 }
 
 /**
@@ -36,6 +37,7 @@ export default function NumberField({
   ariaLabel,
   money,
   percent,
+  disabled,
 }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const model = Number.isFinite(value) ? value : 0;
@@ -73,6 +75,7 @@ export default function NumberField({
       }}
       placeholder={placeholder ?? "0"}
       aria-label={ariaLabel}
+      disabled={disabled}
       className={`px-2 py-1.5 text-sm font-mono border-2 border-border bg-card ${className ?? "w-full"}`}
     />
   );

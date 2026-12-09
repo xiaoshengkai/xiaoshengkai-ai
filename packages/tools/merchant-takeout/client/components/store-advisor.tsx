@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import { BASE } from "../../../client/base";
 import { useToolsUi } from "../../../client/ui";
 import type { AdvisorMessage, StoreAdvisorConversation } from "../../lib/advisor-store";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 
 interface StoreAdvisorProps {
   storeId: string;
@@ -36,6 +37,7 @@ type AdvisorEvent =
  */
 export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) {
   const { ConfirmDialog } = useToolsUi();
+  const api = useMerchantApi();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
   const [loading, setLoading] = useState(false); // 初始加载 / 体检
@@ -47,6 +49,8 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
   const [clearConfirm, setClearConfirm] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const loadingRef = useRef(false);
 
   // 消费 SSE 流：delta 增量经 rAF 合并渲染；done 替换为持久化会话；error 抛错由调用方处理
   const consumeStream = useCallback(async (body: ReadableStream<Uint8Array>): Promise<void> => {
@@ -102,14 +106,20 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
 
   // 打开时单次幂等 checkup：已有会话直接返回，空会话流式生成体检
   const load = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    const controller = new AbortController();
+    requestRef.current?.abort();
+    requestRef.current = controller;
     setLoading(true);
     setError(null);
     setStreaming("");
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/advisor`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storeId, action: "checkup" }),
+        signal: controller.signal,
       });
       if (!res.ok || !res.body) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -117,16 +127,32 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
       }
       await consumeStream(res.body);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "加载失败");
+      if (controller.signal.aborted) return;
+      setError(merchantErrorMessage(e, "加载失败"));
       setStreaming(null);
     } finally {
-      setLoading(false);
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        loadingRef.current = false;
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
-  }, [storeId, consumeStream]);
+  }, [api, storeId, consumeStream]);
 
   useEffect(() => {
     if (open) void load();
+    else {
+      requestRef.current?.abort();
+      requestRef.current = null;
+      loadingRef.current = false;
+      setLoading(false);
+      setSending(false);
+      setStreaming(null);
+      setPending((current) => current?.status === "sending" ? { ...current, status: "failed" } : current);
+    }
   }, [open, load]);
+
+  useEffect(() => () => requestRef.current?.abort(), []);
 
   // 流式正文变化时自动滚底
   useEffect(() => {
@@ -136,15 +162,19 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
 
   const post = useCallback(
     async (message: string) => {
+      const controller = new AbortController();
+      requestRef.current?.abort();
+      requestRef.current = controller;
       setSending(true);
       setPending({ content: message, status: "sending" });
       setError(null);
       setStreaming("");
       try {
-        const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor`, {
+        const res = await api(`${BASE}/api/tools/merchant-takeout/advisor`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ storeId, message }),
+          signal: controller.signal,
         });
         if (!res.ok || !res.body) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -152,14 +182,16 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
         }
         await consumeStream(res.body);
       } catch (e) {
+        if (controller.signal.aborted) return;
         setPending({ content: message, status: "failed" });
         setStreaming(null);
-        setError(e instanceof Error ? e.message : "发送失败");
+        setError(merchantErrorMessage(e, "发送失败"));
       } finally {
-        setSending(false);
+        if (requestRef.current === controller) requestRef.current = null;
+        if (!controller.signal.aborted) setSending(false);
       }
     },
-    [storeId, consumeStream],
+    [api, storeId, consumeStream],
   );
 
   const submit = () => {
@@ -178,7 +210,7 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
 
   // 清空：确认后立即清空页面 → DELETE → 流式新体检；DELETE 失败恢复原消息
   const doClear = useCallback(async () => {
-    if (clearBusy) return;
+    if (clearBusy || sending || loading) return;
     setClearBusy(true);
     setClearConfirm(false);
     const snapshot = messages;
@@ -187,7 +219,10 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
     setStreaming(null);
     setError(null);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/advisor?storeId=${storeId}`, { method: "DELETE" });
+      requestRef.current?.abort();
+      requestRef.current = null;
+      loadingRef.current = false;
+      const res = await api(`${BASE}/api/tools/merchant-takeout/advisor?storeId=${storeId}`, { method: "DELETE" });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error || "清空失败");
       toast("🟢 对话已清空");
@@ -195,12 +230,13 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
     } catch (e) {
       setMessages(snapshot); // 删除失败：恢复原消息
       setStreaming(null);
-      setError(e instanceof Error ? e.message : "清空失败");
-      toast(`🔴 ${e instanceof Error ? e.message : "清空失败"}`);
+      const message = merchantErrorMessage(e, "清空失败");
+      setError(message);
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setClearBusy(false);
     }
-  }, [clearBusy, messages, storeId, load]);
+  }, [api, clearBusy, sending, loading, messages, storeId, load]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -257,7 +293,7 @@ export default function StoreAdvisor({ storeId, storeName }: StoreAdvisorProps) 
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   onClick={() => setClearConfirm(true)}
-                  disabled={clearBusy || (messages.length === 0 && !loading)}
+                  disabled={clearBusy || sending || loading || messages.length === 0}
                   className="brutal-btn p-1 bg-card disabled:opacity-40"
                   aria-label="清空对话"
                   title="清空对话"

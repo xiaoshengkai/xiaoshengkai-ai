@@ -13,7 +13,7 @@ import {
 } from "../../lib/calculate";
 import { calculateProductCost, inferProductKind } from "../../lib/materials";
 import { calculateProfitDistribution } from "../../lib/profit-distribution";
-import { demandCoverage } from "../../lib/delivery-demand";
+import { currentDeliveryDemand, demandCoverage } from "../../lib/delivery-demand";
 import { formatMoney } from "../../lib/numbers";
 
 const money = formatMoney;
@@ -269,7 +269,7 @@ export default function PrintableReport({ store }: { store: MerchantStore }) {
             <tbody>
               {store.baskets.map((b) => {
                 try {
-                  const r = calculateBasket(b, store.products, store.materials, store.platformRules, store.activities);
+                  const r = calculateBasket(b, store.products, store.materials, store, store.activities);
                   return (
                     <tr key={b.id} className="border-b border-gray-200">
                       <td className="py-1.5">{b.name || "未命名"}</td>
@@ -406,7 +406,7 @@ export default function PrintableReport({ store }: { store: MerchantStore }) {
       {(() => {
         const dist = calculateProfitDistribution(store);
         if (!dist) return null;
-        const demand = store.deliveryDemand;
+        const demand = currentDeliveryDemand(store);
         const coverage = demand ? demandCoverage(demand.destinations) : null;
         return (
           <section className="mb-5 print-avoid-break">

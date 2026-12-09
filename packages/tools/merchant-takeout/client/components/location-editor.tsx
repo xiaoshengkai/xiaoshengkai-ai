@@ -6,6 +6,7 @@ import type { PoiStats, StoreLocation } from "../../lib/types";
 import { loadAMap } from "./amap-loader";
 import { defaultLocationCosts } from "./location-cost-form";
 import NumberField from "./number-field";
+import { isCurrentRequest } from "../../lib/client-state";
 
 const POI_CATEGORIES = [
   { code: "120000", key: "residential", label: "住宅区" },
@@ -47,6 +48,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
   const circleRef = useRef<any>(null);
   const markersRef = useRef<any[]>([]);
   const geocoderRef = useRef<any>(null);
+  const poiGenerationRef = useRef(0);
 
   const locationsRef = useRef(locations);
   locationsRef.current = locations;
@@ -214,8 +216,10 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
   };
 
   // ---- 周边 POI 查询（五类分别按 typecode 查询并计数） ----
-  const queryNearbyPoi = () => {
+  const queryNearbyPoi = (requestedGeneration?: number) => {
     if (!amap || !current) return;
+    const generation = requestedGeneration ?? ++poiGenerationRef.current;
+    if (!isCurrentRequest(generation, poiGenerationRef.current)) return;
     const locId = current.id;
     setQueryingPoi(true);
     const center = [current.lng, current.lat];
@@ -233,7 +237,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
     let finished = false;
     // 兜底：任一回调不返回也不让 loading 卡死
     const timer = window.setTimeout(() => {
-      if (!finished) {
+      if (!finished && isCurrentRequest(generation, poiGenerationRef.current)) {
         finished = true;
         setQueryingPoi(false);
         patchLocation(locId, { poiStats: stats });
@@ -241,6 +245,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
     }, 10000);
 
     const settle = () => {
+      if (!isCurrentRequest(generation, poiGenerationRef.current)) return;
       done += 1;
       if (done >= POI_CATEGORIES.length && !finished) {
         finished = true;
@@ -254,6 +259,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
       try {
         const ps = new amap.PlaceSearch({ type: cat.code, pageSize: 50 });
         ps.searchNearBy("", center, radius, (status: string, result: any) => {
+          if (!isCurrentRequest(generation, poiGenerationRef.current)) return;
           const pois = status === "complete" && result?.poiList?.pois ? result.poiList.pois : [];
           stats[cat.key] = pois.length;
           for (const p of pois.slice(0, 6)) if (p.name) names.push(`${cat.label}·${p.name}`);
@@ -272,7 +278,9 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
     const key = `${current.id}:${current.deliveryRadius}`;
     if (lastPoiKeyRef.current === key) return;
     lastPoiKeyRef.current = key;
-    const t = window.setTimeout(() => queryNearbyPoi(), 400);
+    const generation = ++poiGenerationRef.current;
+    setQueryingPoi(false);
+    const t = window.setTimeout(() => queryNearbyPoi(generation), 400);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [amap, currentId, current?.deliveryRadius, loadError]);
@@ -420,7 +428,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
 
             <div className="flex items-center gap-2 flex-wrap">
               <button
-                onClick={queryNearbyPoi}
+                onClick={() => queryNearbyPoi()}
                 disabled={queryingPoi || loadError != null}
                 className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-card text-foreground"
               >

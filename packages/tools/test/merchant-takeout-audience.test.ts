@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { StoreLocation } from "../merchant-takeout/lib/types";
-import { inferAudienceMix, classifyPoi, normalizeMix, isMixComplete } from "../merchant-takeout/lib/audience";
+import { canConfirmAudience, inferAudienceMix, classifyPoi, normalizeAudience, normalizeMix, isMixComplete } from "../merchant-takeout/lib/audience";
 import { rampFactor, audienceFactor, categoryFactor, hoursFactor, categorySeason } from "../merchant-takeout/lib/seasonality";
 
 function loc(poi: string[], poiStats?: StoreLocation["poiStats"]): StoreLocation {
@@ -95,6 +95,14 @@ test("无 poiStats 时名称分类仍可用（兼容旧数据）", () => {
 test("normalizeMix 余数归给最大项", () => {
   const m = normalizeMix({ students: 1, workers: 1, residents: 1, shoppers: 0, other: 0 });
   assert.equal(isMixComplete({ ...m, confirmed: false }), true);
+});
+
+test("客群仅合计 100 时可确认，编辑失效后自动取消确认", () => {
+  const complete = { students: 20, workers: 20, residents: 20, shoppers: 20, other: 20, confirmed: true };
+  assert.equal(canConfirmAudience(complete), true);
+  assert.equal(canConfirmAudience({ ...complete, other: 19.999 }), false);
+  assert.deepEqual(normalizeAudience(complete), complete);
+  assert.equal(normalizeAudience({ ...complete, other: 19 }).confirmed, false);
 });
 
 test("rampFactor 第 1 月 0.45、稳定后 1.0", () => {

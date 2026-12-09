@@ -10,10 +10,12 @@ import StoreList from "./components/store-list";
 import StoreSetup from "./components/store-setup";
 import StoreCopyDialog from "./components/store-copy-dialog";
 import { useToolsUi } from "../../client/ui";
+import { merchantErrorMessage, useMerchantApi } from "./components/api";
 
 export default function MerchantTakeoutPage() {
   const router = useRouter();
   const { ConfirmDialog } = useToolsUi();
+  const api = useMerchantApi();
   const [stores, setStores] = useState<MerchantStore[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -23,18 +25,21 @@ export default function MerchantTakeoutPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchConfirm, setBatchConfirm] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchStores = useCallback(async () => {
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout`);
-      const data = await res.json();
-      if (res.ok && data.ok) setStores(data.stores || []);
-    } catch {
-      /* ignore */
+      setLoadError(null);
+      const res = await api(`${BASE}/api/tools/merchant-takeout`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "店铺列表加载失败");
+      setStores(data.stores || []);
+    } catch (e) {
+      setLoadError(merchantErrorMessage(e, "店铺列表加载失败"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     fetchStores();
@@ -45,18 +50,19 @@ export default function MerchantTakeoutPage() {
     const id = deleteId;
     setDeleteId(null);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout?id=${id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (data.ok) {
+      const res = await api(`${BASE}/api/tools/merchant-takeout?id=${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
         toast("🟢 已删除");
         fetchStores();
       } else {
-        toast("🔴 删除失败");
+        toast(`🔴 ${data.error || "删除失败"}`);
       }
-    } catch {
-      toast("🔴 请求失败");
+    } catch (e) {
+      const message = merchantErrorMessage(e, "请求失败");
+      if (message) toast(`🔴 ${message}`);
     }
-  }, [deleteId, fetchStores]);
+  }, [api, deleteId, fetchStores]);
 
   const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
@@ -72,7 +78,7 @@ export default function MerchantTakeoutPage() {
     if (ids.length === 0 || batchBusy) return;
     setBatchBusy(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
@@ -87,12 +93,13 @@ export default function MerchantTakeoutPage() {
       setSelected(new Set());
       fetchStores();
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "批量删除失败"}`);
+      const message = merchantErrorMessage(e, "批量删除失败");
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setBatchBusy(false);
       setBatchConfirm(false);
     }
-  }, [selected, batchBusy, fetchStores]);
+  }, [api, selected, batchBusy, fetchStores]);
 
   return (
     <div className="flex flex-col h-full">
@@ -172,6 +179,11 @@ export default function MerchantTakeoutPage() {
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
             <span className="text-3xl">🏪</span>
             <p className="text-sm">加载中…</p>
+          </div>
+        ) : loadError ? (
+          <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
+            <p className="text-sm text-orange">{loadError}</p>
+            <button onClick={() => void fetchStores()} className="brutal-btn px-3 py-1.5 text-xs font-bold bg-card">重试</button>
           </div>
         ) : (
           <StoreList

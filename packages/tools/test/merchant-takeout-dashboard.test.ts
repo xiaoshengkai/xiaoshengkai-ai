@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
-import { buildDecisionDashboard } from "../merchant-takeout/lib/report-dashboard";
+import { buildAnnualPLSummary, buildDecisionDashboard } from "../merchant-takeout/lib/report-dashboard";
 import { parseReportJson } from "../merchant-takeout/lib/report";
 
 function makeStore(): MerchantStore {
@@ -12,7 +12,7 @@ function makeStore(): MerchantStore {
   store.locations = [{
     id: "l1", name: "店", address: "", lng: 120, lat: 30, deliveryRadius: 3,
     poi: ["某大学", "某写字楼"], competitors: "", competitorList: [], selected: true,
-    costs: { annualRent: 22000, rentPaymentMonths: 12, deposit: 2000, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 30, floor: "", pickupConvenience: "", conditions: "" },
+    costs: { annualRent: 22000, rentPaymentMonths: 12, deposit: 2000, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 5000, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 30, floor: "", pickupConvenience: "", conditions: "" },
   }];
   store.costs.oneTime = { renovation: 5000, equipment: 5000, franchiseFee: 0, transferFee: 0, agencyFee: 0, license: 0, initialInventory: 2000, openingPromotion: 1000 };
   store.costs.monthlyFixed = { ...store.costs.monthlyFixed, rent: 22000 / 12 };
@@ -51,6 +51,25 @@ test("单位经济维度同时展示单笔贡献利润与单笔净利润", () =>
   assert.ok(netMetric, "应展示单笔净利润");
   assert.notEqual(netMetric.value, "—", "销量已配置时净利润应可算");
   assert.match(netMetric.value, /\/单$/);
+});
+
+test("年度损益无活动基线同时清除销量月份活动", () => {
+  const store = makeStore();
+  const activity = {
+    list: [{ id: "half", type: "discount" as const, rate: 0.5, merchantShare: 1 }],
+    stackOrder: ["half"],
+  };
+  store.sales = store.sales.map((month) => ({ ...month, activities: activity }));
+
+  const summary = buildAnnualPLSummary(store)!;
+
+  assert.ok(summary.baselineNet > summary.netProfit);
+  assert.ok(summary.baselineContribution > summary.contribution);
+  assert.equal(summary.activityImpact, summary.netProfit - summary.baselineNet);
+  assert.equal(
+    summary.breakevenIncrementalOrders,
+    Math.ceil(Math.abs(summary.activityImpact) / summary.perOrderContribution),
+  );
 });
 
 test("parseReportJson 补全 5 维度并截断行动到 3 条", () => {

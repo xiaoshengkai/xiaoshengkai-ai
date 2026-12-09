@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, X, Gamepad2, ClipboardList, RotateCcw, Store, Zap, Lightbulb } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { deriveStoreScene, FACILITIES, type FacilityJump } from "../../lib/store-scene";
-import { buildStreetNpcs, resolveNpcAudience, NPC_MAX_TURNS, type StreetNpc } from "../../lib/neighborhood";
+import { buildStreetNpcs, npcIdentitySignature, resolveNpcAudience, NPC_MAX_TURNS, type StreetNpc } from "../../lib/neighborhood";
 import { calculateProductCost } from "../../lib/materials";
 import type { SceneProgress } from "../../lib/types";
 import { getLevelMeta } from "../../lib/game";
@@ -16,6 +16,7 @@ import { useNeighborhood } from "./use-neighborhood";
 import NpcChatPanel, { NPC_GREETINGS, type NpcChatMsg } from "./npc-chat-panel";
 import StoreScene3D, { type OrderStats } from "./store-scene-3d";
 import { STATUS_META } from "./meta";
+import { finishNpcRequest, isCurrentNpcRequest, isMerchantAuthError, updateNpcRequestState, type NpcRequestState } from "../../lib/client-state";
 
 interface GameWorkbenchProps {
   store: MerchantStore;
@@ -221,12 +222,38 @@ export default function GameWorkbench({
   /* ── 路人聊天（按 NPC ID 保留当前页面会话，不持久化、不改经营数据） ── */
   const [activeNpc, setActiveNpc] = useState<StreetNpc | null>(null);
   const [chats, setChats] = useState<Record<string, NpcChatMsg[]>>({});
-  const [chatSending, setChatSending] = useState(false);
-  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatRequests, setChatRequests] = useState<Record<string, NpcRequestState>>({});
+  const chatGenerations = useRef<Record<string, number>>({});
+  const chatControllers = useRef<Record<string, AbortController>>({});
+  const npcSignatures = useRef<Record<string, string>>({});
+  const previousNpcSignatures = useRef<Record<string, string>>({});
+  const currentNpcSignatures = Object.fromEntries(streetNpcs.map((npc) => [npc.id, npcIdentitySignature(npc)]));
+  npcSignatures.current = currentNpcSignatures;
+
+  useEffect(() => {
+    const changedIds = streetNpcs
+      .filter((npc) => previousNpcSignatures.current[npc.id] && previousNpcSignatures.current[npc.id] !== currentNpcSignatures[npc.id])
+      .map((npc) => npc.id);
+    previousNpcSignatures.current = currentNpcSignatures;
+    if (!changedIds.length) return;
+    for (const id of changedIds) {
+      chatControllers.current[id]?.abort();
+      delete chatControllers.current[id];
+      chatGenerations.current[id] = (chatGenerations.current[id] ?? 0) + 1;
+    }
+    setChats((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !changedIds.includes(id))));
+    setChatRequests((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !changedIds.includes(id))));
+    setActiveNpc((prev) => prev ? streetNpcs.find((npc) => npc.id === prev.id) ?? null : null);
+  }, [streetNpcs]);
 
   const postReply = async (npc: StreetNpc, msgs: NpcChatMsg[]) => {
-    setChatSending(true);
-    setChatError(null);
+    const generation = (chatGenerations.current[npc.id] ?? 0) + 1;
+    const signature = npcIdentitySignature(npc);
+    chatGenerations.current[npc.id] = generation;
+    chatControllers.current[npc.id]?.abort();
+    const controller = new AbortController();
+    chatControllers.current[npc.id] = controller;
+    setChatRequests((prev) => updateNpcRequestState(prev, npc.id, { sending: true, error: null, generation }));
     try {
       const res = await api(`${BASE}/api/tools/merchant-takeout/npc-chat`, {
         method: "POST",
@@ -237,36 +264,47 @@ export default function GameWorkbench({
           messages: msgs.slice(-NPC_MAX_TURNS),
           nearby: nb.shops.map((s) => ({ name: s.name, category: s.category, distanceM: s.distanceM })),
         }),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => ({ ok: false }));
       if (res.ok && data.ok) {
-        setChats((prev) => ({
-          ...prev,
-          [npc.id]: [...(prev[npc.id] ?? []), { role: "assistant", content: String(data.reply) }],
-        }));
+        setChats((prev) => isCurrentNpcRequest(generation, chatGenerations.current[npc.id], signature, npcSignatures.current[npc.id])
+          ? { ...prev, [npc.id]: [...(prev[npc.id] ?? []), { role: "assistant", content: String(data.reply) }] }
+          : prev);
       } else {
-        setChatError(String(data.error ?? "路人暂时没听清，请重试"));
+        setChatRequests((prev) => isCurrentNpcRequest(generation, prev[npc.id]?.generation ?? -1, signature, npcSignatures.current[npc.id])
+          ? updateNpcRequestState(prev, npc.id, { sending: false, error: String(data.error ?? "路人暂时没听清，请重试"), generation })
+          : prev);
       }
-    } catch {
-      setChatError("网络异常，请重试");
+    } catch (error) {
+      if (!controller.signal.aborted && !isMerchantAuthError(error)) {
+        setChatRequests((prev) => isCurrentNpcRequest(generation, prev[npc.id]?.generation ?? -1, signature, npcSignatures.current[npc.id])
+          ? updateNpcRequestState(prev, npc.id, { sending: false, error: "网络异常，请重试", generation })
+          : prev);
+      }
     } finally {
-      setChatSending(false);
+      if (chatControllers.current[npc.id] === controller) delete chatControllers.current[npc.id];
+      if (isCurrentNpcRequest(generation, chatGenerations.current[npc.id], signature, npcSignatures.current[npc.id])) {
+        setChatRequests((prev) => finishNpcRequest(prev, npc.id, generation));
+      }
     }
   };
 
   const openNpc = (npc: StreetNpc) => {
     setPanelKey(null);
     setActiveNpc(npc);
-    setChatError(null);
     setChats((prev) =>
       prev[npc.id] ? prev : { ...prev, [npc.id]: [{ role: "assistant", content: NPC_GREETINGS[npc.audience] }] },
     );
   };
 
-  const closeNpc = () => setActiveNpc(null);
+  const closeNpc = () => {
+    if (activeNpc) chatControllers.current[activeNpc.id]?.abort();
+    setActiveNpc(null);
+  };
 
   const sendNpcMessage = (text: string) => {
-    if (!activeNpc || chatSending) return;
+    if (!activeNpc || chatRequests[activeNpc.id]?.sending) return;
     const trimmed = text.trim().slice(0, 500);
     if (!trimmed) return;
     const npc = activeNpc;
@@ -276,7 +314,7 @@ export default function GameWorkbench({
   };
 
   const retryNpcMessage = () => {
-    if (!activeNpc || chatSending) return;
+    if (!activeNpc || chatRequests[activeNpc.id]?.sending) return;
     void postReply(activeNpc, chats[activeNpc.id] ?? []);
   };
 
@@ -405,8 +443,8 @@ export default function GameWorkbench({
         <NpcChatPanel
           npc={activeNpc}
           messages={chats[activeNpc.id] ?? []}
-          sending={chatSending}
-          error={chatError}
+          sending={chatRequests[activeNpc.id]?.sending ?? false}
+          error={chatRequests[activeNpc.id]?.error ?? null}
           onClose={closeNpc}
           onSend={sendNpcMessage}
           onRetry={retryNpcMessage}

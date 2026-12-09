@@ -11,9 +11,13 @@ import type {
   DemandDestination,
   DemandDestinationKind,
   DeliveryDistanceMix,
+  DeliveryDemandModel,
+  MerchantStore,
 } from "./types";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export const isCurrentGeneration = (generation: number, current: number): boolean => generation === current;
 
 /** 类型上限（默认启用数） */
 export const DEMAND_KIND_LIMITS: Record<DemandDestinationKind, number> = {
@@ -69,22 +73,19 @@ export function classifyDemandPoi(name: string, amapType: string): DemandDestina
   // 学校类型但不是大学 → 排除（中小学）
   if (t.includes("学校") && !isStudent) return null;
 
-  // 住宅：高德 type 含"住宅区"/"宿舍" 或 名称含小区/公寓/社区
-  if (t.includes("住宅区")) return "residents";
-  if (n.includes("公寓") && !n.includes("学生公寓")) return "residents";
-  if (n.includes("小区") || n.includes("社区")) return "residents";
-  if (n.includes("宿舍") && !isStudent) return "residents";
-
-  // 办公：高德 type 含"写字楼"/"产业园区" 或 名称含产业园/科创
-  if (t.includes("写字楼")) return "workers";
+  // 办公必须先于泛住宅判断，产业园常被高德同时归入住宅大类。
+  if (t.includes("写字楼") || t.includes("产业园区")) return "workers";
   if (n.includes("产业园") || n.includes("科创")) return "workers";
+
+  // 住宅：明确类型、常见名称语义或典型品牌社区，不泛化所有“城”结尾名称。
+  if (t.includes("住宅区") || t.includes("住宅小区") || t.includes("宿舍")) return "residents";
+  if (["住宅", "小区", "公寓", "社区", "花园", "苑", "家园", "新村", "宿舍", "家属院", "城中村", "碧桂园", "万科城"].some((k) => n.includes(k))) {
+    return "residents";
+  }
 
   // 商圈：高德 type 含"商场"/"购物中心" 或 名称含商场/购物中心
   if (t.includes("商场") || t.includes("购物中心")) return "shoppers";
   if (n.includes("商场") || n.includes("购物中心") || n.includes("商业街")) return "shoppers";
-
-  // 产业园区在住宅大类搜索中可能返回，归办公
-  if (t.includes("产业园区")) return "workers";
 
   // 无法分类 → 排除
   return null;
@@ -118,13 +119,6 @@ function normalizeName(name: string): string {
   return s || raw;
 }
 
-/** 提取主体前缀（取名称前 4~10 字，用于园区级聚合） */
-function nameStem(name: string): string {
-  const n = normalizeName(name);
-  if (n.length <= 6) return n;
-  return n.slice(0, Math.min(10, Math.max(6, Math.ceil(n.length * 0.7))));
-}
-
 /** 两点平面距离（米） */
 export function poiDistanceM(center: { lng: number; lat: number }, p: { lng: number; lat: number }): number {
   const cosLat = Math.cos((center.lat * Math.PI) / 180);
@@ -132,49 +126,39 @@ export function poiDistanceM(center: { lng: number; lat: number }, p: { lng: num
 }
 
 /**
- * 目的地去重（两级聚合）：
+ * 目的地去重：
  * 1. amapId 相同 → 同一 POI。
- * 2. 规范化名称相同 + 300 米内 → 同一目的地（园区/校区级聚合，合并楼栋）。
- * 3. 主体前缀相同 + 300 米内 → 同一园区（如"杭电绍兴产业学院1号楼/3号楼"→同一个）。
+ * 2. 两边都无 amapId 时，规范化名称相同 + 300 米内 → 同一目的地。
+ * 3. 不同非空 amapId 永不合并。
  * 4. 保留优先级：有规模输入 > 距离更近 > 原始顺序。
  */
 export function dedupeDemandDestinations(center: { lng: number; lat: number }, destinations: DemandDestination[]): DemandDestination[] {
-  const seen = new Map<string, { dest: DemandDestination; index: number }>();
+  const seen: Array<{ dest: DemandDestination; index: number }> = [];
 
   for (const d of destinations) {
     if (!d.name.trim() || !Number.isFinite(d.lng) || !Number.isFinite(d.lat)) continue;
 
     const normalized = normalizeName(d.name);
-    const stem = nameStem(d.name);
-
-    // 优先用精确 key，其次用 stem 聚合
-    let key = d.amapId ? `id:${d.amapId}` : `n:${normalized}@${(d.lng).toFixed(3)},${(d.lat).toFixed(3)}`;
-    let existing = seen.get(key);
-
-    // 尝试 stem 聚合：找已有项中 stem 相同且 300 米内的
-    if (!existing) {
-      for (const [k, v] of seen) {
-        if (nameStem(v.dest.name) === stem && poiDistanceM(v.dest, d) <= 300) {
-          key = k;
-          existing = v;
-          break;
-        }
-      }
-    }
+    const existingIndex = seen.findIndex(({ dest }) =>
+      d.amapId && dest.amapId
+        ? d.amapId === dest.amapId
+        : !d.amapId && !dest.amapId && normalizeName(dest.name) === normalized && poiDistanceM(dest, d) <= 300,
+    );
+    const existing = seen[existingIndex];
 
     if (existing) {
       const hasSize = (x: DemandDestination) => x.sizeMode !== "default";
       let shouldReplace = false;
       if (hasSize(d) && !hasSize(existing.dest)) shouldReplace = true;
       else if (hasSize(d) === hasSize(existing.dest) && poiDistanceM(center, d) < poiDistanceM(center, existing.dest)) shouldReplace = true;
-      if (shouldReplace) seen.set(key, { dest: d, index: existing.index });
+      if (shouldReplace) seen[existingIndex] = { dest: d, index: existing.index };
       continue;
     }
 
-    seen.set(key, { dest: d, index: seen.size });
+    seen.push({ dest: d, index: seen.length });
   }
 
-  return [...seen.values()].sort((a, b) => a.index - b.index).map((v) => v.dest);
+  return seen.sort((a, b) => a.index - b.index).map((v) => v.dest);
 }
 
 /**
@@ -219,9 +203,113 @@ export function destinationSizeWeight(d: DemandDestination): number {
     return d.exactSize!;
   }
   if (d.sizeMode === "class" && d.sizeClass) {
-    return SIZE_CLASS_WEIGHTS[d.sizeClass];
+    return SIZE_CLASS_WEIGHTS[d.sizeClass] ?? DEFAULT_SIZE_WEIGHT;
   }
   return DEFAULT_SIZE_WEIGHT;
+}
+
+/** 将规模下拉值转换为合法领域状态。 */
+export function applyDestinationSizeSelection(
+  destination: DemandDestination,
+  selection: "small" | "medium" | "large" | "exact",
+): DemandDestination {
+  return selection === "exact"
+    ? { ...destination, sizeMode: "exact", sizeClass: undefined }
+    : { ...destination, sizeMode: "class", sizeClass: selection, exactSize: undefined };
+}
+
+/** 分析结果绑定当前选址、半径和目的地事实，防止确认陈旧结果。 */
+export function createDeliveryAnalysisSignature(
+  location: { id: string; name: string; address: string; lng: number; lat: number } | undefined,
+  radiusKm: number,
+  destinations: DemandDestination[],
+  audience: AudienceMix | undefined,
+): string {
+  return JSON.stringify([
+    location ? [location.id, location.name, location.address, location.lng, location.lat] : null,
+    radiusKm,
+    destinations.map((d) => [d.id, d.name, d.kind, d.address, d.lng, d.lat, d.enabled, d.sizeMode, d.exactSize, d.sizeClass]),
+    audience ? [audience.students, audience.residents, audience.workers, audience.shoppers, audience.other, audience.confirmed] : null,
+  ]);
+}
+
+/** 清除依赖选址和客群推导的持久化模型；无数据时保留身份供 effect 幂等调用。 */
+export function invalidateDeliveryModel(store: MerchantStore): MerchantStore {
+  if (!store.deliveryDemand && !store.platformRules.deliveryDistanceMix) return store;
+  return {
+    ...store,
+    deliveryDemand: undefined,
+    platformRules: { ...store.platformRules, deliveryDistanceMix: undefined },
+  };
+}
+
+function deliveryInputs(store: MerchantStore): string {
+  const location = store.locations.find((candidate) => candidate.selected);
+  const audience = store.profile.audience;
+  return JSON.stringify([
+    location ? [location.id, location.name, location.address, location.lng, location.lat] : null,
+    audience ? [audience.students, audience.residents, audience.workers, audience.shoppers, audience.other, audience.confirmed] : null,
+  ]);
+}
+
+export function invalidateChangedDeliveryModel(previous: MerchantStore, next: MerchantStore): MerchantStore {
+  return deliveryInputs(previous) === deliveryInputs(next) ? next : invalidateDeliveryModel(next);
+}
+
+/** 只返回属于当前选址的配送模型。 */
+export function currentDeliveryDemand(store: MerchantStore): DeliveryDemandModel | undefined {
+  const locationId = store.locations.find((location) => location.selected)?.id;
+  return store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : undefined;
+}
+
+/** 仅返回绑定当前选址配送模型的距离分布。 */
+export function currentDeliveryDistanceMix(store: MerchantStore): DeliveryDistanceMix | undefined {
+  return currentDeliveryDemand(store) ? store.platformRules.deliveryDistanceMix : undefined;
+}
+
+/** 清理绑定到其他选址或缺少 demand 的孤立距离分布。 */
+export function invalidateMismatchedDeliveryModel(store: MerchantStore): MerchantStore {
+  return (!store.deliveryDemand && store.platformRules.deliveryDistanceMix) || (store.deliveryDemand && !currentDeliveryDemand(store))
+    ? invalidateDeliveryModel(store)
+    : store;
+}
+
+/** 手动目的地先落在店铺坐标；路线计算前明确使用基础距离回退。 */
+export function manualDestinationLocation(center: { lng: number; lat: number }): Pick<DemandDestination, "lng" | "lat" | "routeDistanceSource"> {
+  return { ...center, routeDistanceSource: "base-fallback" };
+}
+
+function routePoint(value: unknown): { lng: number; lat: number } | undefined {
+  if (typeof value === "string") {
+    const [lng, lat] = value.split(",").map(Number);
+    return Number.isFinite(lng) && Number.isFinite(lat) ? { lng, lat } : undefined;
+  }
+  if (Array.isArray(value)) {
+    const [lng, lat] = value.map(Number);
+    return Number.isFinite(lng) && Number.isFinite(lat) ? { lng, lat } : undefined;
+  }
+  if (!value || typeof value !== "object") return undefined;
+  const p = value as { lng?: number; lat?: number; getLng?: () => number; getLat?: () => number };
+  const lng = p.lng ?? p.getLng?.();
+  const lat = p.lat ?? p.getLat?.();
+  return Number.isFinite(lng) && Number.isFinite(lat) ? { lng: lng!, lat: lat! } : undefined;
+}
+
+/** 从高德骑行路线提取点列，兼容少量 steps 返回，去重并抽样到最多 100 点。 */
+export function extractRoutePath(route: {
+  rides?: Array<{ path?: unknown[] }>;
+  steps?: Array<{ path?: unknown[] }>;
+} | undefined): Array<{ lng: number; lat: number }> {
+  const points: Array<{ lng: number; lat: number }> = [];
+  for (const step of route?.rides ?? route?.steps ?? []) {
+    for (const value of step.path ?? []) {
+      const point = routePoint(value);
+      const previous = points.at(-1);
+      if (point && (!previous || point.lng !== previous.lng || point.lat !== previous.lat)) points.push(point);
+    }
+  }
+  if (points.length <= 100) return points;
+  return Array.from({ length: 100 }, (_, i) => points[Math.round((i * (points.length - 1)) / 99)]);
 }
 
 /** 距离衰减权重：1 / (1 + 骑行公里数) */
@@ -238,6 +326,19 @@ export interface DestinationAllocation {
   totalOrderShare: number;
 }
 
+function roundedShares(weights: number[], total: number): number[] {
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  const raw = weights.map((weight) => (weight / weightTotal) * total);
+  const result = raw.map((value) => Math.floor(value * 100) / 100);
+  const order = raw.map((value, index) => ({ index, remainder: value - result[index] }))
+    .sort((a, b) => b.remainder - a.remainder || b.index - a.index);
+  let remainingCents = Math.floor((total - result.reduce((sum, value) => sum + value, 0) + 1e-12) * 100);
+  for (let i = 0; i < remainingCents; i++) result[order[i % order.length].index] += 0.01;
+  result[result.length - 1] = Math.max(0, total - result.slice(0, -1).reduce((sum, value) => sum + value, 0));
+  result[order[0].index] += total - result.reduce((sum, value) => sum + value, 0);
+  return result;
+}
+
 /**
  * 目的地有效距离（用于权重和利润计算）：
  * - 路线成功：实际骑行距离
@@ -249,7 +350,7 @@ export function effectiveDistanceKm(
   dest: { lng: number; lat: number; routeDistanceKm?: number; routeStatus?: string },
 ): number {
   const route = dest.routeDistanceKm;
-  if (dest.routeStatus === "ready" && Number.isFinite(route) && (route ?? 0) > 0) {
+  if (dest.routeStatus !== "failed" && Number.isFinite(route) && (route ?? 0) > 0) {
     return route!;
   }
   const straight = poiDistanceM(center, dest) / 1000;
@@ -257,6 +358,26 @@ export function effectiveDistanceKm(
     return r2(straight * 1.25); // 直线 × 绕行系数
   }
   return 2.5; // 坐标无效 → 基础档
+}
+
+export function finalizeRouteResult(
+  center: { lng: number; lat: number },
+  destination: DemandDestination,
+  route: { distance: number; duration: number; path: Array<{ lng: number; lat: number }> },
+  fetchedAt = Date.now(),
+): Pick<DemandDestination, "routeDistanceKm" | "routeDurationMin" | "routeFetchedAt" | "routeStatus" | "routePath" | "routeDistanceSource"> {
+  if (route.path.length >= 2) {
+    return {
+      routeDistanceKm: r2(route.distance), routeDurationMin: route.duration, routeFetchedAt: fetchedAt,
+      routeStatus: "ready", routePath: route.path, routeDistanceSource: "riding",
+    };
+  }
+  const baseFallback = destination.lng === center.lng && destination.lat === center.lat;
+  return {
+    routeDistanceKm: effectiveDistanceKm(center, { ...destination, routeStatus: "failed" }),
+    routeDurationMin: undefined, routeFetchedAt: fetchedAt, routeStatus: "failed", routePath: undefined,
+    routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
+  };
 }
 
 /**
@@ -289,13 +410,14 @@ export function allocateAudienceDestinations(
     const total = weights.reduce((s, w) => s + w, 0);
     if (total <= 0) continue;
 
-    const audienceShare = Math.max(0, audience[kind] ?? 0) / 100;
+    const audienceShare = Math.min(1, Math.max(0, audience[kind] ?? 0) / 100);
+    const withinShares = roundedShares(weights, 1);
+    const totalShares = roundedShares(weights, audienceShare);
     for (let i = 0; i < group.length; i++) {
-      const withinGroupShare = weights[i] / total;
       result.push({
         destination: group[i],
-        withinGroupShare: r2(withinGroupShare),
-        totalOrderShare: r2(audienceShare * withinGroupShare),
+        withinGroupShare: withinShares[i],
+        totalOrderShare: totalShares[i],
       });
     }
   }
@@ -307,12 +429,13 @@ export function allocateAudienceDestinations(
  * 自动推导五档距离分布：
  * - 四类已定位客群按目的地订单权重累计。
  * - "other"：有已确认分布按原比例；否则全部进 2~2.5km 基础档。
- * - 路线失败目的地：有确认分布按分布分摊；否则基础档。
+ * - 路线失败目的地：与分配/利润一致，按直线距离 × 1.25 入档。
  * - 合计严格 100%；confirmed=false 待用户确认。
  */
 export function deriveDistanceMix(
   audience: AudienceMix,
   allocations: DestinationAllocation[],
+  center: { lng: number; lat: number },
   fallbackMix: DeliveryDistanceMix | undefined,
 ): DeliveryDistanceMix {
   const mix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0 };
@@ -327,26 +450,7 @@ export function deriveDistanceMix(
 
   // 已定位目的地
   for (const alloc of allocations) {
-    const km = alloc.destination.routeDistanceKm;
-    if (Number.isFinite(km) && (km ?? 0) > 0) {
-      addAt(km!, alloc.totalOrderShare);
-    } else if (fallbackMix && fallbackMix.confirmed) {
-      // 路线失败 → 按已确认分布分摊
-      const fb = fallbackMix;
-      const fbTotal = fb.within1Km + fb.within2Km + fb.within2_5Km + fb.from2_5To4Km + fb.beyond4Km;
-      if (fbTotal > 0) {
-        mix.within1Km += (fb.within1Km / fbTotal) * alloc.totalOrderShare;
-        mix.within2Km += (fb.within2Km / fbTotal) * alloc.totalOrderShare;
-        mix.within2_5Km += (fb.within2_5Km / fbTotal) * alloc.totalOrderShare;
-        mix.from2_5To4Km += (fb.from2_5To4Km / fbTotal) * alloc.totalOrderShare;
-        mix.beyond4Km += (fb.beyond4Km / fbTotal) * alloc.totalOrderShare;
-      } else {
-        mix.within2_5Km += alloc.totalOrderShare;
-      }
-    } else {
-      // 无路线无分布 → 基础档
-      mix.within2_5Km += alloc.totalOrderShare;
-    }
+    addAt(effectiveDistanceKm(center, alloc.destination), alloc.totalOrderShare);
   }
 
   // "other" 客群

@@ -46,7 +46,7 @@ export default function BasketWaterfallPanel({ store }: { store: MerchantStore }
     const basket = baskets.find((b) => b.id === basketId);
     if (!basket || !menuReady) return { items: [], error: null };
     try {
-      const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities);
+      const r = calculateBasket(basket, store.products, store.materials, store, store.activities);
       const netPerOrder = burdenPerOrder !== null ? r.contribution - burdenPerOrder : null;
       return {
         items: [

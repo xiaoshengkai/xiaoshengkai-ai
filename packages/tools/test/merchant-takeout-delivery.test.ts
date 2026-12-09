@@ -120,6 +120,15 @@ test("merchantDeliveryServiceFee = 距离 + 价格收费 + 时段（v4 timeCharg
   assert.equal(merchantDeliveryServiceFee(r, 25), 3.25);
 });
 
+test("merchantDeliveryServiceFee 只消费调用方筛选后的距离分布", () => {
+  const staleMix: DeliveryDistanceMix = {
+    within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 100, confirmed: true,
+  };
+  const r = rules({ deliveryPricing: shaoxingPricing, deliveryDistanceMix: staleMix });
+  assert.equal(merchantDeliveryServiceFee(r, 20), 2.8, "未显式提供安全 mix 时不得读取 rules 中的陈旧值");
+  assert.equal(merchantDeliveryServiceFee(r, 20, staleMix), 5.35);
+});
+
 test("computePriceCharge 版本 A 阶梯", () => {
   const pc = { freeBelow: 25, tiers: [{ upTo: 50, perAmount: 3, fee: 0.57 }, { upTo: null, perAmount: 3, fee: 0.54 }] };
   assert.equal(computePriceCharge(pc, 20), 0);

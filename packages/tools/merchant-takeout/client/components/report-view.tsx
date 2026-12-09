@@ -7,7 +7,7 @@ import { getEvidenceSummary } from "../../lib/reference";
 import { buildDecisionDashboard, buildAnnualPLSummary, type DashboardMetric, type DashboardDimension, type AnnualPLSummary } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
 import { formatMoney } from "../../lib/numbers";
-import { useMerchantApi } from "./api";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 import EvidenceReviewList from "./evidence-review-list";
 
 const money = formatMoney;
@@ -260,8 +260,9 @@ export default function ReportView({
       } else {
         setResp({ kind: "error", message: data?.error || "AI 报告生成失败，请稍后重试" });
       }
-    } catch {
-      setResp({ kind: "error", message: "网络请求失败，请重试" });
+    } catch (e) {
+      const message = merchantErrorMessage(e, "网络请求失败，请重试");
+      if (message) setResp({ kind: "error", message });
     } finally {
       setLoading(false);
     }

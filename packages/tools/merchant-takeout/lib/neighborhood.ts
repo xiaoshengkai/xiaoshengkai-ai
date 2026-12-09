@@ -44,6 +44,10 @@ export interface StreetNpc {
   phase: number;
 }
 
+export function npcIdentitySignature(npc: StreetNpc): string {
+  return JSON.stringify([npc.id, npc.audience, npc.label]);
+}
+
 /** 街区最多展示的商铺数（分类均衡后） */
 export const NEARBY_MAX = 24;
 export const NEARBY_RADIUS_M = 500;

@@ -4,10 +4,11 @@ import { useId, useState } from "react";
 import { AlertTriangle, Loader2, Globe } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
-import type { CommissionBase, PlatformRules, MerchantStore, PriceCharge, DeliveryDistanceTier } from "../../lib/types";
+import type { CommissionBase, PlatformRules, PriceCharge, DeliveryDistanceTier } from "../../lib/types";
+import { applyRuleSearchResult } from "../../lib/client-state";
 import { COMMISSION_BASE_LABELS, describeRuleSource, PLATFORM_LABELS, deliveryBaseFeeForCity, isShaoxing, SHAOXING_CONTRACT } from "../../lib/platform";
 import { roundMoney } from "../../lib/numbers";
-import { useMerchantApi } from "./api";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 import ReferenceField from "./reference-field";
 import NumberField from "./number-field";
 import { useReference } from "./reference-context";
@@ -71,7 +72,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         body: JSON.stringify({ city, rules }),
       });
       const data = await res.json();
-      if (!data.ok || !data.rules) {
+      if (!data.ok || !data.patch) {
         toast.error(data.error || "联网检索失败");
         return;
       }
@@ -79,17 +80,11 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         toast("未找到可靠参考来源，请按商家后台手动填写");
         return;
       }
-      const fe: MerchantStore["fieldEvidence"] = { ...(store.fieldEvidence ?? {}) };
-      if (data.rules.commissionRate != null) {
-        fe["platform:commissionRate"] = { source: "web", status: "confirmed", appliedValue: data.rules.commissionRate, confirmedAt: Date.now() };
-      }
-      if (data.rules.merchantDeliveryFee != null) {
-        fe["platform:merchantDeliveryFee"] = { source: "web", status: "confirmed", appliedValue: data.rules.merchantDeliveryFee, confirmedAt: Date.now() };
-      }
-      updateStore({ ...store, platformRules: data.rules, fieldEvidence: fe });
+      updateStore((current) => applyRuleSearchResult(current, data.patch));
       toast("已填充 AI 参考规则，请核对商家后台");
-    } catch {
-      toast.error("联网检索失败，请稍后重试");
+    } catch (e) {
+      const message = merchantErrorMessage(e, "联网检索失败，请稍后重试");
+      if (message) toast.error(message);
     } finally {
       setFetching(false);
     }

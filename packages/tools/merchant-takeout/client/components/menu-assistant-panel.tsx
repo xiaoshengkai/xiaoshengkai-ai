@@ -9,6 +9,7 @@ import type { MarketBand, MenuProposalItem } from "../../lib/market-menu";
 import { applyMenuProposal, redistributeBasketShares } from "../../lib/market-menu";
 import { formatMoney } from "../../lib/numbers";
 import NumberField from "./number-field";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 
 interface ProposalDto {
   product: MerchantStore["products"][number];
@@ -38,6 +39,7 @@ export default function MenuAssistantPanel({
   store: MerchantStore;
   onChange: (store: MerchantStore) => void;
 }) {
+  const api = useMerchantApi();
   const [count, setCount] = useState(5);
   const [share, setShare] = useState(30);
   const [busy, setBusy] = useState(false);
@@ -52,7 +54,7 @@ export default function MenuAssistantPanel({
   const generate = async () => {
     setBusy(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storeId: store.id, count }),
@@ -64,7 +66,8 @@ export default function MenuAssistantPanel({
       setSelected(new Set(data.proposals.map((p) => p.product.id)));
       if (data.proposals.length === 0) toast("⚠️ 没有可用的提案，请看说明");
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "生成失败"}`);
+      const message = merchantErrorMessage(e, "生成失败");
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setBusy(false);
     }

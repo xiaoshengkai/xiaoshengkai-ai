@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, Trophy } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { getLevelMeta, getLevelReadiness } from "../../lib/game";
@@ -25,11 +25,13 @@ import AnnualForecastPanel from "./annual-forecast-panel";
 import RiskTaxEditor from "./risk-tax-editor";
 import { ReferenceProvider } from "./reference-context";
 import BasketWaterfallPanel from "./basket-waterfall-panel";
+import { invalidateChangedDeliveryModel } from "../../lib/delivery-demand";
+import { sanitizeBasketPreferences } from "../../lib/client-state";
 
 interface LevelPageProps {
   store: MerchantStore;
   level: MerchantLevelId;
-  onChange: (store: MerchantStore) => void;
+  onChange: Dispatch<SetStateAction<MerchantStore>>;
   saveStatus: SaveStatus;
   saveError: string | null;
   onRetrySave: () => void;
@@ -44,7 +46,7 @@ function LevelBody({
 }: {
   store: MerchantStore;
   level: MerchantLevelId;
-  onChange: (store: MerchantStore) => void;
+  onChange: Dispatch<SetStateAction<MerchantStore>>;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
@@ -52,7 +54,8 @@ function LevelBody({
     if (patch.products && Array.isArray(next.materials)) {
       next.products = patch.products.map((p) => ({ ...p, type: inferProductKind(p, next.materials) }));
     }
-    onChange(next);
+    const sanitized = patch.baskets ? sanitizeBasketPreferences(next, patch.baskets) : next;
+    onChange(invalidateChangedDeliveryModel(store, sanitized));
   };
   const selectedLocation = store.locations.find((l) => l.selected) ?? null;
 
@@ -102,11 +105,7 @@ function LevelBody({
           />
           <MenuAssistantPanel store={store} onChange={onChange} />
           <BasketEditor
-            baskets={store.baskets}
-            products={store.products}
-            materials={store.materials}
-            platformRules={store.platformRules}
-            activities={store.activities}
+            store={store}
             onChange={(baskets) => set({ baskets })}
           />
           <BasketWaterfallPanel store={store} />
@@ -155,6 +154,11 @@ export default function LevelPage({
   const Icon = LEVEL_ICONS[meta.icon];
   // 进入关卡时的经营指标基线，仅用于通关后的前后对比，不落盘
   const baselineRef = useRef<MerchantStore>(store);
+  useEffect(() => {
+    baselineRef.current = store;
+    // Baseline belongs to the entered level, not the mounted workbench lifetime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [level]);
 
   return (
     <div className="flex flex-col gap-4 p-4 @container">

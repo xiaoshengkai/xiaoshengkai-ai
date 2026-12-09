@@ -8,6 +8,7 @@ import type { ProductOption, ProductOptionGroup, ProductRecipeItem, StoreBasket,
 import { basketsUsingProduct, calculateProductCost, validateProductRecipe, inferProductKind } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
 import NumberField from "./number-field";
+import { merchantErrorMessage, useMerchantApi } from "./api";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -60,6 +61,7 @@ interface ProductEditorProps {
 
 /** 菜单商品 + 物料配方（成本派生，类型自动判断）+ 任选选项组 + AI 名称优化；默认收起、点摘要展开 */
 export default function ProductEditor({ storeId, materials, products, baskets, onChange }: ProductEditorProps) {
+  const api = useMerchantApi();
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [renames, setRenames] = useState<RenameTargetDto[] | null>(null);
@@ -144,7 +146,7 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
   const fetchRenames = async () => {
     setRenaming(true);
     try {
-      const res = await fetch(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
+      const res = await api(`${BASE}/api/tools/merchant-takeout/menu-proposal`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storeId, action: "rename", requirement: renameHint.trim() }),
@@ -155,7 +157,8 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
       setSelectedRenames(new Set());
       if ((data.renames ?? []).length === 0) toast("⚠️ 没有可用的改名提案");
     } catch (e) {
-      toast(`🔴 ${e instanceof Error ? e.message : "生成失败"}`);
+      const message = merchantErrorMessage(e, "生成失败");
+      if (message) toast(`🔴 ${message}`);
     } finally {
       setRenaming(false);
     }

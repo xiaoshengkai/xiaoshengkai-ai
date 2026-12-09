@@ -76,7 +76,12 @@ export function buildAnnualPLSummary(store: MerchantStore): AnnualPLSummary | nu
   }, {} as Record<string, number>);
 
   // 无活动基线：清空活动重新模拟
-  const noActivityStore: MerchantStore = { ...store, activities: { list: [], stackOrder: [] } };
+  const noActivities = { list: [], stackOrder: [] };
+  const noActivityStore: MerchantStore = {
+    ...store,
+    activities: noActivities,
+    sales: store.sales.map((month) => ({ ...month, activities: noActivities })),
+  };
   const noSim = calculateSimulation(noActivityStore, buildPhases(noActivityStore));
   const baselineNet = noSim.months.reduce((s, mo) => s + mo.result.netProfit, 0);
   const baselineContribution = noSim.months.reduce((s, mo) => s + mo.result.grossContribution, 0);
@@ -86,7 +91,7 @@ export function buildAnnualPLSummary(store: MerchantStore): AnnualPLSummary | nu
   const perOrderNet = totalOrders > 0 ? (m.net || 0) / totalOrders : 0;
   const netMargin = (m.gross || 0) > 0 ? (m.net || 0) / (m.gross || 1) : 0;
   const activityImpact = (m.net || 0) - baselineNet;
-  const hasActivity = store.activities.list.length > 0;
+  const hasActivity = store.activities.list.length > 0 || store.sales.some((month) => month.activities?.list.length);
 
   // 保本增量：活动利润影响 ÷ 当前单笔贡献利润
   const breakevenIncrementalOrders =

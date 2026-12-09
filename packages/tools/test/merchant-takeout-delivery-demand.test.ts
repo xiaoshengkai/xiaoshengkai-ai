@@ -12,7 +12,18 @@ import {
   allocateAudienceDestinations,
   deriveDistanceMix,
   demandCoverage,
+  applyDestinationSizeSelection,
+  createDeliveryAnalysisSignature,
+  extractRoutePath,
+  manualDestinationLocation,
+  isCurrentGeneration,
+  invalidateDeliveryModel,
+  invalidateChangedDeliveryModel,
+  currentDeliveryDistanceMix,
+  invalidateMismatchedDeliveryModel,
+  finalizeRouteResult,
 } from "../merchant-takeout/lib/delivery-demand";
+import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 
 const CENTER = { lng: 120.5, lat: 30.0 };
 
@@ -48,6 +59,27 @@ const AUDIENCE_WITH_OTHER: AudienceMix = {
   confirmed: true,
 };
 
+test("高德 complete 但真实路径不足两点时降级为直线估算", () => {
+  const destination = dest({ lng: 120.51, lat: 30.01 });
+  const result = finalizeRouteResult(CENTER, destination, { distance: 1.2, duration: 8, path: [] }, 123);
+
+  assert.equal(result.routeStatus, "failed");
+  assert.equal(result.routeDistanceSource, "straight-estimate");
+  assert.ok(result.routeDistanceKm > 0);
+  assert.equal(result.routeDurationMin, undefined);
+  assert.equal(result.routePath, undefined);
+});
+
+test("高德真实路径至少两点时才标记 ready/riding", () => {
+  const destination = dest();
+  const path = [CENTER, { lng: 120.51, lat: 30.01 }];
+  const result = finalizeRouteResult(CENTER, destination, { distance: 1.2, duration: 8, path }, 123);
+
+  assert.equal(result.routeStatus, "ready");
+  assert.equal(result.routeDistanceSource, "riding");
+  assert.equal(result.routePath, path);
+});
+
 test("dedupeDemandDestinations：同名去重 + 有规模优先", () => {
   const a = dest({ name: "阳光小区（东门）", amapId: "poi-1" });
   const b = dest({ name: "阳光小区（西门）", amapId: "poi-1", sizeMode: "class", sizeClass: "large" });
@@ -61,6 +93,26 @@ test("dedupeDemandDestinations：无 id 时名称+50 米内去重", () => {
   const b = dest({ name: "文理学院（一期）", lng: 120.5001, lat: 30.0001 });
   const result = dedupeDemandDestinations(CENTER, [a, b]);
   assert.equal(result.length, 1, "规范化后同名且坐标 50 米内应去重");
+});
+
+test("dedupeDemandDestinations：不同非空 id 不合并，无 id 仅规范化同名合并", () => {
+  const differentIds = dedupeDemandDestinations(CENTER, [
+    dest({ name: "阳光小区东区", amapId: "poi-1", lng: 120.5 }),
+    dest({ name: "阳光小区西区", amapId: "poi-2", lng: 120.5001 }),
+  ]);
+  assert.equal(differentIds.length, 2);
+
+  const sameStem = dedupeDemandDestinations(CENTER, [
+    dest({ name: "杭电绍兴产业学院创新中心", lng: 120.5 }),
+    dest({ name: "杭电绍兴产业学院人才公寓", lng: 120.5001 }),
+  ]);
+  assert.equal(sameStem.length, 2, "仅主体前缀相同不得合并");
+
+  const sameId = dedupeDemandDestinations(CENTER, [
+    dest({ name: "名称甲", amapId: "same" }),
+    dest({ name: "名称乙", amapId: "same" }),
+  ]);
+  assert.equal(sameId.length, 1);
 });
 
 test("selectDemandDestinations：类型上限和总上限", () => {
@@ -81,6 +133,22 @@ test("destinationSizeWeight：精确 > 大中小 > 默认", () => {
   assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "large" })), SIZE_CLASS_WEIGHTS.large);
   assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "small" })), SIZE_CLASS_WEIGHTS.small);
   assert.equal(destinationSizeWeight(dest({ sizeMode: "default" })), 3);
+  assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "legacy" as never })), 3);
+});
+
+test("applyDestinationSizeSelection：精确选项写入 exact 模式", () => {
+  const original = dest({ sizeMode: "class", sizeClass: "large", exactSize: 99 });
+  assert.deepEqual(applyDestinationSizeSelection(original, "exact"), {
+    ...original,
+    sizeMode: "exact",
+    sizeClass: undefined,
+  });
+  assert.deepEqual(applyDestinationSizeSelection(original, "small"), {
+    ...original,
+    sizeMode: "class",
+    sizeClass: "small",
+    exactSize: undefined,
+  });
 });
 
 test("destinationDistanceWeight：距离增加权重下降", () => {
@@ -98,7 +166,8 @@ test("allocateAudienceDestinations：组内合计 100%、总占比正确", () =>
   const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2, d3]);
 
   const studentAllocs = allocs.filter((a) => a.destination.kind === "students");
-  assert.ok(Math.abs(studentAllocs.reduce((s, a) => s + a.withinGroupShare, 0) - 1) < 0.01, "学生组内合计 100%");
+  assert.equal(studentAllocs.reduce((s, a) => s + a.withinGroupShare, 0), 1, "学生组内合计精确 100%");
+  assert.equal(studentAllocs.reduce((s, a) => s + a.totalOrderShare, 0), 0.58, "总占比精确等于客群比例");
 
   // 大学A 权重 = 10000 × 1/2 = 5000；大学B = 5000 × 1/4 = 1250 → 组内 A=80%、B=20%
   assert.ok(Math.abs(studentAllocs[0].withinGroupShare - 0.8) < 0.01, `A 组内 80%，实际 ${studentAllocs[0].withinGroupShare}`);
@@ -112,11 +181,41 @@ test("allocateAudienceDestinations：无某类目的地时该类不分配", () =
   assert.equal(allocs[0].destination.kind, "residents");
 });
 
+test("allocateAudienceDestinations：四舍五入后仍精确守恒", () => {
+  const allocs = allocateAudienceDestinations(AUDIENCE, [
+    dest({ kind: "workers", name: "A" }),
+    dest({ kind: "workers", name: "B" }),
+    dest({ kind: "workers", name: "C" }),
+  ]);
+  assert.deepEqual(allocs.map((a) => Math.round(a.withinGroupShare * 100)), [33, 33, 34], "展示值四舍五入且余数归末项");
+  assert.equal(allocs.reduce((sum, a) => sum + a.withinGroupShare, 0), 1);
+  assert.equal(allocs.reduce((sum, a) => sum + a.totalOrderShare, 0), 0.08);
+});
+
+test("allocateAudienceDestinations：大量向上取整项不产生负数且精确守恒", () => {
+  const destinations = [
+    ...Array.from({ length: 51 }, (_, i) => dest({ kind: "residents", name: `大项${i}`, sizeMode: "exact", exactSize: 151 })),
+    ...Array.from({ length: 29 }, (_, i) => dest({ kind: "residents", name: `微小项${i}`, sizeMode: "exact", exactSize: 79 })),
+  ];
+  const allocs = allocateAudienceDestinations(AUDIENCE, destinations).filter((a) => a.destination.kind === "residents");
+  assert.ok(allocs.every((a) => a.withinGroupShare >= 0 && a.withinGroupShare <= 1));
+  assert.ok(allocs.every((a) => a.totalOrderShare >= 0 && a.totalOrderShare <= 1));
+  assert.equal(allocs.reduce((sum, a) => sum + a.withinGroupShare, 0), 1);
+  assert.equal(allocs.reduce((sum, a) => sum + a.totalOrderShare, 0), 0.3);
+});
+
+test("allocateAudienceDestinations：异常客群比例仍将每项限制在 0..1", () => {
+  const audience = { ...AUDIENCE, residents: 150 };
+  const allocs = allocateAudienceDestinations(audience, [dest({ kind: "residents" })]);
+  assert.equal(allocs[0].withinGroupShare, 1);
+  assert.equal(allocs[0].totalOrderShare, 1);
+});
+
 test("deriveDistanceMix：按目的地订单权重分配距离档", () => {
   const d1 = dest({ name: "近大学", kind: "students", routeDistanceKm: 0.8 }); // 0-1km
   const d2 = dest({ name: "中小区", kind: "residents", routeDistanceKm: 3.2 }); // 2.5-4km
   const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2]);
-  const mix = deriveDistanceMix(AUDIENCE, allocs, undefined);
+  const mix = deriveDistanceMix(AUDIENCE, allocs, CENTER, undefined);
 
   const total = mix.within1Km + mix.within2Km + mix.within2_5Km + mix.from2_5To4Km + mix.beyond4Km;
   assert.equal(total, 100, "距离分布合计 100");
@@ -131,7 +230,7 @@ test("deriveDistanceMix：other 客群回退已确认分布", () => {
   const fallback: DeliveryDistanceMix = {
     within1Km: 30, within2Km: 30, within2_5Km: 20, from2_5To4Km: 15, beyond4Km: 5, confirmed: true,
   };
-  const mix = deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, fallback);
+  const mix = deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, CENTER, fallback);
   const total = mix.within1Km + mix.within2Km + mix.within2_5Km + mix.from2_5To4Km + mix.beyond4Km;
   assert.equal(total, 100);
   // other 15% 按回退分布分配：within2Km 应包含 15%×30% = 4.5（约 5）
@@ -141,16 +240,162 @@ test("deriveDistanceMix：other 客群回退已确认分布", () => {
 test("deriveDistanceMix：other 无确认分布时归基础档", () => {
   const d1 = dest({ name: "大学", kind: "students", routeDistanceKm: 1 });
   const allocs = allocateAudienceDestinations(AUDIENCE_WITH_OTHER, [d1]);
-  const mix = deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, undefined);
+  const mix = deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, CENTER, undefined);
   assert.ok(mix.within2_5Km >= 15, `基础档应含 other 15%，实际 ${mix.within2_5Km}`);
 });
 
-test("deriveDistanceMix：路线失败目的地回退基础档", () => {
+test("deriveDistanceMix：路线失败目的地按直线×1.25入档", () => {
   const d1 = dest({ name: "大学", kind: "students", routeDistanceKm: 1, routeStatus: "ready" });
-  const d2 = dest({ name: "失败小区", kind: "residents", routeStatus: "failed" });
-  const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2]);
-  const mix = deriveDistanceMix(AUDIENCE, allocs, undefined);
-  assert.ok(mix.within2_5Km > 0, "失败目的地归基础档");
+  const d2 = dest({ name: "失败小区", kind: "residents", lng: 120.51, lat: 30.01, routeStatus: "failed" });
+  const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2], CENTER);
+  const mix = deriveDistanceMix(AUDIENCE, allocs, CENTER, undefined);
+  assert.ok(mix.within2Km > 0, "约 1.8km 的直线估算应进入 1-2km 档");
+  assert.equal(mix.within2_5Km, 0);
+});
+
+test("extractRoutePath：按高德 Riding rides 路径提取 LngLat 和普通坐标点", () => {
+  const points = Array.from({ length: 150 }, (_, i) => `${120 + i / 1000},${30 + i / 1000}`);
+  const route = {
+    rides: [
+      { path: [{ getLng: () => 120, getLat: () => 30 }, { getLng: () => 120, getLat: () => 30 }, ...points.slice(1, 80)] },
+      { path: [{ lng: 120.079, lat: 30.079 }, ...points.slice(80)] },
+    ],
+  };
+  const path = extractRoutePath(route);
+  assert.equal(path.length, 100);
+  assert.deepEqual(path[0], { lng: 120, lat: 30 });
+  assert.deepEqual(path.at(-1), { lng: 120.149, lat: 30.149 });
+  assert.ok(path.every((p, i) => i === 0 || p.lng !== path[i - 1].lng || p.lat !== path[i - 1].lat));
+});
+
+test("extractRoutePath：兼容少量 steps 结构", () => {
+  assert.deepEqual(extractRoutePath({ steps: [{ path: [[120.5, 30]] }] }), [{ lng: 120.5, lat: 30 }]);
+});
+
+test("createDeliveryAnalysisSignature：地址坐标或半径变化会改变签名", () => {
+  const destinations = [dest({ id: "fixed", name: "阳光小区" })];
+  const location = { id: "loc", name: "城南店", address: "解放路 1 号", lng: 120.5, lat: 30 };
+  const base = createDeliveryAnalysisSignature(location, 4, destinations, AUDIENCE);
+  assert.equal(base, createDeliveryAnalysisSignature(location, 4, destinations, AUDIENCE));
+  assert.notEqual(base, createDeliveryAnalysisSignature({ ...location, id: "loc-2" }, 4, destinations, AUDIENCE));
+  assert.notEqual(base, createDeliveryAnalysisSignature({ ...location, lng: 120.6 }, 4, destinations, AUDIENCE));
+  assert.notEqual(base, createDeliveryAnalysisSignature({ ...location, name: "城南新店" }, 4, destinations, AUDIENCE));
+  assert.notEqual(base, createDeliveryAnalysisSignature({ ...location, address: "解放路 2 号" }, 4, destinations, AUDIENCE));
+  assert.notEqual(base, createDeliveryAnalysisSignature(location, 5, destinations, AUDIENCE));
+  for (const key of ["students", "residents", "workers", "shoppers", "other", "confirmed"] as const) {
+    assert.notEqual(base, createDeliveryAnalysisSignature(location, 4, destinations, {
+      ...AUDIENCE,
+      [key]: key === "confirmed" ? false : AUDIENCE[key] + 1,
+    }), `客群 ${key} 变化必须使分析失效`);
+  }
+});
+
+test("invalidateDeliveryModel：清除持久化旧需求与已确认距离分布", () => {
+  const store = createEmptyStore("旧分析");
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
+  store.platformRules.deliveryDistanceMix = {
+    within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
+  };
+
+  const invalidated = invalidateDeliveryModel(store);
+  assert.equal(invalidated.deliveryDemand, undefined);
+  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
+  assert.equal(invalidateDeliveryModel(invalidated), invalidated, "无旧分析时保持对象身份，避免 effect 循环");
+});
+
+test("currentDeliveryDistanceMix：仅消费绑定当前选址 demand 的 mix", () => {
+  const store = createEmptyStore("配送距离");
+  store.locations = [{
+    id: "current", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
+    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+      annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
+      agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
+      gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+    },
+  }];
+  const mix: DeliveryDistanceMix = {
+    within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 100, beyond4Km: 0, confirmed: true,
+  };
+  store.platformRules.deliveryDistanceMix = mix;
+
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
+  assert.equal(currentDeliveryDistanceMix(store), undefined);
+  store.deliveryDemand.locationId = "current";
+  assert.equal(currentDeliveryDistanceMix(store), mix);
+  delete store.deliveryDemand;
+  assert.equal(currentDeliveryDistanceMix(store), undefined);
+});
+
+test("invalidateMismatchedDeliveryModel：首次加载明确错配时清除 demand 和 mix", () => {
+  const store = createEmptyStore("首次加载");
+  store.locations = [{
+    id: "current", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
+    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+      annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
+      agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
+      gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+    },
+  }];
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
+  store.platformRules.deliveryDistanceMix = {
+    within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
+  };
+  const invalidated = invalidateMismatchedDeliveryModel(store);
+  assert.equal(invalidated.deliveryDemand, undefined);
+  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
+  assert.equal(invalidateMismatchedDeliveryModel(invalidated), invalidated, "清理后保持身份，避免 effect 循环");
+});
+
+test("invalidateMismatchedDeliveryModel：首次加载清除无 demand 的孤立 mix", () => {
+  const store = createEmptyStore("孤立距离分布");
+  store.platformRules.deliveryDistanceMix = {
+    within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
+  };
+
+  const invalidated = invalidateMismatchedDeliveryModel(store);
+  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
+  assert.equal(invalidateMismatchedDeliveryModel(invalidated), invalidated, "清理后保持身份，避免 effect 循环");
+});
+
+test("invalidateChangedDeliveryModel：选址事实或客群变化清除旧模型", () => {
+  const previous = createEmptyStore("输入变化");
+  previous.locations = [{
+    id: "loc", name: "旧名", address: "旧址", lng: 120, lat: 30, deliveryRadius: 4,
+    poi: [], competitors: "", selected: true, competitorList: [], costs: previous.locations[0]?.costs ?? {
+      annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
+      agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
+      gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+    },
+  }];
+  previous.deliveryDemand = { locationId: "loc", radiusKm: 4, destinations: [], preferencesConfirmed: false };
+  previous.platformRules.deliveryDistanceMix = {
+    within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
+  };
+
+  for (const next of [
+    { ...previous, locations: previous.locations.map((location) => ({ ...location, name: "新名" })) },
+    { ...previous, locations: previous.locations.map((location) => ({ ...location, address: "新址" })) },
+    { ...previous, locations: previous.locations.map((location) => ({ ...location, id: "new-loc" })) },
+    { ...previous, locations: previous.locations.map((location) => ({ ...location, lng: 121 })) },
+    { ...previous, locations: previous.locations.map((location) => ({ ...location, lat: 31 })) },
+    { ...previous, profile: { ...previous.profile, audience: { ...previous.profile.audience!, students: 1 } } },
+  ]) {
+    assert.equal(invalidateChangedDeliveryModel(previous, next).deliveryDemand, undefined);
+  }
+  assert.equal(invalidateChangedDeliveryModel(previous, { ...previous, profile: { ...previous.profile, name: "无关变化" } }).deliveryDemand, previous.deliveryDemand);
+});
+
+test("manualDestinationLocation：手动目的地使用店铺坐标且标记基础回退", () => {
+  assert.deepEqual(manualDestinationLocation(CENTER), {
+    lng: CENTER.lng,
+    lat: CENTER.lat,
+    routeDistanceSource: "base-fallback",
+  });
+});
+
+test("isCurrentGeneration：旧异步请求不能写入新一代状态", () => {
+  assert.equal(isCurrentGeneration(3, 3), true);
+  assert.equal(isCurrentGeneration(2, 3), false);
 });
 
 test("demandCoverage：高/中/低可信度", () => {
@@ -200,6 +445,11 @@ test("classifyDemandPoi：住宅/公寓归居民，普通公寓不算学生", ()
   assert.equal(classifyDemandPoi("阳光小区", "商务住宅;住宅区;住宅小区"), "residents");
   assert.equal(classifyDemandPoi("某某青年公寓", "商务住宅;住宅区;住宅小区"), "residents", "普通公寓归居民");
   assert.equal(classifyDemandPoi("学生公寓", "商务住宅;住宅区;宿舍"), "students", "学生公寓归大学生");
+  assert.equal(classifyDemandPoi("碧桂园", "商务住宅;住宅区;住宅小区"), "residents");
+  assert.equal(classifyDemandPoi("绿城桂花园", "商务住宅;住宅小区"), "residents");
+  assert.equal(classifyDemandPoi("幸福家园", ""), "residents");
+  assert.equal(classifyDemandPoi("万科城", ""), "residents");
+  assert.equal(classifyDemandPoi("太阳城", ""), null, "不得把所有以城结尾名称泛化为住宅");
 });
 
 test("classifyDemandPoi：医院/诊所默认排除", () => {
@@ -211,6 +461,7 @@ test("classifyDemandPoi：写字楼/商场归对应类型", () => {
   assert.equal(classifyDemandPoi("某某写字楼", "商务住宅;写字楼"), "workers");
   assert.equal(classifyDemandPoi("某某产业园", "商务住宅;产业园区;产业园区"), "workers");
   assert.equal(classifyDemandPoi("万达广场", "购物服务;商场;购物中心"), "shoppers");
+  assert.equal(classifyDemandPoi("某某产业园", "商务住宅;住宅区;住宅小区;产业园区"), "workers", "办公/产业园优先于泛住宅");
 });
 
 // ── 路线失败距离修正 ──

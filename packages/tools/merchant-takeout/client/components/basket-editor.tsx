@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
-import type { BasketItem, PlatformRules, StoreActivities, StoreBasket, StoreMaterial, StoreProduct } from "../../lib/types";
+import type { BasketItem, MerchantStore, StoreBasket } from "../../lib/types";
 import { calculateBasket } from "../../lib/calculate";
 import { hasCompleteMenu } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
@@ -16,11 +16,7 @@ const uid = () =>
 const fmt = formatMoney;
 
 interface BasketEditorProps {
-  baskets: StoreBasket[];
-  products: StoreProduct[];
-  materials: StoreMaterial[];
-  platformRules: PlatformRules;
-  activities: StoreActivities;
+  store: MerchantStore;
   onChange: (baskets: StoreBasket[]) => void;
 }
 
@@ -40,7 +36,8 @@ interface BasketSummary {
 const emptyBasket = (): StoreBasket => ({ id: uid(), name: "", items: [], orderShare: 0 });
 
 /** 典型购物篮：一单买了哪些菜单商品；成本与实付直接复用 calculateBasket（单一真源） */
-export default function BasketEditor({ baskets, products, materials, platformRules, activities, onChange }: BasketEditorProps) {
+export default function BasketEditor({ store, onChange }: BasketEditorProps) {
+  const { baskets, products, materials, activities } = store;
   const [calcError, setCalcError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -77,7 +74,7 @@ export default function BasketEditor({ baskets, products, materials, platformRul
 
   const summary = (b: StoreBasket): { r: BasketSummary | null; error: string | null } => {
     try {
-      const res = calculateBasket(b, products, materials, platformRules, activities);
+      const res = calculateBasket(b, products, materials, store, activities);
       return {
         r: {
           grossProduct: res.grossProduct,

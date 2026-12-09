@@ -142,7 +142,7 @@ export function buildBasketWaterfall(store: MerchantStore, basketId: string): Wa
   const basket = store.baskets.find((b) => b.id === basketId);
   if (!basket) return [];
   if (!hasCompleteMenu(store)) return [];
-  const r = calculateBasket(basket, store.products, store.materials, store.platformRules, store.activities);
+  const r = calculateBasket(basket, store.products, store.materials, store, store.activities);
   const merchantDelivery = r.merchantDeliveryCost;
 
   const income = [

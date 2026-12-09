@@ -73,6 +73,14 @@ export function isMixComplete(mix: AudienceMix): boolean {
   return Math.abs(sum - 100) < 1e-9;
 }
 
+export function canConfirmAudience(mix: AudienceMix): boolean {
+  return isMixComplete(mix);
+}
+
+export function normalizeAudience(mix: AudienceMix): AudienceMix {
+  return canConfirmAudience(mix) ? mix : { ...mix, confirmed: false };
+}
+
 export interface AudienceInference {
   audience: AudienceMix;
   basis: string[];

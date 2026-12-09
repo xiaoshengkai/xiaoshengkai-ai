@@ -7,6 +7,7 @@ import {
   pickPrimary,
   mergeConflicts,
   applyReferencesToRules,
+  referencesToRulesPatch,
   type RuleReference,
 } from "../merchant-takeout/lib/rule-search";
 
@@ -134,4 +135,19 @@ test("applyReferencesToRules: 全 null 引用时字段保持原值、source 不�
   const out = applyReferencesToRules([ref({ field: "commissionRate", value: null })], current);
   assert.equal(out.commissionRate, 0.3);
   assert.deepEqual(out.source, {});
+});
+
+test("referencesToRulesPatch: 只返回实际命中字段", () => {
+  const current: PlatformRules = {
+    platform: "taobao-flash", fixedServiceFee: 9,
+    commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
+    discountBeforeCommission: false, confirmed: true, source: {},
+  };
+  const patch = referencesToRulesPatch([
+    ref({ field: "commissionRate", value: 5, unit: "%", sourceUrl: "https://taobao.com/rate", official: true }),
+  ], current);
+
+  assert.equal(patch.commissionRate, 0.05);
+  assert.equal("fixedServiceFee" in patch, false);
+  assert.equal(patch.confirmed, false);
 });

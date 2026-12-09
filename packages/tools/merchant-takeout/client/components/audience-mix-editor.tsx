@@ -2,7 +2,7 @@
 
 import { AlertTriangle, CheckCircle2, Sparkles } from "lucide-react";
 import type { MerchantStore, StoreProfile, AudienceBucket } from "../../lib/types";
-import { inferAudienceMix } from "../../lib/audience";
+import { canConfirmAudience, inferAudienceMix, normalizeAudience } from "../../lib/audience";
 import NumberField from "./number-field";
 
 const BUCKETS: { key: AudienceBucket; label: string }[] = [
@@ -27,16 +27,16 @@ export default function AudienceMixEditor({
   };
 
   const total = BUCKETS.reduce((s, b) => s + (audience[b.key] || 0), 0);
-  const complete = Math.abs(total - 100) < 1e-9;
+  const complete = canConfirmAudience(audience);
 
   const setBucket = (key: AudienceBucket, value: number) => {
-    onChange({ ...store.profile, audience: { ...audience, [key]: value, confirmed: false } });
+    onChange({ ...store.profile, audience: normalizeAudience({ ...audience, [key]: value }) });
   };
   const applyInfer = () => {
     onChange({ ...store.profile, audience: { ...inferred.audience, confirmed: false } });
   };
   const toggleConfirmed = () => {
-    onChange({ ...store.profile, audience: { ...audience, confirmed: !audience.confirmed } });
+    onChange({ ...store.profile, audience: normalizeAudience({ ...audience, confirmed: !audience.confirmed }) });
   };
 
   return (
@@ -76,7 +76,7 @@ export default function AudienceMixEditor({
       </div>
 
       <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
-        <input type="checkbox" checked={audience.confirmed} onChange={toggleConfirmed} className="accent-foreground" />
+        <input type="checkbox" checked={audience.confirmed} disabled={!complete} onChange={toggleConfirmed} className="accent-foreground disabled:cursor-not-allowed" />
         我已结合实际情况确认客群构成
       </label>
 

@@ -21,7 +21,7 @@ function makeStore(): MerchantStore {
         { id: "c2", name: "竞店B", distance: 1, category: "奶茶", monthlyOrders: 1200, avgTicket: 22, rating: 4.6, activities: "", hours: "", note: "" },
         { id: "c3", name: "竞店C", distance: 1, category: "奶茶", monthlyOrders: 800, avgTicket: 18, rating: 4.4, activities: "", hours: "", note: "" },
       ], selected: true,
-      costs: { annualRent: 0, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 40, floor: "", pickupConvenience: "", conditions: "" },
+      costs: { annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 40, floor: "", pickupConvenience: "", conditions: "" },
     },
   ];
   return store;
@@ -85,7 +85,7 @@ test("applyAnnualForecast 写 12 个月到 store.sales 并标 appliedAt", () => 
   const store = makeStore();
   const det = buildAnnualMonths(store, config());
   const forecast = {
-    id: "f1", createdAt: Date.now(), config: config(),
+    id: "f1", createdAt: Date.now(), sourceUpdatedAt: store.updatedAt, config: config(),
     months: det, confidence: "medium" as const, basis: [], sources: [], assumptions: [], missing: [],
   };
   const applied = applyAnnualForecast(store, forecast);
@@ -94,9 +94,26 @@ test("applyAnnualForecast 写 12 个月到 store.sales 并标 appliedAt", () => 
   assert.ok(applied.annualForecast?.appliedAt);
 });
 
+test("applyAnnualForecast 拒绝重复月份、非有限负数和倒置区间", () => {
+  const store = makeStore();
+  const months = buildAnnualMonths(store, config());
+  const forecast = {
+    id: "f1", createdAt: Date.now(), sourceUpdatedAt: store.updatedAt, config: config(), months,
+    confidence: "medium" as const, basis: [], sources: [], assumptions: [], missing: [],
+  };
+
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, months: months.map((m) => ({ ...m, monthIndex: 1 })) }));
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, months: months.map((m, i) => i === 0 ? { ...m, baseline: -1 } : m) }));
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, months: months.map((m, i) => i === 0 ? { ...m, baseline: Number.POSITIVE_INFINITY } : m) }));
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, months: months.map((m, i) => i === 0 ? { ...m, conservative: m.optimistic + 1 } : m) }));
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, months: months.map((m, i) => ({ ...m, monthIndex: (i === 0 ? 2 : i === 1 ? 1 : i + 1) as typeof m.monthIndex })) }));
+  assert.throws(() => applyAnnualForecast(store, { ...forecast, config: { ...forecast.config, businessHours: ["breakfast" as never] } }));
+});
+
 test("predictAnnualForecast 无模型时回退确定性 12 个月", async () => {
   const store = makeStore();
   const f = await predictAnnualForecast(store, config());
   assert.equal(f.months.length, 12);
+  assert.equal(f.sourceUpdatedAt, store.updatedAt);
   assert.ok(f.assumptions.some((a) => a.includes("确定性")));
 });

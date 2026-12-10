@@ -36,6 +36,7 @@ interface LevelPageProps {
   saveError: string | null;
   onRetrySave: () => void;
   onFlushSave?:()=>Promise<MerchantStore|undefined>;
+  onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
   onBack: () => void;
   onComplete: (baseline: MerchantStore) => void;
 }
@@ -44,13 +45,14 @@ function LevelBody({
   store,
   level,
   onChange,
-  saveStatus,saveError,onRetrySave,onFlushSave,
+  saveStatus,saveError,onRetrySave,onFlushSave,onForecastApplied,
 }: {
   store: MerchantStore;
   level: MerchantLevelId;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
   saveStatus?:SaveStatus;saveError?:string|null;onRetrySave?:()=>void;
   onFlushSave?:()=>Promise<MerchantStore|undefined>;
+  onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
@@ -129,7 +131,7 @@ function LevelBody({
         <div className="space-y-4">
           <AudienceMixEditor store={store} onChange={(profile) => set({ profile })} />
           <BasketPrefMatrix store={store} onChange={onChange} />
-          <AnnualForecastPanel store={store} onUpdate={onChange} onFlushSave={onFlushSave} />
+          <AnnualForecastPanel store={store} onUpdate={onChange} onFlushSave={onFlushSave} onForecastApplied={onForecastApplied} />
           <DemandSupportPanel store={store} />
           <RiskTaxEditor
             loss={store.loss}
@@ -149,6 +151,7 @@ export default function LevelPage({
   saveError,
   onRetrySave,
   onFlushSave,
+  onForecastApplied,
   onBack,
   onComplete,
 }: LevelPageProps) {
@@ -238,7 +241,7 @@ export default function LevelPage({
 
       {/* 关卡表单 */}
       <ReferenceProvider store={store} updateStore={onChange}>
-        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onFlushSave={onFlushSave} />
+        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onFlushSave={onFlushSave} onForecastApplied={onForecastApplied} />
       </ReferenceProvider>
     </div>
   );

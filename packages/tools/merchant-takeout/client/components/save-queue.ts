@@ -1,6 +1,7 @@
 import type { MerchantStore } from "../../lib/types";
 
 export function reconcileSavedStore(current: MerchantStore, requested: MerchantStore, saved: MerchantStore): MerchantStore {
+  if (saved.updatedAt < current.updatedAt) return current;
   return current === requested ? saved : { ...current, updatedAt: saved.updatedAt };
 }
 

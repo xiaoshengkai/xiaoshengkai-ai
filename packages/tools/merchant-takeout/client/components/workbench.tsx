@@ -61,7 +61,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
     }
     return data.store as MerchantStore;
   };
-  const { status, saveNow, error } = useAutoSave(store, save, {
+  const { status, saveNow, acceptForecast, error } = useAutoSave(store, save, {
     onSaved: (saved, requested) => setStore((current) => reconcileSavedStore(current, requested, saved)),
   });
 
@@ -124,6 +124,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
             saveError={error}
             onRetrySave={() => void saveNow()}
             onFlushSave={()=>saveNow()}
+            onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
             onBack={closeDrawer}
             onComplete={(baseline) => void completeLevel(view.level, baseline)}
           />
@@ -203,6 +204,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
           saveError={error}
           onRetrySave={() => void saveNow()}
           onFlushSave={()=>saveNow()}
+          onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
           onBack={() => go("")}
           onComplete={(baseline) => void completeLevel(view.level, baseline)}
         />

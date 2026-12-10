@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MerchantStore } from "../../lib/types";
 import { createSaveQueue, flushWithDirty } from "./save-queue";
-import { isMerchantAuthError } from "../../lib/client-state";
+import { isMerchantAuthError, mergeAppliedForecast } from "../../lib/client-state";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -17,7 +17,7 @@ export function useAutoSave(
   value: MerchantStore,
   save: (store: MerchantStore) => Promise<MerchantStore>,
   opts?: { delayMs?: number; onSaved?: (store: MerchantStore, requested: MerchantStore) => void },
-): { status: SaveStatus; saveNow: (store?: MerchantStore) => Promise<MerchantStore | undefined>; error: string | null } {
+): { status: SaveStatus; saveNow: (store?: MerchantStore) => Promise<MerchantStore | undefined>; acceptForecast: (saved: MerchantStore, requested: MerchantStore) => MerchantStore; error: string | null } {
   const delayMs = opts?.delayMs ?? 800;
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +63,18 @@ export function useAutoSave(
     return doSave(store ?? valueRef.current);
   }, [doSave]);
 
+  const acceptForecast = useCallback((saved: MerchantStore, requested: MerchantStore) => {
+    const next = mergeAppliedForecast(valueRef.current, requested, saved);
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    valueRef.current = next;
+    // 完整响应被采用时是已保存基准；请求期间的新编辑仍由原串行队列补存。
+    acknowledgedRef.current = next === saved ? next : null;
+    dirtyRef.current = next !== saved;
+    setStatus(next === saved ? "saved" : "dirty");
+    setError(null);
+    return next;
+  }, []);
+
   useEffect(() => {
     valueRef.current = value;
     if (value === acknowledgedRef.current) {
@@ -94,5 +106,5 @@ export function useAutoSave(
     };
   }, []);
 
-  return { status, saveNow, error };
+  return { status, saveNow, acceptForecast, error };
 }

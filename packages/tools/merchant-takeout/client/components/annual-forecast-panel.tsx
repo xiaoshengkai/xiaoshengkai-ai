@@ -10,7 +10,6 @@ import AnnualForecastChart from "./charts/annual-forecast-chart";
 import ForecastEvidencePanel from './forecast-evidence-panel';
 import { createForecastConfigKey, isCurrentRequest, mergeAppliedForecast } from "../../lib/client-state";
 import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "../../lib/forecast-evidence";
-import { buildPhases, calculateSimulation } from "../../lib/calculate";
 import { forecastEvidenceKey, isForecastStale, buildScenarioStore } from "../../lib/forecast-utils";
 
 const HOURS: { key: BusinessHour; label: string }[] = [
@@ -23,10 +22,12 @@ export default function AnnualForecastPanel({
   store,
   onUpdate,
   onFlushSave,
+  onForecastApplied,
 }: {
   store: MerchantStore;
   onUpdate: Dispatch<SetStateAction<MerchantStore>>;
   onFlushSave?:()=>Promise<MerchantStore|undefined>;
+  onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
 }) {
   const api = useMerchantApi();
   const [predicting, setPredicting] = useState(false);
@@ -38,7 +39,6 @@ export default function AnnualForecastPanel({
   const audience = store.profile.audience;
   const audienceReady = !!audience?.confirmed;
   const evidence = comparableEvidence(store);
-  const simulation = calculateSimulation(store, buildPhases(store));
   const assumptions = store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS;
   const configReady = openMonth.trim() !== "" && audienceReady && businessHours.length > 0;
   const configKey = createForecastConfigKey(openMonth, audience, businessHours) + forecastEvidenceKey(store);
@@ -111,7 +111,8 @@ export default function AnnualForecastPanel({
         toast.error(data.error || "采用失败，请稍后重试");
         return;
       }
-      onUpdate((current) => mergeAppliedForecast(current, requested, data.store));
+      if(onForecastApplied) onForecastApplied(data.store,requested);
+      else onUpdate((current) => mergeAppliedForecast(current, requested, data.store));
       toast("已采用年度预测，写入经营沙盘");
     } catch (e) {
       const message = merchantErrorMessage(e, "采用失败，请稍后重试");
@@ -122,7 +123,6 @@ export default function AnnualForecastPanel({
   };
 
   const totalBaseline = forecast ? forecast.months.reduce((s, m) => s + m.baseline, 0) : 0;
-  const totalBudget = forecast ? forecast.months.reduce((s, m) => s + m.promotionBudget, 0) : 0;
 
   return (
     <div className="space-y-4">
@@ -133,8 +133,7 @@ export default function AnnualForecastPanel({
         {evidence.basis.map(x=><p key={x}>{x}</p>)}
         {evidence.excluded.map(x=><p key={x} className="text-orange">未用作锚点：{x}</p>)}
         {evidence.warnings.map(x=><p key={x} className="text-muted-foreground">{x}</p>)}
-        <p>开业现金需求 ¥{simulation.openingCapital.openingCashRequirement.toFixed(0)} · 开业后现金余额 ¥{simulation.openingCapital.cashAfterOpening.toFixed(0)}</p>
-        <p>当前配置保本月单量：{simulation.months[0]?.result.breakevenOrders?.toFixed(0) ?? '无法保本'}。无样本时请先看保本及手填销量情景，不生成默认销量。</p>
+        <p>无可比样本时不生成默认销量。利润、资金与保本分析请前往经营结算。</p>
       </section>
       <section className="brutal p-3 text-xs space-y-2">
         <h4 className="font-bold">可调整情景假设（不是 AI 已验证的数据）</h4>
@@ -197,7 +196,7 @@ export default function AnnualForecastPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-bold text-foreground">年度预测结果</div>
             <span className="text-xs font-mono text-muted-foreground">
-              全年基准 {totalBaseline.toLocaleString("zh-CN")} 单 · 推广 {totalBudget.toLocaleString("zh-CN")} 元
+              全年基准 {totalBaseline.toLocaleString("zh-CN")} 单
             </span>
           </div>
 
@@ -205,13 +204,14 @@ export default function AnnualForecastPanel({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">{(['conservative','baseline','optimistic'] as const).map((scenario,i)=>{
             const base={...store,annualForecast:{...forecast,appliedAt:0,score:forecast.score??null,suggestions:forecast.suggestions??null}};
             const scenarioStore=buildScenarioStore(base,scenario);
-            const sim=calculateSimulation(scenarioStore,buildPhases(scenarioStore));
-            const profit=sim.months.reduce((n,m)=>n+m.result.netProfit,0);
+            const monthly=scenarioStore.sales.map(s=>({month:s.calendarMonth??`第${s.monthIndex}月`,orders:s.naturalOrders+s.promotionOrders}));
+            const total=monthly.reduce((n,m)=>n+m.orders,0);
+            const sorted=[...monthly].sort((a,b)=>a.orders-b.orders);
+            const days=monthly.reduce((n,m)=>n+(/^[0-9]{4}-[0-9]{2}$/.test(m.month)?new Date(Number(m.month.slice(0,4)),Number(m.month.slice(5)),0).getDate():30),0);
             return <div key={scenario} className={`min-w-0 rounded-xl border p-4 sm:p-5 space-y-4 ${scenario==='baseline'?'border-primary bg-primary/5 ring-1 ring-primary/20':'border-border bg-card'}`}>
               <div className="flex justify-between items-center gap-2"><strong className="text-sm">{['保守','基准','较好'][i]}情景</strong>{scenario==='baseline'&&<span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">主要参考</span>}</div>
-              <div><p className="text-[11px] text-muted-foreground mb-1">全年税后利润</p><p className={`text-2xl sm:text-3xl font-bold tracking-tight tabular-nums break-words ${profit<0?'text-orange':'text-foreground'}`}>¥{Math.round(profit).toLocaleString('zh-CN')}</p></div>
-              <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3"><span className="text-muted-foreground">现金回本</span><strong className="text-base">{sim.cashRecoveryMonths ? `${sim.cashRecoveryMonths}个月`:'首年未回收'}</strong></div>
-              <dl className="space-y-1.5 text-muted-foreground"><div className="flex justify-between gap-2"><dt>全年订单</dt><dd className="tabular-nums text-foreground">{Math.round(sim.months.reduce((n,m)=>n+m.result.totalOrders,0)).toLocaleString('zh-CN')} 单</dd></div><div className="flex justify-between gap-2"><dt>现金最低点</dt><dd className={`tabular-nums ${sim.minCash<0?'text-orange':'text-foreground'}`}>¥{Math.round(sim.minCash).toLocaleString('zh-CN')}</dd></div></dl>
+              <div><p className="text-[11px] text-muted-foreground mb-1">全年预计订单</p><p className="text-3xl font-bold tabular-nums">{Math.round(total).toLocaleString('zh-CN')}<span className="text-xs font-normal ml-1">单</span></p></div>
+              <dl className="border-t border-border pt-3 space-y-2 text-muted-foreground"><div className="flex justify-between"><dt>日均（自然日）</dt><dd className="text-foreground tabular-nums">{(total/(days||365)).toFixed(1)} 单</dd></div><div className="flex justify-between gap-2"><dt>峰值月</dt><dd className="text-foreground">{sorted.at(-1)?.month} · {Math.round(sorted.at(-1)?.orders??0)} 单</dd></div><div className="flex justify-between gap-2"><dt>低谷月</dt><dd className="text-foreground">{sorted[0]?.month} · {Math.round(sorted[0]?.orders??0)} 单</dd></div></dl>
             </div>;
           })}</div>
           <ForecastEvidencePanel evidence={forecast} />

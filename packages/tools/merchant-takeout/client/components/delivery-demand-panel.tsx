@@ -97,6 +97,11 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
   const [amapQueue] = useState(createAmapRequestQueue);
   const operationController = useRef<AbortController | null>(null);
   const [confirmationRequested,setConfirmationRequested]=useState(false);
+  useEffect(()=>{
+    if(!searching&&!routing&&demand?.distanceMix.confirmed){
+      setDerivedMix(demand.distanceMix);setPhase('done');
+    }
+  },[demand?.distanceMix,searching,routing]);
   const [poiPage,setPoiPage]=useState(1);
   useEffect(()=>{
     if(!confirmationRequested)return;

@@ -96,7 +96,9 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
             zIndex: 10000,
           });
           storeMarker.setMap(map);
-          const storeInfo=new AMap.InfoWindow({content:document.createTextNode(`我的店铺：${store.profile.name}`),offset:new AMap.Pixel(0,-26)});
+          const storeLabel=document.createElement('div');
+          storeLabel.textContent=`我的店铺：${store.profile.name}`;
+          const storeInfo=new AMap.InfoWindow({content:storeLabel,offset:new AMap.Pixel(0,-26)});
           listen(storeMarker,'click',()=>storeInfo.open(map,[location.lng,location.lat]));
           listen(storeMarker,'mouseover',()=>storeInfo.open(map,[location.lng,location.lat]));
           overlays.push(storeMarker);

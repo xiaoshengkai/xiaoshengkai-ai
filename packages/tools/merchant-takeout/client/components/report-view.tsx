@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import type { AiReport, MerchantStore, ReportStatus, ReportDimension, StoredAiReport } from "../../lib/types";
 import { buildDecisionDashboard, buildAnnualPLSummary, type DashboardMetric, type DashboardDimension, type AnnualPLSummary } from "../../lib/report-dashboard";
@@ -215,6 +215,10 @@ export default function ReportView({
   const [stale, setStale] = useState(false);
   const [resp, setResp] = useState<Resp | null>(null);
   const api = useMerchantApi();
+  const inputKey=JSON.stringify([store.profile,store.locations,store.costs,store.staffing,store.materials,store.products,store.baskets,store.platformRules,store.deliveryDemand,store.activities,store.loss,store.tax,store.sales,store.annualForecast]);
+  const inputRef=useRef(inputKey);inputRef.current=inputKey;
+  const reportKey=useRef(inputKey);
+  useEffect(()=>{if(stored&&reportKey.current!==inputKey)setStale(true);},[inputKey,stored]);
 
   const dashboard = useMemo(() => buildDecisionDashboard(store), [store]);
   const annualPL = useMemo(() => buildAnnualPLSummary(store), [store]);
@@ -239,6 +243,7 @@ export default function ReportView({
   }, [store.id]);
 
   const generate = async () => {
+    const requestedKey=inputRef.current;
     setLoading(true);
     setResp(null);
     try {
@@ -254,7 +259,8 @@ export default function ReportView({
         setResp({ kind: "missing", missing: data.missing ?? [] });
       } else if (data.report) {
         setStored(data.report as StoredAiReport);
-        setStale(false);
+        reportKey.current=requestedKey;
+        setStale(requestedKey!==inputRef.current);
       } else {
         setResp({ kind: "error", message: data?.error || "AI 报告生成失败，请稍后重试" });
       }

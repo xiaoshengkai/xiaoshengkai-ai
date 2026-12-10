@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useState, useRef, type Dispatch, type SetStateAction } from "react";
 import { Sparkles, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { BASE } from "../../../client/base";
@@ -45,6 +45,8 @@ function basketSummary(store: MerchantStore, basketId: string): string {
  * AI 只给建议；用户逐列调整至 100% 后确认，参与利润分布计算。
  */
 export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixProps) {
+  const signature=JSON.stringify([store.id,store.locations.find(l=>l.selected)?.id,store.baskets,store.products,store.deliveryDemand?.subjects]);
+  const signatureRef=useRef(signature);signatureRef.current=signature;
   const demand = currentDeliveryDemand(store);
   const api = useMerchantApi();
   const prefs: AudienceBasketPreferences | null = demand?.basketPreferences ?? null;
@@ -52,6 +54,7 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
   const prefsConfirmed = demand?.preferencesConfirmed ?? false;
 
   const fetchPrefs = useCallback(async () => {
+    const requested=signatureRef.current;
     setPrefsLoading(true);
     try {
       const res = await api(`${BASE}/api/tools/merchant-takeout/basket-preference`, {
@@ -60,6 +63,7 @@ export default function BasketPrefMatrix({ store, onChange }: BasketPrefMatrixPr
         body: JSON.stringify({ storeId: store.id }),
       });
       const data = await res.json();
+      if(requested!==signatureRef.current){toast('菜单或主体已变化，请重新获取偏好建议');return;}
       if (!res.ok || !data.ok) throw new Error(data.error || "获取失败");
       if (data.preferences && Object.keys(data.preferences).length > 0) {
         onChange((current) => patchBasketPreferences(current, data.preferences, false));

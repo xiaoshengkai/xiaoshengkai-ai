@@ -1,17 +1,139 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import React from "react";
+import DeliveryMap from "../merchant-takeout/client/components/delivery-map";
+import { createEmptyStore } from "../merchant-takeout/lib/defaults";
+import * as deliveryMap from "../merchant-takeout/lib/delivery-map";
 import type { DemandDestination } from "../merchant-takeout/lib/types";
-import type { DestinationAllocation } from "../merchant-takeout/lib/delivery-demand";
+import { allocateAudienceDestinations, type DestinationAllocation } from "../merchant-takeout/lib/delivery-demand";
 import {
   buildDeliveryMapRoutes,
   buildMapSignature,
   createReplacingTimer,
   buildDeliveryStaticRows,
   deliveryAnimationCounts,
-  DELIVERY_ANIMATION_LIMIT,
 } from "../merchant-takeout/lib/delivery-map";
 
 const origin = { lng: 120.5, lat: 30 };
+
+test("真实组件容器明确百分比尺寸，重试先切 loading 再挂载", () => {
+  const store = createEmptyStore("地图");
+  store.locations = [{ id: "loc", name: "店铺", selected: true, ...origin }] as typeof store.locations;
+  store.profile.audience = { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true };
+  store.deliveryDemand = { locationId: "loc", destinations: [allocation({}).destination] } as typeof store.deliveryDemand;
+  const internals = (React as any).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const previous = internals.H;
+  internals.H = {
+    useState: (initial: unknown) => [initial, () => {}],
+    useRef: () => ({ current: null }),
+    useMemo: (fn: () => unknown) => fn(),
+    useEffect: () => {},
+  };
+  try {
+    const tree = DeliveryMap({ store });
+    const nodes = (node: any): any[] => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" ? [node, ...nodes(node.props?.children)] : [];
+    const container = nodes(tree).find((node) => node.props?.ref);
+    assert.deepEqual(container.props.style, { width: "100%", height: "100%" });
+  } finally { internals.H = previous; }
+  const source = readFileSync(new URL("../merchant-takeout/client/components/delivery-map.tsx", import.meta.url), "utf8");
+  assert.match(source, /setStatus\("loading"\);\s*setRetry/);
+  assert.match(source, /mountDeliveryMap\(/);
+});
+
+function mapHarness(t: TestContext, width = 600, height = 400) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let changed: () => void = () => {};
+  let disconnected = 0;
+  const container = { clientWidth: width, clientHeight: height };
+  const events = new Map<string, () => void>();
+  const statuses: string[] = [];
+  let created = 0;
+  let destroyed = 0;
+  let resized = 0;
+  let fitted = 0;
+  const map = {
+    on: (name: string, callback: () => void) => events.set(name, callback),
+    off: (name: string) => events.delete(name),
+    resize: () => { resized++; },
+    destroy: () => { destroyed++; },
+  };
+  assert.equal(typeof deliveryMap.mountDeliveryMap, "function");
+  const dispose = deliveryMap.mountDeliveryMap({
+    container,
+    create: () => { created++; return map; },
+    fit: () => { fitted++; },
+    onStatus: (status) => statuses.push(status),
+    observe: (callback) => { changed = callback; return { disconnect: () => { disconnected++; } }; },
+  });
+  return { container, events, statuses, dispose, change: () => changed(), counts: () => ({ created, destroyed, resized, fitted, disconnected }) };
+}
+
+test("map 构造和 fit 不代表 ready，必须 complete 且正尺寸；resize 和 cleanup", (t) => {
+  const h = mapHarness(t);
+  assert.equal(h.counts().created, 1);
+  assert.deepEqual(h.statuses, []);
+  const complete = h.events.get("complete")!;
+  h.container.clientHeight = 0;
+  h.change();
+  complete();
+  assert.deepEqual(h.statuses, []);
+  h.container.clientHeight = 400;
+  h.change();
+  assert.deepEqual(h.statuses, ["ready"]);
+  assert.equal(h.counts().resized, 1);
+  h.container.clientWidth = 700;
+  h.change();
+  assert.equal(h.counts().resized, 2);
+  h.change();
+  assert.equal(h.counts().resized, 2, "同尺寸不重复 resize");
+  h.dispose();
+  complete();
+  h.change();
+  t.mock.timers.tick(15000);
+  assert.deepEqual(h.statuses, ["ready"]);
+  assert.equal(h.events.size, 0);
+  assert.equal(h.counts().destroyed, 1);
+  assert.equal(h.counts().disconnected, 1);
+});
+
+test("15s complete 超时进入 fallback 并清理，晚事件忽略", (t) => {
+  const h = mapHarness(t);
+  const complete = h.events.get("complete")!;
+  t.mock.timers.tick(14999);
+  assert.deepEqual(h.statuses, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(h.statuses, ["error"]);
+  complete();
+  h.dispose();
+  assert.deepEqual(h.statuses, ["error"]);
+  assert.equal(h.counts().destroyed, 1);
+  assert.equal(h.counts().disconnected, 1);
+});
+
+test("retry hidden 容器在可见正尺寸后才 create；dispose 前未创建也能清理", (t) => {
+  const h = mapHarness(t, 0, 0);
+  assert.equal(h.counts().created, 0);
+  h.container.clientWidth = 600;
+  h.change();
+  assert.equal(h.counts().created, 0);
+  h.container.clientHeight = 400;
+  h.change();
+  assert.equal(h.counts().created, 1);
+  assert.deepEqual(h.statuses, []);
+  h.events.get("complete")!();
+  assert.deepEqual(h.statuses, ["ready"]);
+  h.dispose();
+});
+
+test("dispose 后 complete 不更新状态且取消 timeout", (t) => {
+  const h = mapHarness(t);
+  const complete = h.events.get("complete")!;
+  h.dispose();
+  complete();
+  t.mock.timers.tick(15000);
+  assert.deepEqual(h.statuses, []);
+});
 
 function allocation(destination: Partial<DemandDestination>, share = 0.25): DestinationAllocation {
   return {
@@ -145,12 +267,53 @@ test("buildMapSignature：同一引用内 effect 消费的地图数据变化会�
   }
 });
 
-test("deliveryAnimationCounts：按占比分配且总数不超过上限", () => {
-  const routes = buildDeliveryMapRoutes(origin, Array.from({ length: 40 }, (_, index) => allocation({ id: `d-${index}` }, index === 0 ? 0.5 : 0.01)));
-  const counts = deliveryAnimationCounts(routes);
+test("deliveryAnimationSegmentDuration：2/3/100 点路径总时长均为 4500ms", () => {
+  assert.equal(typeof deliveryMap.deliveryAnimationSegmentDuration, "function");
+  for (const length of [2, 3, 100]) {
+    const path = Array.from({ length }, (_, index) => ({ lng: origin.lng + index * 0.001, lat: origin.lat }));
+    const duration = deliveryMap.deliveryAnimationSegmentDuration(path);
+    assert.equal(duration, 4500 / (length - 1));
+    assert.ok(Math.abs(duration * (length - 1) - 4500) < 1e-9);
+  }
+});
 
-  assert.ok(counts.reduce((sum, count) => sum + count, 0) <= DELIVERY_ANIMATION_LIMIT);
-  assert.ok(counts[0] > counts[1]);
+test("动画组件使用逐段时长 helper，路径不足 2 点不启动", () => {
+  const source = readFileSync(new URL("../merchant-takeout/client/components/delivery-map.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(path\.length < 2\) return;\s*const duration = deliveryAnimationSegmentDuration\(path\);\s*for/);
+  assert.match(source, /marker\.moveAlong\(path, \{ duration, autoRotation: false \}\)/);
+});
+
+test("deliveryAnimationCounts：80+ 各色正占比路线各有一个点，零占比无动画", () => {
+  const kinds = ["students", "residents", "workers", "shoppers"] as const;
+  const routes = buildDeliveryMapRoutes(origin, Array.from({ length: 304 }, (_, index) => allocation({ id: `d-${index}`, kind: kinds[index % 4] }, index === 303 ? 0 : index === 0 ? 0.5 : 0.00001)));
+  const counts = deliveryAnimationCounts(routes);
+  assert.deepEqual(counts, routes.map((route) => route.share > 0 ? 1 : 0));
+  for (const kind of kinds) assert.ok(routes.some((route, i) => route.destination.kind === kind && counts[i] === 1));
+});
+
+test("动画间隔按相对最大占比变化，小占比仍有差异且在 3..30 秒", () => {
+  assert.equal(typeof deliveryMap.deliveryAnimationIntervals, "function");
+  const routes = buildDeliveryMapRoutes(origin, [0.5, 0.005, 0.0005, 0].map((share) => allocation({}, share)));
+  const intervals = deliveryMap.deliveryAnimationIntervals(routes);
+  assert.equal(intervals[0], 3000);
+  assert.ok(intervals[0] < intervals[1] && intervals[1] < intervals[2]);
+  assert.ok(intervals.slice(0, 3).every((ms) => ms >= 3000 && ms <= 30000));
+  assert.equal(intervals[3], 0);
+  const source = readFileSync(new URL("../merchant-takeout/client/components/delivery-map.tsx", import.meta.url), "utf8");
+  assert.match(source, /deliveryAnimationIntervals\(routes\)/);
+  assert.match(source, /prefers-reduced-motion: reduce/);
+  assert.match(source, /timer\.schedule\(move, 0\)/);
+});
+
+test("300 居民经真实分配到地图仍全有动画，四种颜色均不丢失", () => {
+  const destinations = [
+    ...Array.from({ length: 300 }, (_, i) => allocation({ id: `r-${i}`, kind: "residents" }).destination),
+    ...(["students", "workers", "shoppers"] as const).map((kind) => allocation({ id: kind, kind }).destination),
+  ];
+  const routes = buildDeliveryMapRoutes(origin, allocateAudienceDestinations({ students: 58, residents: 30, workers: 8, shoppers: 4, other: 0, confirmed: true }, destinations, origin));
+  assert.equal(routes.length, 303);
+  assert.ok(routes.every((route) => route.share > 0));
+  assert.ok(deliveryAnimationCounts(routes).every((count) => count === 1));
 });
 
 test("createReplacingTimer：每个 marker 只保留一个 timer 并清理当前 id", () => {

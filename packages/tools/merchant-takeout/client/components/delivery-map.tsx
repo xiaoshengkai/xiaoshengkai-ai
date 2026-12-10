@@ -10,6 +10,9 @@ import {
   buildDeliveryStaticRows,
   createReplacingTimer,
   deliveryAnimationCounts,
+  deliveryAnimationIntervals,
+  deliveryAnimationSegmentDuration,
+  mountDeliveryMap,
   type DeliveryMapRoute,
 } from "../../lib/delivery-map";
 import { formatMoney } from "../../lib/numbers";
@@ -50,88 +53,108 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
   useEffect(() => {
     if (!location || routes.length === 0 || !containerRef.current) return;
     let disposed = false;
-    let map: any;
+    let disposeMap: (() => void) | undefined;
+    const listeners: Array<() => void> = [];
     const timers = new Set<ReturnType<typeof createReplacingTimer>>();
     const clearTimers = () => timers.forEach((timer) => timer.clear());
     setStatus("loading");
 
     loadAMap().then((AMap) => {
       if (disposed || !containerRef.current) return;
-      map = new AMap.Map(containerRef.current, { zoom: 13, center: [location.lng, location.lat] });
       const overlays: any[] = [];
-      const storeMarker = new AMap.Marker({
-        position: [location.lng, location.lat],
-        title: location.name,
-        content: '<div style="width:18px;height:18px;border-radius:50%;background:#1c1917;border:4px solid #f59e0b"></div>',
-        offset: new AMap.Pixel(-9, -9),
-      });
-      storeMarker.setMap(map);
-      overlays.push(storeMarker);
+      const listen = (target: any, event: string, callback: () => void) => {
+        target.on(event, callback);
+        listeners.push(() => target.off(event, callback));
+      };
+      disposeMap = mountDeliveryMap({
+        container: containerRef.current,
+        create: () => new AMap.Map(containerRef.current, { zoom: 13, center: [location.lng, location.lat] }),
+        observe: (callback) => {
+          const observer = new ResizeObserver(callback);
+          observer.observe(containerRef.current!);
+          return observer;
+        },
+        onStatus: setStatus,
+        cleanup: () => {
+          disposed = true;
+          listeners.forEach((off) => off());
+          clearTimers();
+        },
+        fit: (map) => map.setFitView(overlays, false, [36, 36, 36, 36]),
+        initialize: (map) => {
+          const storeMarker = new AMap.Marker({
+            position: [location.lng, location.lat],
+            title: location.name,
+            content: '<div style="width:18px;height:18px;border-radius:50%;background:#1c1917;border:4px solid #f59e0b"></div>',
+            offset: new AMap.Pixel(-9, -9),
+          });
+          storeMarker.setMap(map);
+          overlays.push(storeMarker);
 
-      for (const route of routes) {
-        const color = KIND_COLORS[route.destination.kind];
-        const path = route.path.map((point) => [point.lng, point.lat]);
-        const line = new AMap.Polyline({
-          path,
-          strokeColor: color,
-          strokeOpacity: route.estimated ? 0.55 : 0.85,
-          strokeWeight: Math.max(2, Math.min(10, 2 + route.share * 20)),
-          strokeStyle: route.estimated ? "dashed" : "solid",
-          lineJoin: "round",
-        });
-        line.setMap(map);
-        overlays.push(line);
-
-        const marker = new AMap.Marker({
-          position: [route.destination.lng, route.destination.lat],
-          title: route.destination.name,
-          content: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #1c1917"></div>`,
-          offset: new AMap.Pixel(-7, -7),
-        });
-        marker.on("click", () => setSelected(route));
-        marker.setMap(map);
-        overlays.push(marker);
-      }
-
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        deliveryAnimationCounts(routes).forEach((count, routeIndex) => {
-          const route = routes[routeIndex];
-          const path = route.path.map((point) => [point.lng, point.lat]);
-          for (let index = 0; index < count; index++) {
-            const marker = new AMap.Marker({
-              position: path[0],
-              content: `<div style="width:6px;height:6px;border-radius:50%;background:${KIND_COLORS[route.destination.kind]}"></div>`,
-              offset: new AMap.Pixel(-3, -3),
-              zIndex: 120,
+          for (const route of routes) {
+            const color = KIND_COLORS[route.destination.kind];
+            const path = route.path.map((point) => [point.lng, point.lat]);
+            const line = new AMap.Polyline({
+              path,
+              strokeColor: color,
+              strokeOpacity: route.estimated ? 0.55 : 0.85,
+              strokeWeight: Math.max(2, Math.min(10, 2 + route.share * 20)),
+              strokeStyle: route.estimated ? "dashed" : "solid",
+              lineJoin: "round",
             });
+            line.setMap(map);
+            overlays.push(line);
+
+            const marker = new AMap.Marker({
+              position: [route.destination.lng, route.destination.lat],
+              title: route.destination.name,
+              content: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #1c1917"></div>`,
+              offset: new AMap.Pixel(-7, -7),
+            });
+            listen(marker, "click", () => { if (!disposed) setSelected(route); });
             marker.setMap(map);
             overlays.push(marker);
-            const timer = createReplacingTimer(window.setTimeout, window.clearTimeout);
-            timers.add(timer);
-            const interval = Math.max(2500, Math.min(12000, 1200 / Math.max(route.share, 0.01)));
-            const move = () => {
-              if (!disposed) marker.moveAlong(path, { duration: 4500, autoRotation: false });
-            };
-            marker.on("moveend", () => timer.schedule(move, interval));
-            timer.schedule(move, (index * interval) / Math.max(1, count));
           }
-        });
-      }
 
-      map.setFitView(overlays, false, [36, 36, 36, 36]);
-      setStatus("ready");
+          if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            const intervals = deliveryAnimationIntervals(routes);
+            deliveryAnimationCounts(routes).forEach((count, routeIndex) => {
+              const route = routes[routeIndex];
+              const path = route.path.map((point) => [point.lng, point.lat]);
+              if (path.length < 2) return;
+              const duration = deliveryAnimationSegmentDuration(path);
+              for (let index = 0; index < count; index++) {
+                const marker = new AMap.Marker({
+                  position: path[0],
+                  content: `<div style="width:6px;height:6px;border-radius:50%;background:${KIND_COLORS[route.destination.kind]}"></div>`,
+                  offset: new AMap.Pixel(-3, -3),
+                  zIndex: 120,
+                });
+                marker.setMap(map);
+                overlays.push(marker);
+                const timer = createReplacingTimer(window.setTimeout, window.clearTimeout);
+                timers.add(timer);
+                const interval = intervals[routeIndex];
+                const move = () => {
+                  if (!disposed) marker.moveAlong(path, { duration, autoRotation: false });
+                };
+                listen(marker, "moveend", () => { if (!disposed) timer.schedule(move, interval); });
+                timer.schedule(move, 0);
+              }
+            });
+          }
+        },
+      });
     }).catch(() => {
       clearTimers();
-      map?.destroy();
-      map = undefined;
+      disposeMap?.();
       if (!disposed) setStatus("error");
     });
 
     return () => {
       disposed = true;
       clearTimers();
-      map?.destroy();
-      map = undefined;
+      disposeMap?.();
     };
   }, [mapSignature, retry]);
 
@@ -151,7 +174,7 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
       </div>
 
       <div className="relative brutal bg-muted/10 h-[320px] sm:h-[400px]">
-        <div ref={containerRef} className={`absolute inset-0 ${status === "error" ? "hidden" : ""}`} />
+        <div ref={containerRef} style={{ width: "100%", height: "100%" }} className={`absolute inset-0 ${status === "error" ? "hidden" : ""}`} />
         {status === "loading" && (
           <div className="absolute inset-0 grid place-items-center bg-card/80 text-sm font-bold text-foreground">高德地图加载中...</div>
         )}
@@ -164,7 +187,7 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
           <div className="h-full overflow-auto p-3 bg-card">
             <div className="flex items-center justify-between gap-2 mb-2">
               <div className="font-bold text-sm text-foreground">地图暂不可用，目的地列表</div>
-              <button type="button" onClick={() => setRetry((value) => value + 1)} className="brutal-btn px-2 py-1 text-xs">
+              <button type="button" onClick={() => { setStatus("loading"); setRetry((value) => value + 1); }} className="brutal-btn px-2 py-1 text-xs">
                 重试加载地图
               </button>
             </div>

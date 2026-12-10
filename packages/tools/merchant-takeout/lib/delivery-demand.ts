@@ -116,6 +116,7 @@ export function createAmapRequestQueue(clock: { now: () => number; sleep: (ms: n
 }
 
 export type AmapRequestQueue = ReturnType<typeof createAmapRequestQueue>;
+type PoiPageFailure = AmapErrorKind | "incomplete" | "repeated-page";
 
 export async function searchDemandPoiPages<T>(
   kinds: DemandDestinationKind[],
@@ -124,10 +125,16 @@ export async function searchDemandPoiPages<T>(
   options: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
 ) {
   const pages: Array<{ kind: DemandDestinationKind; page: number; pois: T[] }> = [];
-  const failedByKind = new Map<AmapErrorKind, number>();
-  const failedPages: Array<{ kind: DemandDestinationKind; page: number; reason: AmapErrorKind }> = [];
+  const failedByKind = new Map<PoiPageFailure, number>();
+  const failedPages: Array<{ kind: DemandDestinationKind; page: number; reason: PoiPageFailure }> = [];
   for (const kind of kinds) {
-    let totalPages = 4;
+    let totalPages = Infinity;
+    let expectedCount: number | undefined;
+    const seen = new Set<string>();
+    const fail = (page: number, reason: PoiPageFailure) => {
+      failedByKind.set(reason, (failedByKind.get(reason) ?? 0) + 1);
+      failedPages.push({ kind, page, reason });
+    };
     for (let page = 1; page <= totalPages; page++) {
       const result = await queue.run(() => search(kind, page), options);
       if (result.state === "cancelled") return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: true };
@@ -135,7 +142,10 @@ export async function searchDemandPoiPages<T>(
         failedPages.push({ kind, page, reason: result.kind ?? queue.pauseReason ?? "unknown" });
         return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
       }
-      if (result.state === "empty") break;
+      if (result.state === "empty") {
+        if (expectedCount !== undefined && seen.size < expectedCount) fail(page, "incomplete");
+        break;
+      }
       if (result.state === "failed" || !result.value) {
         const reason = result.kind ?? "unknown";
         failedByKind.set(reason, (failedByKind.get(reason) ?? 0) + 1);
@@ -143,9 +153,27 @@ export async function searchDemandPoiPages<T>(
         break;
       }
       const { pois, count } = result.value;
-      pages.push({ kind, page, pois });
-      if (page === 1 && Number.isFinite(count)) totalPages = Math.min(4, Math.max(1, Math.ceil(count! / 50)));
-      if (pois.length < 50) break;
+      if (expectedCount === undefined && Number.isFinite(count) && count! >= 0) {
+        expectedCount = count;
+        totalPages = Math.max(1, Math.ceil(count! / 50));
+      }
+      // POI id 优先；无 id 时用数据特征，重复页/循环页不能冒充全量。
+      const fresh = pois.filter((poi) => {
+        const id = poi && typeof poi === "object" ? (poi as { id?: unknown }).id : undefined;
+        const key = id ? `id:${id}` : `data:${JSON.stringify(poi)}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (fresh.length) pages.push({ kind, page, pois: fresh });
+      if (pois.length > 0 && fresh.length === 0) {
+        fail(page, "repeated-page");
+        break;
+      }
+      if (pois.length < 50 || page === totalPages) {
+        if (expectedCount !== undefined && seen.size < expectedCount) fail(page, "incomplete");
+        break;
+      }
     }
   }
   return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
@@ -153,18 +181,15 @@ export async function searchDemandPoiPages<T>(
 
 export const isCurrentGeneration = (generation: number, current: number): boolean => generation === current;
 
-/** 类型上限（默认启用数） */
+/** 居民不限量，其他类型保留默认启用数限制。 */
 export const DEMAND_KIND_LIMITS: Record<DemandDestinationKind, number> = {
   students: 20,
-  residents: 50,
+  residents: Infinity,
   workers: 8,
   shoppers: 2,
 };
 
-/** 总上限（默认启用） */
-export const DEMAND_MAX = 80;
-
-/** 路线计算建议上限（超出提示用户分批） */
+/** 路线计算建议数量（只提示耗时，不截断） */
 export const ROUTE_MAX_RECOMMENDED = 100;
 
 // ── POI 分类过滤（排除中小学/幼儿园/培训机构等） ──
@@ -297,7 +322,7 @@ export function dedupeDemandDestinations(center: { lng: number; lat: number }, d
 
 /**
  * 按类型上限筛选目的地（同类内：有规模 > 距离近 > 顺序）。
- * 返回总数不超过 DEMAND_MAX。
+ * 居民全部保留，不设总数上限。
  */
 export function selectDemandDestinations(
   center: { lng: number; lat: number },
@@ -327,8 +352,7 @@ export function selectDemandDestinations(
     selected.push(...list.slice(0, DEMAND_KIND_LIMITS[kind]));
   }
 
-  // 总上限截取（保序）
-  return selected.slice(0, DEMAND_MAX);
+  return selected;
 }
 
 /** 目的地规模权重：精确值 > 大中小 > 默认中等 */
@@ -468,6 +492,30 @@ export function extractRoutePath(route: {
   return Array.from({ length: 100 }, (_, i) => points[Math.round((i * (points.length - 1)) / 99)]);
 }
 
+type RidingRoute = { distance: number; duration: number; path: Array<{ lng: number; lat: number }> };
+
+function validRidingRoute(route: RidingRoute): boolean {
+  return Number.isFinite(route.distance) && route.distance > 0
+    && Number.isFinite(route.duration) && route.duration > 0
+    && route.path.length >= 2
+    && route.path.every((point) => Number.isFinite(point.lng) && point.lng >= -180 && point.lng <= 180
+      && Number.isFinite(point.lat) && point.lat >= -90 && point.lat <= 90);
+}
+
+/** 高德回调边界：单位换算保留精度，无效路线只使当前目的地失败。 */
+export function parseAmapRidingResult(status: string, result: any): AmapAttempt<RidingRoute> {
+  if (status !== "complete") return { ok: false, kind: classifyAmapError(status, result), evidence: amapEvidence(status, result) };
+  const route = result?.routes?.[0];
+  const value = { distance: route?.distance / 1000, duration: route?.time / 60, path: extractRoutePath(route) };
+  return validRidingRoute(value)
+    ? { ok: true, value }
+    : { ok: false, kind: "no-route", evidence: "complete: invalid route metrics or path" };
+}
+
+export function formatRouteDuration(minutes: number): string {
+  return minutes < 1 ? "少于1分钟" : `约 ${Math.round(minutes)} 分钟`;
+}
+
 /** 距离衰减权重：1 / (1 + 骑行公里数) */
 export function destinationDistanceWeight(routeDistanceKm: number): number {
   const d = Number.isFinite(routeDistanceKm) && routeDistanceKm > 0 ? routeDistanceKm : 0;
@@ -482,16 +530,17 @@ export interface DestinationAllocation {
   totalOrderShare: number;
 }
 
-function roundedShares(weights: number[], total: number): number[] {
+function proportionalShares(weights: number[], total: number): number[] {
   const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
-  const raw = weights.map((weight) => (weight / weightTotal) * total);
-  const result = raw.map((value) => Math.floor(value * 100) / 100);
-  const order = raw.map((value, index) => ({ index, remainder: value - result[index] }))
-    .sort((a, b) => b.remainder - a.remainder || b.index - a.index);
-  let remainingCents = Math.floor((total - result.reduce((sum, value) => sum + value, 0) + 1e-12) * 100);
-  for (let i = 0; i < remainingCents; i++) result[order[i % order.length].index] += 0.01;
-  result[result.length - 1] = Math.max(0, total - result.slice(0, -1).reduce((sum, value) => sum + value, 0));
-  result[order[0].index] += total - result.reduce((sum, value) => sum + value, 0);
+  const result = weights.map((weight) => (weight / weightTotal) * total);
+  // 仅修正浮点尾差，不把小份额按展示精度舍为 0。
+  const last = result.length - 1;
+  const remainder = total - result.slice(0, -1).reduce((sum, value) => sum + value, 0);
+  if (remainder > 0 || total === 0) result[last] = remainder;
+  else {
+    const largest = weights.reduce((best, weight, i) => weight > weights[best] ? i : best, 0);
+    result[largest] += total - result.reduce((sum, value) => sum + value, 0);
+  }
   return result;
 }
 
@@ -522,9 +571,9 @@ export function finalizeRouteResult(
   route: { distance: number; duration: number; path: Array<{ lng: number; lat: number }> },
   fetchedAt = Date.now(),
 ) {
-  if (route.path.length >= 2) {
+  if (validRidingRoute(route)) {
     return {
-      routeDistanceKm: r2(route.distance), routeDurationMin: route.duration, routeFetchedAt: fetchedAt,
+      routeDistanceKm: route.distance, routeDurationMin: route.duration, routeFetchedAt: fetchedAt,
       routeStatus: "ready", routeErrorKind: null, routeError: null, routePath: route.path, routeDistanceSource: "riding",
     };
   }
@@ -532,7 +581,7 @@ export function finalizeRouteResult(
   return {
     routeDistanceKm: effectiveDistanceKm(center, { ...destination, routeStatus: "failed" }),
     routeDurationMin: null, routeFetchedAt: fetchedAt, routeStatus: "failed",
-    routeErrorKind: "no-route", routeError: "complete: route path has fewer than 2 points", routePath: null,
+    routeErrorKind: "no-route", routeError: "complete: invalid route metrics or path", routePath: null,
     routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
   };
 }
@@ -646,8 +695,8 @@ export function allocateAudienceDestinations(
     if (total <= 0) continue;
 
     const audienceShare = Math.min(1, Math.max(0, audience[kind] ?? 0) / 100);
-    const withinShares = roundedShares(weights, 1);
-    const totalShares = roundedShares(weights, audienceShare);
+    const withinShares = proportionalShares(weights, 1);
+    const totalShares = proportionalShares(weights, audienceShare);
     for (let i = 0; i < group.length; i++) {
       result.push({
         destination: group[i],

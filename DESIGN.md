@@ -21,6 +21,12 @@
 - 空购物篮 items 可保存，第四关、报告与经营结算必须阻止；非空 items 仍由 schema 保证有效商品引用和正数量。固定/option 配方下拉禁用其他行已用物料，事件处理再防重复。
 - 旧商品 ingredientCost/packagingCost/lossRate 先验证原始有限非负 number；全部为 0 才可移除，任一非零以路径及 `legacy product cost cannot be migrated losslessly` 整批中止，即使已有配方也不猜测成本对应关系。
 
+## merchant-takeout 配送目的地与动画
+
+- 住宅查询使用 `120300`（住宅区含小区/宿舍），办公仍为 `120200`；居民去重后全部保留，无总数上限，学生/办公/商圈默认启用数仍为 20/8/2。路线建议 100 个仅作耗时提示，不截断。
+- PlaceSearch 沿用每页 50 条、串行请求起始间隔至少 600ms；已知 count 按 `ceil(count/50)` 查询，未知 count 到短页/no_data 停止。按 POI id（缺失时按数据特征）去重，重复页停止并报告 API 截断；已知 count 未拿齐的提前结束也报告不完整，保留结果但禁止确认全量模型，不通过拆范围等方式绕过 API 硬限制。未知 count 的自然结束仅说明 API 已结束返回，不保证地理数据穷尽。
+- 目的地份额计算不按展示精度舍入，仅校正浮点尾差；地图和利润共用此分配，正权重、正客群份额不因目的地多而归零。每条正占比路线一个动画点和一个可替换 timer，首次立即启动，零占比无动画；重复等待时间为 `30000 - 27000 * sqrt(share/maxShare)` 毫秒，以相对权重连续区分 3–30 秒频率，尊重 reduced-motion。
+
 ## UI 风格
 
 **Neo-Brutalism 糖果色** — 后续所有 UI 开发均遵循此风格，组件库使用 shadcn/ui。多主题可切换（`data-theme` 作用域覆盖 token）。

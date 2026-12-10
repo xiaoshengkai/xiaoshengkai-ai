@@ -14,7 +14,8 @@ import {
   classifyDemandPoi,
   applyDestinationSizeSelection,
   createDeliveryAnalysisSignature,
-  extractRoutePath,
+  parseAmapRidingResult,
+  formatRouteDuration,
   manualDestinationLocation,
   isCurrentGeneration,
   invalidateDeliveryModel,
@@ -49,7 +50,7 @@ const KIND_LABELS: Record<DemandDestinationKind, string> = {
 
 const KIND_SEARCH_CODES: Record<DemandDestinationKind, string> = {
   students: "141200",
-  residents: "120000", // 住宅大类（含小区/公寓/社区，覆盖更广）
+  residents: "120300", // 住宅区（含住宅小区/宿舍），不混入写字楼/园区
   workers: "120200",
   shoppers: "060100",
 };
@@ -216,7 +217,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             const ps = new amap.PlaceSearch({ type: KIND_SEARCH_CODES[kind], pageSize: 50, pageIndex: page });
             ps.searchNearBy("", center, radius, (status: string, result: any) => {
               if (status === "complete") {
-                finish({ ok: true, value: { pois: result?.poiList?.pois ?? [], count: Number(result?.poiList?.count) } });
+                const count = result?.poiList?.count;
+                finish({ ok: true, value: { pois: result?.poiList?.pois ?? [], count: count == null || count === "" ? undefined : Number(count) } });
               } else {
                 finish({ ok: false, kind: classifyAmapError(status, result), evidence: { status, result } });
               }
@@ -276,12 +278,12 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       setPoiSearchIncomplete(searchResult.pauseReason || failedPages.length > 0 || searchResult.cancelled
         ? { pauseReason: searchResult.pauseReason, failedPages }
         : null);
+      setDestinations(selected);
       if (selected.length === 0) {
         toast(`${excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等）` : "未搜到需求目的地"}${failures ? `，失败：${failures}` : ""}${paused}，请手动添加或检查分析半径`);
         setPhase("editing");
         return;
       }
-      setDestinations(selected);
       setPhase("editing");
       toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 聚合后 ${selected.length} 个目的地${failures ? `，失败：${failures}` : ""}${paused}，请补规模后计算路线`);
     } catch (e) {
@@ -302,7 +304,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       return;
     }
     if (enabled.length > ROUTE_MAX_RECOMMENDED) {
-      toast(`⚠️ ${enabled.length} 个超出建议上限 ${ROUTE_MAX_RECOMMENDED}，路线计算可能较慢`);
+      toast(`⚠️ ${enabled.length} 个超出建议数量 ${ROUTE_MAX_RECOMMENDED}，全部保留，路线计算可能较慢`);
     }
     const generation = ++routeGeneration.current;
     searchGeneration.current++;
@@ -332,12 +334,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
               [location.lng, location.lat],
               [dest.lng, dest.lat],
               (status: string, result: any) => {
-                if (status === "complete" && result?.routes?.[0]) {
-                  const route = result.routes[0];
-                  finish({ ok: true, value: { distance: route.distance / 1000, duration: Math.round(route.time / 60), path: extractRoutePath(route) } });
-                } else {
-                  finish({ ok: false, kind: classifyAmapError(status, result), evidence: { status, info: result?.info, message: result?.message, result: typeof result === "string" ? result : undefined } });
-                }
+                finish(parseAmapRidingResult(status, result));
               },
             );
           } catch (error) {
@@ -462,12 +459,27 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         )}
       </div>
 
+      {poiSearchIncomplete && !searching && (
+        <div role="status" className="text-[11px] text-orange">
+          POI 搜索不完整，不能视为全量或确认模型。
+          {poiSearchIncomplete.failedPages.map(({ kind, page, reason }, i) => (
+            <div key={i}>
+              {kind ? KIND_LABELS[kind] : "搜索"}{page ? ` 第 ${page} 页` : ""}：
+              {reason === "incomplete" ? "API 截断：返回数量不足 count（提前空页/短页或结果缺失）"
+                : reason === "repeated-page" ? "API 截断：返回重复页，已停止翻页"
+                  : `API 查询失败：${reason}`}。已保留返回结果，不绕过 API 限制。
+            </div>
+          ))}
+          {poiSearchIncomplete.pauseReason && <div>已暂停：{poiSearchIncomplete.pauseReason}</div>}
+        </div>
+      )}
+
       {/* 目的地列表 */}
       {destinations.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
-              {destinations.filter((d) => d.enabled).length} 个启用（上限 {ROUTE_MAX_RECOMMENDED}）
+              共 {destinations.length} 个，{destinations.filter((d) => d.enabled).length} 个启用（建议 {ROUTE_MAX_RECOMMENDED} 个，非硬上限）
             </span>
             <span>
               路线覆盖 {Math.round(coverage.routeCoverage * 100)}% · 规模覆盖 {Math.round(coverage.scaleCoverage * 100)}% ·
@@ -507,7 +519,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                   aria-label="目的地名称"
                 />
                 {d.routeStatus === "ready" && d.routeDistanceKm !== undefined && (
-                  <span className="text-[11px] font-mono text-lime shrink-0" title={`约 ${d.routeDurationMin} 分钟`}>
+                  <span className="text-[11px] font-mono text-lime shrink-0" title={formatRouteDuration(d.routeDurationMin!)}>
                     {d.routeDistanceKm}km
                   </span>
                 )}

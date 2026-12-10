@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { AudienceMix, DemandDestination, DeliveryDistanceMix } from "../merchant-takeout/lib/types";
 import {
   DEMAND_KIND_LIMITS,
-  DEMAND_MAX,
   SIZE_CLASS_WEIGHTS,
   dedupeDemandDestinations,
   selectDemandDestinations,
@@ -30,6 +30,103 @@ import {
 } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { demandDestinationSchema } from "../merchant-takeout/lib/schema";
+import * as delivery from "../merchant-takeout/lib/delivery-demand";
+
+test("住宅查询使用住宅区细类，UI 显示总数、建议数量和 API 截断", () => {
+  const source = readFileSync(new URL("../merchant-takeout/client/components/delivery-demand-panel.tsx", import.meta.url), "utf8");
+  assert.match(source, /residents: "120300"/);
+  assert.match(source, /workers: "120200"/);
+  assert.match(source, /共 \{destinations.length\} 个/);
+  assert.match(source, /建议 \{ROUTE_MAX_RECOMMENDED\} 个，非硬上限/);
+  assert.match(source, /API 截断/);
+});
+
+test("Riding callback 秒/米原始精度经过队列和 strict parse 保持正数", async () => {
+  assert.equal(typeof delivery.parseAmapRidingResult, "function");
+  for (const seconds of [1, 12, 29, 30, 600]) {
+    const result = await calculatePendingRoutes(CENTER, [dest()], createAmapRequestQueue(fakeTime()), async () =>
+      delivery.parseAmapRidingResult("complete", { routes: [{ time: seconds, distance: 1, rides: [{ path: [[120.5, 30], [120.50001, 30]] }] }] }), 123);
+    const ready = demandDestinationSchema.parse(result.destinations[0]);
+    assert.equal(ready.routeStatus, "ready");
+    assert.equal(ready.routeDurationMin, seconds / 60);
+    assert.equal(ready.routeDistanceKm, 0.001);
+  }
+});
+
+test("invalid metrics 只使当前目的地 failed/no-route，后续仍 ready（callback 和 finalize 双边界）", async () => {
+  for (const field of ["distance", "duration"] as const) {
+    for (const invalid of [0, -1, NaN, Infinity, undefined]) {
+      const path = [CENTER, { lng: 120.51, lat: 30.01 }];
+      const bad = { distance: 1, duration: 1, path, [field]: invalid };
+      // Direct finalization must protect callers even when an adapter reports ok:true.
+      const finalized = finalizeRouteResult(CENTER, dest(), bad as never, 123);
+      assert.equal(finalized.routeStatus, "failed");
+      assert.equal(finalized.routeErrorKind, "no-route");
+      assert.equal(typeof delivery.parseAmapRidingResult, "function");
+      let calls = 0;
+      const queued = await calculatePendingRoutes(CENTER, [dest(), dest()], createAmapRequestQueue(fakeTime()), async () => {
+        calls++;
+        return delivery.parseAmapRidingResult("complete", { routes: [{ distance: calls === 1 && field === "distance" ? invalid : 1, time: calls === 1 && field === "duration" ? invalid : 12, rides: [{ path }] }] });
+      }, 123);
+      assert.equal(calls, 2);
+      assert.deepEqual(queued.destinations.map((d) => demandDestinationSchema.parse(d).routeStatus), ["failed", "ready"]);
+      let index = 0;
+      const continued = await calculatePendingRoutes(CENTER, [dest(), dest()], createAmapRequestQueue(fakeTime()), async () =>
+        ({ ok: true, value: index++ === 0 ? bad : { distance: 0.001, duration: 0.2, path } }) as never, 123);
+      assert.deepEqual(continued.destinations.map((d) => demandDestinationSchema.parse(d).routeStatus), ["failed", "ready"]);
+    }
+  }
+});
+
+test("越界 path callback 返回 no-route，当前 destination failed、next ready", async () => {
+  const validPath = [{ lng: -180, lat: -90 }, { lng: 180, lat: 90 }];
+  for (const point of [{ lng: -180.001, lat: 30 }, { lng: 180.001, lat: 30 }, { lng: 120, lat: -90.001 }, { lng: 120, lat: 90.001 }]) {
+    const parse = (path: typeof validPath) => delivery.parseAmapRidingResult("complete", {
+      routes: [{ distance: 1000, time: 60, rides: [{ path }] }],
+    });
+    let calls = 0;
+    const result = await calculatePendingRoutes(CENTER, [dest(), dest()], createAmapRequestQueue(fakeTime()), async () =>
+      parse(calls++ === 0 ? [CENTER, point] : validPath), 123);
+    assert.equal(calls, 2);
+    const [failed, ready] = result.destinations.map((d) => demandDestinationSchema.parse(d));
+    assert.equal(failed.routeStatus, "failed");
+    assert.equal(failed.routeErrorKind, "no-route");
+    assert.equal(failed.routePath, null);
+    assert.equal(ready.routeStatus, "ready");
+    const invalid = parse([CENTER, point]);
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) assert.equal(invalid.kind, "no-route");
+    assert.equal(result.summary.pending, 0);
+  }
+});
+
+test("越界 path finalize 返回 failed 而非 patch 抛错，next destination ready", async () => {
+  const validPath = [{ lng: -180, lat: -90 }, { lng: 180, lat: 90 }];
+  for (const point of [{ lng: -180.001, lat: 30 }, { lng: 180.001, lat: 30 }, { lng: 120, lat: -90.001 }, { lng: 120, lat: 90.001 }]) {
+    const bad = { distance: 1, duration: 1, path: [CENTER, point] };
+    let calls = 0;
+    const result = await calculatePendingRoutes(CENTER, [dest(), dest()], createAmapRequestQueue(fakeTime()), async () =>
+      ({ ok: true, value: calls++ === 0 ? bad : { ...bad, path: validPath } }), 123);
+    assert.equal(calls, 2);
+    const [failed, ready] = result.destinations.map((d) => demandDestinationSchema.parse(d));
+    assert.equal(failed.routeStatus, "failed");
+    assert.equal(failed.routeErrorKind, "no-route");
+    assert.equal(failed.routePath, null);
+    assert.equal(ready.routeStatus, "ready");
+    const finalized = finalizeRouteResult(CENTER, dest(), bad, 123);
+    assert.equal(finalized.routeStatus, "failed");
+    assert.equal(finalized.routeErrorKind, "no-route");
+    assert.equal(result.summary.pending, 0);
+  }
+});
+
+test("短时长 UI 文案不展示 0 分钟或无限小数", () => {
+  assert.equal(typeof delivery.formatRouteDuration, "function");
+  assert.equal(delivery.formatRouteDuration(1 / 60), "少于1分钟");
+  assert.equal(delivery.formatRouteDuration(29 / 60), "少于1分钟");
+  assert.equal(delivery.formatRouteDuration(1), "约 1 分钟");
+  assert.equal(delivery.formatRouteDuration(61 / 60), "约 1 分钟");
+});
 
 const CENTER = { lng: 120.5, lat: 30.0 };
 
@@ -164,17 +261,20 @@ test("dedupeDemandDestinations：不同非空 id 不合并，无 id 仅规范化
   assert.equal(sameId.length, 1);
 });
 
-test("selectDemandDestinations：类型上限和总上限", () => {
+for (const residentCount of [200, 300]) test(`selectDemandDestinations：保留全部 ${residentCount} 居民，仅限制其他三类`, () => {
   const destinations: DemandDestination[] = [];
-  // 60 个居民（上限 50）
-  for (let i = 0; i < 60; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", lng: 120.5 + i * 0.001 }));
+  for (let i = 0; i < residentCount; i++) destinations.push(dest({ name: `小区${i}`, kind: "residents", amapId: `r-${i}`, lng: 120.5 + i * 0.001 }));
   // 25 个学生（上限 20）
   for (let i = 0; i < 25; i++) destinations.push(dest({ name: `大学${i}`, kind: "students", lng: 120.51 + i * 0.001 }));
+  for (const kind of ["workers", "shoppers"] as const) {
+    for (let i = 0; i < 25; i++) destinations.push(dest({ name: `${kind}${i}`, kind }));
+  }
   const result = selectDemandDestinations(CENTER, destinations);
-  assert.equal(result.filter((d) => d.kind === "residents").length, DEMAND_KIND_LIMITS.residents);
+  assert.equal(result.filter((d) => d.kind === "residents").length, residentCount);
   assert.equal(result.filter((d) => d.kind === "students").length, DEMAND_KIND_LIMITS.students);
-  assert.equal(result.length, 70, "50 居民 + 20 学生");
-  assert.ok(result.length <= DEMAND_MAX);
+  assert.equal(result.filter((d) => d.kind === "workers").length, 8);
+  assert.equal(result.filter((d) => d.kind === "shoppers").length, 2);
+  assert.equal(result.length, residentCount + 30);
 });
 
 test("destinationSizeWeight：精确 > 大中小 > 默认", () => {
@@ -229,15 +329,28 @@ test("allocateAudienceDestinations：无某类目的地时该类不分配", () =
   assert.equal(allocs[0].destination.kind, "residents");
 });
 
-test("allocateAudienceDestinations：四舍五入后仍精确守恒", () => {
+test("allocateAudienceDestinations：计算不按展示精度舍入且守恒", () => {
   const allocs = allocateAudienceDestinations(AUDIENCE, [
     dest({ kind: "workers", name: "A" }),
     dest({ kind: "workers", name: "B" }),
     dest({ kind: "workers", name: "C" }),
   ]);
-  assert.deepEqual(allocs.map((a) => Math.round(a.withinGroupShare * 100)), [33, 33, 34], "展示值四舍五入且余数归末项");
+  assert.ok(allocs.every((a) => Math.abs(a.withinGroupShare - 1 / 3) < 1e-14));
   assert.equal(allocs.reduce((sum, a) => sum + a.withinGroupShare, 0), 1);
   assert.equal(allocs.reduce((sum, a) => sum + a.totalOrderShare, 0), 0.08);
+});
+
+for (const count of [200, 300]) test(`allocateAudienceDestinations：${count} 居民含极小权重均为正且守恒`, () => {
+  const destinations = Array.from({ length: count }, (_, i) => dest({
+    kind: "residents", name: `住宅${i}`, sizeMode: "exact", exactSize: i === count - 1 ? 0.000001 : i + 1,
+  }));
+  const allocs = allocateAudienceDestinations(AUDIENCE, destinations, CENTER);
+  assert.equal(allocs.length, count);
+  assert.ok(allocs.every((a) => a.withinGroupShare > 0 && a.totalOrderShare > 0));
+  assert.equal(allocs.reduce((sum, a) => sum + a.withinGroupShare, 0), 1);
+  assert.equal(allocs.reduce((sum, a) => sum + a.totalOrderShare, 0), 0.3);
+  const zero = allocateAudienceDestinations({ ...AUDIENCE, residents: 0 }, destinations, CENTER);
+  assert.ok(zero.every((a) => a.totalOrderShare === 0));
 });
 
 test("allocateAudienceDestinations：大量向上取整项不产生负数且精确守恒", () => {
@@ -656,7 +769,7 @@ test("连续 3 个网络/服务最终失败后暂停", async () => {
   assert.equal(queue.pauseReason, "service-unavailable");
 });
 
-test("POI 按类型和页串行，并由 count 控制最多 4 页", async () => {
+test("POI 按类型和页串行，并由 count 控制页数", async () => {
   const calls: Array<[string, number]> = [];
   const queue = createAmapRequestQueue(fakeTime());
   const result = await searchDemandPoiPages(["students", "residents"], queue, async (kind, page) => {
@@ -667,6 +780,63 @@ test("POI 按类型和页串行，并由 count 控制最多 4 页", async () => 
   assert.deepEqual(calls, [["students", 1], ["students", 2], ["students", 3], ["residents", 1]]);
   assert.equal(result.failedByKind.size, 0);
   assert.equal(result.pages.length, 4);
+});
+
+test("POI count=351 取满 8 页（7 个整页与末页 1 条），保留 600ms 限流", async () => {
+  const clock = fakeTime();
+  const starts: number[] = [];
+  const result = await searchDemandPoiPages(["residents"], createAmapRequestQueue(clock), async (_, page) => {
+    starts.push(clock.now());
+    return { ok: true, value: { count: 351, pois: Array.from({ length: page === 8 ? 1 : 50 }, (_, i) => ({ id: `${page}-${i}` })) } };
+  });
+  assert.equal(result.pages.length, 8);
+  assert.equal(result.pages.flatMap((p) => p.pois).length, 351);
+  assert.deepEqual(result.failedPages, []);
+  assert.ok(starts.slice(1).every((time, i) => time - starts[i] >= 600));
+});
+
+test("POI count 未知持续到短页，不设四页上限", async () => {
+  const result = await searchDemandPoiPages(["residents"], createAmapRequestQueue(fakeTime()), async (_, page) => ({
+    ok: true, value: { pois: Array.from({ length: page === 7 ? 1 : 50 }, (_, i) => ({ id: `${page}-${i}` })) },
+  }));
+  assert.equal(result.pages.length, 7);
+  assert.equal(result.pages.flatMap((p) => p.pois).length, 301);
+  assert.deepEqual(result.failedPages, []);
+});
+
+test("POI count 未知整页后 no_data 正常结束，重排的循环页仍识别为截断", async () => {
+  for (const repeat of [false, true]) {
+    const result = await searchDemandPoiPages(["residents"], createAmapRequestQueue(fakeTime()), async (_, page) => {
+      if (page === 3 && !repeat) return { ok: false, kind: "no-data" };
+      assert.ok(page <= 3);
+      return { ok: true, value: { pois: Array.from({ length: 50 }, (_, i) => ({ id: `${page === 3 ? 1 : page}-${page === 3 ? 49 - i : i}` })) } };
+    });
+    assert.equal(result.pages.flatMap((p) => p.pois).length, 100);
+    assert.deepEqual(result.failedPages, repeat ? [{ kind: "residents", page: 3, reason: "repeated-page" }] : []);
+  }
+});
+
+for (const end of ["no-data", "short-page", "repeated-page"] as const) test(`POI known count 未拿齐遇到 ${end} 报告 API 截断`, async () => {
+  const result = await searchDemandPoiPages(["residents"], createAmapRequestQueue(fakeTime()), async (_, page) => {
+    if (page > 1 && end === "no-data") return { ok: false, kind: "no-data" };
+    return { ok: true, value: { count: 351, pois: Array.from({ length: page > 1 && end === "short-page" ? 1 : 50 }, (_, i) => ({ id: `${end === "repeated-page" ? 1 : page}-${i}` })) } };
+  });
+  assert.equal(result.failedPages.length, 1);
+  assert.equal(result.failedPages[0].page, 2);
+  assert.equal(result.failedPages[0].reason, end === "repeated-page" ? "repeated-page" : "incomplete");
+  assert.equal(routeAnalysisPhase({ pending: 0 }, result.failedPages.length > 0).confirmable, false);
+});
+
+for (const withId of [true, false]) test(`POI count 未知重复页（${withId ? "id" : "数据特征"}）停止并报截断`, async () => {
+  let calls = 0;
+  const result = await searchDemandPoiPages(["residents"], createAmapRequestQueue(fakeTime()), async () => {
+    calls++;
+    assert.ok(calls <= 3, "重复页必须及时停止");
+    return { ok: true, value: { pois: Array.from({ length: 50 }, (_, i) => withId ? { id: `p-${i}` } : { name: `住宅${i}`, location: { lng: 120 + i / 100, lat: 30 } }) } };
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.pages.flatMap((p) => p.pois).length, 50);
+  assert.equal(result.failedPages[0].reason, "repeated-page");
 });
 
 test("POI 非暂停失败记录具体类型和页码，no_data 不记失败", async () => {

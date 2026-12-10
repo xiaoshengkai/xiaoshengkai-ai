@@ -2,7 +2,72 @@ import type { DemandDestinationKind } from "./types";
 import type { DestinationAllocation } from "./delivery-demand";
 import { effectiveDistanceKm } from "./delivery-demand";
 
-export const DELIVERY_ANIMATION_LIMIT = 18;
+type RenderMap = {
+  on(event: "complete", callback: () => void): unknown;
+  off(event: "complete", callback: () => void): unknown;
+  resize(): void;
+  destroy(): void;
+};
+
+/** 生命周期只管理渲染就绪与资源回收；覆盖物仍由组件创建。 */
+export function mountDeliveryMap<M extends RenderMap>(options: {
+  container: { clientWidth: number; clientHeight: number };
+  create: () => M;
+  initialize?: (map: M) => void;
+  fit: (map: M) => void;
+  onStatus: (status: "ready" | "error") => void;
+  observe: (callback: () => void) => { disconnect(): void };
+  cleanup?: () => void;
+}) {
+  let map: M | undefined;
+  let disposed = false;
+  let complete = false;
+  let ready = false;
+  let width = 0;
+  let height = 0;
+  const positiveSize = () => options.container.clientWidth > 0 && options.container.clientHeight > 0;
+  const markReady = () => {
+    if (disposed || ready || !complete || !positiveSize()) return;
+    ready = true;
+    clearTimeout(timer);
+    options.onStatus("ready");
+  };
+  const onComplete = () => { if (!disposed) { complete = true; markReady(); } };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(timer);
+    observer.disconnect();
+    map?.off("complete", onComplete);
+    options.cleanup?.();
+    map?.destroy();
+  };
+  const fail = () => { if (!disposed) { dispose(); options.onStatus("error"); } };
+  const update = () => {
+    if (disposed) return;
+    if (!positiveSize()) { width = 0; height = 0; return; }
+    try {
+      const changed = width !== options.container.clientWidth || height !== options.container.clientHeight;
+      width = options.container.clientWidth;
+      height = options.container.clientHeight;
+      if (!map) {
+        map = options.create();
+        map.on("complete", onComplete);
+        options.initialize?.(map);
+        options.fit(map);
+      } else if (changed) {
+        // AMap JS API 2.0 官方 Map 成员函数：resize()。
+        map.resize();
+        options.fit(map);
+      }
+      markReady();
+    } catch { fail(); }
+  };
+  const timer = setTimeout(fail, 15000);
+  const observer = options.observe(update);
+  update();
+  return dispose;
+}
 
 export interface DeliveryMapRoute {
   destination: DestinationAllocation["destination"];
@@ -94,15 +159,16 @@ export function buildDeliveryStaticRows(routes: DeliveryMapRoute[]): DeliverySta
 }
 
 export function deliveryAnimationCounts(routes: DeliveryMapRoute[]): number[] {
-  const totalShare = routes.reduce((sum, route) => sum + Math.max(0, route.share), 0);
-  if (totalShare === 0) return routes.map(() => 0);
-  const budget = Math.min(DELIVERY_ANIMATION_LIMIT, Math.max(3, routes.length * 2));
-  const raw = routes.map((route) => (Math.max(0, route.share) / totalShare) * budget);
-  const counts = raw.map(Math.floor);
-  const order = raw.map((value, index) => ({ index, remainder: value - counts[index] }))
-    .sort((a, b) => b.remainder - a.remainder);
-  for (let i = counts.reduce((sum, count) => sum + count, 0); i < budget; i++) {
-    counts[order[i % order.length].index]++;
-  }
-  return counts;
+  return routes.map((route) => route.share > 0 ? 1 : 0);
+}
+
+export function deliveryAnimationSegmentDuration(path: readonly unknown[]): number {
+  // moveAlong 的 duration 是每段时长，整条路线目标为 4500ms。
+  return 4500 / Math.max(1, path.length - 1);
+}
+
+export function deliveryAnimationIntervals(routes: DeliveryMapRoute[]): number[] {
+  const maxShare = routes.reduce((max, route) => Math.max(max, route.share), 0);
+  // 有界连续映射：小占比仍可区分，且不会因绝对占比小而一起卡在最大间隔。
+  return routes.map((route) => route.share > 0 ? 30000 - 27000 * Math.sqrt(route.share / maxShare) : 0);
 }

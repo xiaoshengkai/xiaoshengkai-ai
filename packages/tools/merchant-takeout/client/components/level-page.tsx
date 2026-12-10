@@ -63,13 +63,13 @@ function LevelBody({
     case 2:
       return (
         <div className="space-y-4">
-          <details open={!selectedLocation} className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">经营地址与地图 · {selectedLocation?.name || '尚未选定地址'}</summary><LocationEditor
+          <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">经营地址与地图 · {selectedLocation?.name || '尚未选定地址'}</summary><LocationEditor
             locations={store.locations}
             onChange={(locations) => set({ locations })}
             city={store.profile.city}
           /></details>
           {selectedLocation && (
-            <details className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">场地成本与竞店采样 · 年租 ¥{selectedLocation.costs.annualRent} · {selectedLocation.competitorList.length} 家竞店</summary><LocationCostForm
+            <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">场地成本与竞店采样 · 年租 ¥{selectedLocation.costs.annualRent} · {selectedLocation.competitorList.length} 家竞店</summary><LocationCostForm
               storeId={store.id}
               location={selectedLocation}
               onChange={(patch) =>
@@ -81,7 +81,7 @@ function LevelBody({
               }
             /></details>
           )}
-          {selectedLocation && <DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} />}
+          {selectedLocation && <details className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} /></details>}
         </div>
       );
     case 3:

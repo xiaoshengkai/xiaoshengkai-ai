@@ -6,6 +6,7 @@
  * 按订单权重排序输出 P10/P50/P90 + 加权平均，以及全年保守/基准/乐观情景。
  * 不做随机 Monte Carlo；全部确定性可测试。
  */
+import { monthlyAudienceMix } from './seasonality';
 import type {
   MerchantStore,
   StoreBasket,
@@ -143,14 +144,14 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
   const demand = currentDeliveryDemand(store);
   const destinations = demand?.destinations ?? [];
   const center = { lng: location.lng, lat: location.lat };
-  const allocations = allocateAudienceDestinations(audience, destinations, center, demand?.subjects);
+  let allocations = allocateAudienceDestinations(audience, destinations, center, demand?.subjects);
 
   // 时段档
   const bands = timeBands(store.platformRules);
 
   // 客群列表（有目的地的 + other 回退）
   const audienceKeys: AudienceBucket[] = ["students", "workers", "residents", "shoppers"];
-  const otherShare = Math.max(0, audience.other ?? 0) / 100;
+  let otherShare = Math.max(0, audience.other ?? 0) / 100;
 
   // 无目的地的客群回退距离（按基础档 2.5km）
   const fallbackKm = 2.5;
@@ -159,6 +160,12 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
   let totalWeight = 0;
 
   for (let monthIdx = 0; monthIdx < sim.months.length; monthIdx++) {
+    const sale=store.sales.find(s=>s.monthIndex===phases[monthIdx].monthIndex);
+    const month=sale?.calendarMonth?Number(sale.calendarMonth.split('-')[1]):null;
+    const base=store.annualForecast?.config.audience??audience;
+    const mix=month?monthlyAudienceMix(base,month):base;
+    allocations=allocateAudienceDestinations(mix,destinations,center,demand?.subjects);
+    otherShare=Math.max(0,mix.other)/100;
     const monthResult = sim.months[monthIdx].result;
     const monthOrders = monthResult.totalOrders;
     if (monthOrders <= 0) continue;

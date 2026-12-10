@@ -123,6 +123,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
             saveStatus={status}
             saveError={error}
             onRetrySave={() => void saveNow()}
+            onFlushSave={()=>saveNow()}
             onBack={closeDrawer}
             onComplete={(baseline) => void completeLevel(view.level, baseline)}
           />
@@ -201,6 +202,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
           saveStatus={status}
           saveError={error}
           onRetrySave={() => void saveNow()}
+          onFlushSave={()=>saveNow()}
           onBack={() => go("")}
           onComplete={(baseline) => void completeLevel(view.level, baseline)}
         />

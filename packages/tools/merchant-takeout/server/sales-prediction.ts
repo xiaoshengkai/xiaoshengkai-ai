@@ -58,7 +58,8 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           if (!forecast) {
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
-          if (forecast.sourceUpdatedAt !== store.updatedAt) {
+          if (store.annualForecast?.id === forecast.id) return NextResponse.json({ok:true,forecast,store});
+          if (!forecast.evidenceKey && forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
           if (forecast.evidenceKey && forecast.evidenceKey !== forecastEvidenceKey(store)) return NextResponse.json({ ok: false, error: "采样或测算依据已变化，请重新生成" }, { status: 409 });
@@ -74,7 +75,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
             return NextResponse.json({ ok: false, error: "推广预算超过店铺上限" }, { status: 400 });
           }
           const applied = applyAnnualForecast(store, forecast);
-          const written = writeStore(applied, forecast.sourceUpdatedAt);
+          const written = writeStore(applied, store.updatedAt);
           return NextResponse.json({ ok: true, forecast, store: written });
         }
 

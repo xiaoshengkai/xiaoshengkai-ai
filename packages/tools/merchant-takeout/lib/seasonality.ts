@@ -28,6 +28,14 @@ export function audienceFactor(bucket: AudienceBucket, calendarMonth: number): n
   return arr[Math.min(11, Math.max(0, calendarMonth - 1))];
 }
 
+/** 月份只调整分配份额，不再给已计算的总单量打折。保持未舍入精度。 */
+export function monthlyAudienceMix(base:AudienceMix,calendarMonth:number):AudienceMix {
+  const keys=['students','workers','residents','shoppers','other'] as const;
+  const weights=keys.map(k=>base[k]*audienceFactor(k,calendarMonth));
+  const total=weights.reduce((s,n)=>s+n,0);
+  return {...base,...Object.fromEntries(keys.map((k,i)=>[k,total?weights[i]/total*100:0]))};
+}
+
 type CategorySeason = "drink" | "hot" | "light" | "stable";
 
 export function categorySeason(category: string): CategorySeason {

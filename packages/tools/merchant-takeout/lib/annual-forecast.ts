@@ -86,7 +86,7 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
 
     const capacity = assumptions.dailyCapacity === null ? Infinity : assumptions.dailyCapacity * assumptions.operatingDays;
     const budget = store.profile.promotionBudgetCap > 0 ? Math.min(assumptions.promotionBudget, store.profile.promotionBudgetCap) : 0;
-    const baselinePromo = assumptions.incrementalCostBase ? Math.round(budget / assumptions.incrementalCostBase) : 0;
+    const baselinePromo = assumptions.incrementalCostBase ? Math.floor(budget / assumptions.incrementalCostBase) : 0;
     const baseline = Math.min(capacity, Math.max(0, r2(base.baseline * factor * assumptions.captureBase)));
     const conservative = Math.min(capacity, Math.max(0, r2(base.conservative * factor * assumptions.captureLow)));
     const optimistic = Math.min(capacity, Math.max(0, r2(base.optimistic * factor * assumptions.captureHigh)));
@@ -275,9 +275,9 @@ export async function predictAnnualForecast(
     const conf = computeConfidence(store, parsed.sources.length > 0);
     return {
       ...wrap(parsed.months, {
-         basis: [...comparableEvidence(store).basis, ...parsed.basis],
+          basis: [...comparableEvidence(store).basis,'实际公式：竞店分位 × 获客假设 × 爬坡 × 客群季节 × 品类季节 × 时段 × 价格；产能封顶。AI不修改计算数值。'],
          sources: [], // 此调用未联网，AI 自报 URL 不作为核实来源。
-         assumptions: [...comparableEvidence(store).warnings, ...parsed.assumptions],
+          assumptions: comparableEvidence(store).warnings,
          missing: [...comparableEvidence(store).excluded, ...parsed.missing],
       }),
       confidence: conf.confidence,
@@ -300,8 +300,8 @@ export function applyAnnualForecast(store: MerchantStore, forecast: AnnualForeca
     naturalOrders: m.baseline,
     promotionBudget: m.promotionBudget,
     promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0,
-    activities: null,
-    naturalOrdersReference: null,
+    activities: store.sales.find(s=>s.calendarMonth===m.calendarMonth)?.activities ?? null,
+    naturalOrdersReference: store.sales.find(s=>s.calendarMonth===m.calendarMonth)?.naturalOrdersReference ?? null,
   }));
   const { sourceUpdatedAt: _, ...persisted } = valid;
   return {

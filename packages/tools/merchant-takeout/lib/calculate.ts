@@ -20,7 +20,8 @@ import type {
   RentPaymentMonths,
 } from "./types";
 import { merchantDeliveryServiceFee, capDeliveryFee, computeDeliveryFee, computePriceCharge } from "./delivery";
-import { currentDeliveryDistanceMix } from "./delivery-demand";
+import { currentDeliveryDistanceMix,allocateAudienceDestinations,deriveDistanceMix } from "./delivery-demand";
+import { monthlyAudienceMix } from './seasonality';
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -605,7 +606,18 @@ export function calculateSimulation(
   const cumulativeCash: number[] = [];
 
   const months = phases.map((p, idx) => {
-    const result = calculateMonth(store, {
+    const sale=store.sales.find(s=>s.monthIndex===p.monthIndex);
+    const demand=store.deliveryDemand;
+    const location=store.locations.find(l=>l.selected);
+    const base=store.annualForecast?.config.audience??store.profile.audience;
+    let monthStore=store;
+    if(sale?.calendarMonth&&demand?.distanceMix.confirmed&&location&&demand.locationId===location.id){
+      const mix=monthlyAudienceMix(base,Number(sale.calendarMonth.split('-')[1]));
+      const allocations=allocateAudienceDestinations(mix,demand.destinations,location,demand.subjects);
+      const distanceMix=deriveDistanceMix(mix,allocations,location,demand.distanceMix);
+      monthStore={...store,deliveryDemand:{...demand,distanceMix:{...distanceMix,confirmed:true}}};
+    }
+    const result = calculateMonth(monthStore, {
       naturalOrders: p.naturalOrders,
       promotionOrders: p.promotionOrders,
       promotionBudget: p.promotionBudget,

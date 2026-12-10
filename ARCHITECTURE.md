@@ -234,6 +234,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 开店前采样与证据情景
 
+`seasonality.ts#monthlyAudienceMix` 共享月度客群分配，供需求支撑、利润分布及 calculateSimulation 当月配送距离分布使用。`forecast-evidence-panel.tsx` 分组展示依据/缺口/假设，原文二级折叠；预测生成/采用通过宿主 `onFlushSave` 先排空自动保存队列，服务端依据指纹校验后以最新CAS写入，预测ID幂等。
+
 `audience-assumptions.ts` 是无循环依赖的参数 schema 与默认情景；`audience-potential.ts` 按人数/户数转换、目标年龄、频次、可服务率与路线距离生成相对需求、同校区去重、主体贡献和独立敏感性边界；`profile.audiencePotential` 可选存储用户参数。`audience.ts` 对主体模型委托潜力引擎，旧POI降级保留；前端预览参数和依据，明确采用后才改客群。
 
 `lib/subject-evidence.ts` 定义主体规模证据与逐字正文/数字校验；`server/subject-evidence.ts` 从当前存储的选址/主体身份构造查询，复用 search-service 搜索/抓取，再由宿主注入模型提取候选。只返回候选不写规模；`subject-evidence-results.tsx` 核对后保存到 `subjects[].evidence`，只有同单位的入住户数/在校生/员工数允许明确采用规模，规划户数与年轻人口单独留为资料。主体管理分页20条、代表点真实骑行距离常驻，成员POI按需展开；黄金选址地址/成本分区折叠，高级POI表折叠分页；确认按钮常驻且重复点击不重写，保存提示消费宿主自动保存状态。

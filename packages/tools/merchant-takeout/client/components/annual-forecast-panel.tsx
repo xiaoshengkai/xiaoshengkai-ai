@@ -7,6 +7,7 @@ import type { MerchantStore, BusinessHour, AnnualForecastDraft } from "../../lib
 import { BASE } from "../../../client/base";
 import { merchantErrorMessage, useMerchantApi } from "./api";
 import AnnualForecastChart from "./charts/annual-forecast-chart";
+import ForecastEvidencePanel from './forecast-evidence-panel';
 import { createForecastConfigKey, isCurrentRequest, mergeAppliedForecast } from "../../lib/client-state";
 import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "../../lib/forecast-evidence";
 import { buildPhases, calculateSimulation } from "../../lib/calculate";
@@ -21,9 +22,11 @@ const HOURS: { key: BusinessHour; label: string }[] = [
 export default function AnnualForecastPanel({
   store,
   onUpdate,
+  onFlushSave,
 }: {
   store: MerchantStore;
   onUpdate: Dispatch<SetStateAction<MerchantStore>>;
+  onFlushSave?:()=>Promise<MerchantStore|undefined>;
 }) {
   const api = useMerchantApi();
   const [predicting, setPredicting] = useState(false);
@@ -70,6 +73,7 @@ export default function AnnualForecastPanel({
     setPredicting(true);
     setForecast(null);
     try {
+      if(onFlushSave && !await onFlushSave())throw new Error('当前编辑保存失败，请保存成功后再生成');
       const res = await api(`${BASE}/api/tools/merchant-takeout/sales-prediction`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,6 +100,7 @@ export default function AnnualForecastPanel({
     const requested = store;
     setApplying(true);
     try {
+      if(onFlushSave && !await onFlushSave())throw new Error('当前编辑保存失败，请保存成功后再采用');
       const res = await api(`${BASE}/api/tools/merchant-takeout/sales-prediction`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -209,7 +214,7 @@ export default function AnnualForecastPanel({
               <dl className="space-y-1.5 text-muted-foreground"><div className="flex justify-between gap-2"><dt>全年订单</dt><dd className="tabular-nums text-foreground">{Math.round(sim.months.reduce((n,m)=>n+m.result.totalOrders,0)).toLocaleString('zh-CN')} 单</dd></div><div className="flex justify-between gap-2"><dt>现金最低点</dt><dd className={`tabular-nums ${sim.minCash<0?'text-orange':'text-foreground'}`}>¥{Math.round(sim.minCash).toLocaleString('zh-CN')}</dd></div></dl>
             </div>;
           })}</div>
-          <details className="text-xs"><summary>查看计算依据与缺失数据</summary>{[...forecast.basis,...forecast.missing,...forecast.assumptions].map((x,i)=><p key={i}>{x}</p>)}</details>
+          <ForecastEvidencePanel evidence={forecast} />
 
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
             {forecast.months.map((m) => (
@@ -221,22 +226,15 @@ export default function AnnualForecastPanel({
             ))}
           </div>
 
-          {forecast.assumptions.length > 0 && (
-            <div className="text-[11px] text-muted-foreground">
-              {forecast.assumptions.map((a) => (
-                <div key={a}>· {a}</div>
-              ))}
-            </div>
-          )}
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => void apply()}
-              disabled={applying}
+               disabled={applying || store.annualForecast?.id===forecast.id}
               className="brutal-btn inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold bg-lime text-foreground disabled:opacity-50"
             >
               {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              确认采用
+               {store.annualForecast?.id===forecast.id?'已采用此预测':'确认采用'}
             </button>
             <button
               onClick={() => void predict()}

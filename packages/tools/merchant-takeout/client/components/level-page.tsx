@@ -35,6 +35,7 @@ interface LevelPageProps {
   saveStatus: SaveStatus;
   saveError: string | null;
   onRetrySave: () => void;
+  onFlushSave?:()=>Promise<MerchantStore|undefined>;
   onBack: () => void;
   onComplete: (baseline: MerchantStore) => void;
 }
@@ -43,12 +44,13 @@ function LevelBody({
   store,
   level,
   onChange,
-  saveStatus,saveError,onRetrySave,
+  saveStatus,saveError,onRetrySave,onFlushSave,
 }: {
   store: MerchantStore;
   level: MerchantLevelId;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
   saveStatus?:SaveStatus;saveError?:string|null;onRetrySave?:()=>void;
+  onFlushSave?:()=>Promise<MerchantStore|undefined>;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
@@ -127,7 +129,7 @@ function LevelBody({
         <div className="space-y-4">
           <AudienceMixEditor store={store} onChange={(profile) => set({ profile })} />
           <BasketPrefMatrix store={store} onChange={onChange} />
-          <AnnualForecastPanel store={store} onUpdate={onChange} />
+          <AnnualForecastPanel store={store} onUpdate={onChange} onFlushSave={onFlushSave} />
           <DemandSupportPanel store={store} />
           <RiskTaxEditor
             loss={store.loss}
@@ -146,6 +148,7 @@ export default function LevelPage({
   saveStatus,
   saveError,
   onRetrySave,
+  onFlushSave,
   onBack,
   onComplete,
 }: LevelPageProps) {
@@ -235,7 +238,7 @@ export default function LevelPage({
 
       {/* 关卡表单 */}
       <ReferenceProvider store={store} updateStore={onChange}>
-        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} />
+        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onFlushSave={onFlushSave} />
       </ReferenceProvider>
     </div>
   );

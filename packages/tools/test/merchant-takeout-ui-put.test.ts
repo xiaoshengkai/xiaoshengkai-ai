@@ -11,6 +11,7 @@ import ProductEditor, { emptyProduct } from "../merchant-takeout/client/componen
 import BasketEditor from "../merchant-takeout/client/components/basket-editor";
 import ActivityEditor from "../merchant-takeout/client/components/activity-editor";
 import DemandSubjectEditor from "../merchant-takeout/client/components/demand-subject-editor";
+import { inferAudienceMix } from "../merchant-takeout/lib/audience";
 import { createDemandSubjects, applyDeliveryAnalysis, updateDemandSubject, groupDemandSubjects, ungroupDemandSubject } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { SHAOXING_CONTRACT } from "../merchant-takeout/lib/platform";
@@ -85,6 +86,46 @@ test("real platform toggle enables then disables priceCharge through PUT and GET
   assert.equal(store.platformRules.priceCharge, null);
   store = await save(store);
   assert.equal(store.platformRules.priceCharge, null);
+});
+
+test("批量相对规模保存：仅更改所选未核实主体，保留已核实数值", async () => {
+  let store=writeStore(deliveryStore());
+  store.deliveryDemand!.subjects[0].scale={mode:'exact',sizeClass:null,value:800,unit:'households',basis:'verified'};
+  const original=structuredClone(store.deliveryDemand!.subjects[0]);
+  const render=editor(()=>DemandSubjectEditor({model:store.deliveryDemand!,origin:store.locations[0],onChange:model=>{store={...store,deliveryDemand:model};}}));
+  click(render,`全选当前筛选（${store.deliveryDemand!.subjects.length}）`);
+  nodes(render()).find(n=>n.props?.['aria-label']==='批量规模档').props.onChange({target:{value:'large'}});
+  click(render,'应用到所选（保留已核实/数值规模）');
+  assert.deepEqual(store.deliveryDemand!.subjects[0],original);
+  assert.ok(store.deliveryDemand!.subjects.slice(1).every(s=>s.scale.sizeClass==='large'&&s.scale.basis==='estimated'));
+  await save(store);
+});
+
+test("客群主体建议对归组与档位敏感且不固定58%", () => {
+  const store=deliveryStore();
+  const d=store.deliveryDemand!;
+  d.destinations[0].kind='students'; d.subjects[0].kind='students';d.subjects[0].scale.unit='people';
+  const first=inferAudienceMix(store.locations[0],'炸鸡汉堡',d);
+  d.subjects[0].scale={mode:'class',sizeClass:'large',value:null,unit:'people',basis:'estimated'};
+  const second=inferAudienceMix(store.locations[0],'炸鸡汉堡',d);
+  assert.ok(second.audience.students>first.audience.students);
+  assert.notEqual(first.audience.students,58);
+  assert.equal(second.audience.confirmed,false);
+});
+
+test('已确认模型刷新后按钮常驻，重复点击不写入，主体摘要显示真实骑行距离',()=>{
+  const store=deliveryStore();
+  store.deliveryDemand!.distanceMix.confirmed=true;
+  let writes=0;
+  const render=editor(()=>DeliveryDemandPanel({store,onChange:()=>{writes++;},saveStatus:'saved'}));
+  click(render,'配送覆盖模型已确认');
+  assert.equal(writes,0);
+  click(render,'配送覆盖模型已确认');
+  assert.equal(writes,0);
+  const subjects=editor(()=>DemandSubjectEditor({model:store.deliveryDemand!,origin:store.locations[0],onChange:()=>{}}));
+  const summaries=nodes(subjects()).filter(n=>n.type==='summary').map(text).join('\n');
+  assert.match(summaries,/真实骑行/);
+  assert.match(summaries,/规模未知/);
 });
 
 test("confirmed residents50/other50 survives real PUT and edit+rederive+confirm in one PUT", async () => {

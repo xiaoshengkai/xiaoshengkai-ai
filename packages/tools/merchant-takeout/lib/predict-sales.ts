@@ -5,6 +5,7 @@
  */
 import type { Competitor, MerchantStore } from "./types";
 import { hasCompleteMenu } from "./materials";
+import { comparableEvidence } from "./forecast-evidence";
 
 /** 返回 monthlyOrders 中位数；空数组返回 0；忽略 monthlyOrders<=0 的项 */
 export function competitorMedian(competitors: Competitor[]): number {
@@ -47,7 +48,7 @@ export function computeConfidence(store: MerchantStore, hasSources: boolean): Co
   add(10, !!loc && Number.isFinite(loc.lng) && Number.isFinite(loc.lat), "选定一个有效经营地址");
   const ps = loc?.poiStats;
   add(15, !!ps && POI_KEYS.every((k) => Number.isFinite(ps[k])), "完成周边 POI 分类统计");
-  const comps = (loc?.competitorList ?? []).filter((c) => c.monthlyOrders > 0);
+  const comps = comparableEvidence(store).included;
   add(25, comps.length >= 3, "至少录入 3 家竞店的月售");
   add(10, comps.length > 0 && comps.every((c) => c.avgTicket > 0 && c.rating > 0), "补全竞店客单价与评分");
   add(15, hasCompleteMenu(store) && store.baskets.length > 0, "补齐食材库、菜单配方与典型购物篮");
@@ -65,19 +66,7 @@ export function baseOrderRange(store: MerchantStore): {
   baseline: number;
   optimistic: number;
 } {
-  const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
-  const comps = loc?.competitorList ?? [];
-  const med = competitorMedian(comps);
-  const poiCount = loc?.poi?.length ?? 0;
-  const radius = loc?.deliveryRadius ?? 0;
-
-  let baseline = med > 0 ? med * 0.8 : 200;
-  baseline += poiCount * 40;
-  baseline += Math.max(0, radius - 2) * 30;
-  baseline = Math.max(20, Math.round(baseline));
-
-  const conservative = Math.max(10, Math.round(baseline * 0.6));
-  const optimistic = Math.round(baseline * 1.5);
+  const { conservative, baseline, optimistic } = comparableEvidence(store);
   return { conservative, baseline, optimistic };
 }
 

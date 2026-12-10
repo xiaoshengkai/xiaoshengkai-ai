@@ -532,10 +532,12 @@ test("invalidateChangedDeliveryModel：选址事实或客群变化清除旧模�
     { ...previous, locations: previous.locations.map((location) => ({ ...location, id: "new-loc" })) },
     { ...previous, locations: previous.locations.map((location) => ({ ...location, lng: 121 })) },
     { ...previous, locations: previous.locations.map((location) => ({ ...location, lat: 31 })) },
-    { ...previous, profile: { ...previous.profile, audience: { ...previous.profile.audience!, students: 1 } } },
   ]) {
     assert.equal(invalidateChangedDeliveryModel(previous, next).deliveryDemand, null);
   }
+  const changed= invalidateChangedDeliveryModel(previous,{...previous,profile:{...previous.profile,audience:{...previous.profile.audience,students:1}}});
+  assert.equal(changed.deliveryDemand?.destinations,previous.deliveryDemand.destinations);
+  assert.equal(changed.deliveryDemand?.distanceMix.confirmed,false);
   assert.equal(invalidateChangedDeliveryModel(previous, { ...previous, profile: { ...previous.profile, name: "无关变化" } }).deliveryDemand, previous.deliveryDemand);
 });
 

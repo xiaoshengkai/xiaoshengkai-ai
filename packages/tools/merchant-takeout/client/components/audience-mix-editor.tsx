@@ -21,7 +21,7 @@ export default function AudienceMixEditor({
   onChange: (profile: StoreProfile) => void;
 }) {
   const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
-  const inferred = inferAudienceMix(loc, store.profile.category);
+  const inferred = inferAudienceMix(loc, store.profile.category, store.deliveryDemand ?? undefined);
   const audience = store.profile.audience ?? {
     students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false,
   };
@@ -46,7 +46,7 @@ export default function AudienceMixEditor({
         onClick={applyInfer}
         className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
       >
-        <Sparkles className="w-3.5 h-3.5" /> 按周边 POI 自动估算
+        <Sparkles className="w-3.5 h-3.5" /> 按周边主体生成客群建议
       </button>
 
       {inferred.basis.length > 0 && (

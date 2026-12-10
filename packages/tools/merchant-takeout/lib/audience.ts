@@ -5,10 +5,10 @@
  * 规则：
  * 1. 「学校」类 POI 不直接等同大学生：只有名称明确命中高校才计入。
  * 2. 有 poiStats 时住宅/写字楼/商场只按分类统计计数，名称样本不重复累计（高校名称除外——stats 不含高校分类）。
- * 3. 明确识别高校时设大学生占比下限：1 个 40%，≥2 个或大学城/学生公寓 50%；
- *    学生偏好品类（炸鸡汉堡等）再 +8，封顶 65%（原始信号本身高于 65% 时不降低）。
+ * 3. 优先归组主体的相对档位与距离信号；无主体时旧 POI 仅作低可信线索，不设高校下限或品类加成。
  */
-import type { StoreLocation, AudienceMix, AudienceBucket } from "./types";
+import type { StoreLocation, AudienceMix, AudienceBucket, DeliveryDemandModel } from "./types";
+import { activeDemandSubjects, effectiveDistanceKm, destinationDistanceWeight, SIZE_CLASS_WEIGHTS } from "./delivery-demand";
 
 export type { AudienceBucket };
 
@@ -16,26 +16,6 @@ const STUDENT_KEYWORDS = ["大学", "学院", "职业技术", "高等专科", "�
 const WORKER_KEYWORDS = ["写字楼", "产业园", "办公楼", "科技园", "商务", "软件园", "创业园", "大厦", "总部", "孵化器"];
 const RESIDENT_KEYWORDS = ["住宅", "小区", "公寓", "社区", "花园", "苑", "家园", "新村", "宿舍", "家属院", "城中村"];
 const SHOPPER_KEYWORDS = ["商场", "购物中心", "步行街", "景区", "火车站", "高铁", "地铁站", "商圈", "广场", "万达", "万象城", "大悦城", "奥莱", "商业街"];
-
-/** 强高校信号：命中即按 50% 下限处理（哪怕只识别到 1 个） */
-const STRONG_CAMPUS_KEYWORDS = ["大学城", "学生公寓"];
-
-/** 学生偏好品类：外卖高频、客单低，高校周边占比再 +8（封顶 65） */
-const STUDENT_PREFERRED_CATEGORIES = [
-  "快餐便当",
-  "炸鸡汉堡",
-  "米粉面馆",
-  "麻辣烫冒菜",
-  "烧烤夜宵",
-  "饺子馄饨",
-  "奶茶饮品",
-  "甜品小吃",
-];
-
-/** 学生占比下限与品类加成的封顶 */
-const STUDENT_FLOOR = { single: 40, strong: 50 };
-const STUDENT_CAP = 65;
-const CATEGORY_BONUS = 8;
 
 /** 分类单条 POI 名称；无法归类返回 null */
 export function classifyPoi(name: string): AudienceBucket | null {
@@ -87,39 +67,28 @@ export interface AudienceInference {
   confidence: "low" | "medium" | "high";
 }
 
-const OTHER_KEYS: AudienceBucket[] = ["workers", "residents", "shoppers", "other"];
-
-/**
- * 把大学生占比抬到 target，其余客群按当前占比等比压缩（四舍五入 + 差额归最大项，保证合计恰为 100）。
- * target ≤ 当前值或其余合计为 0 时不动作。
- */
-function liftStudents(mix: Omit<AudienceMix, "confirmed">, target: number): Omit<AudienceMix, "confirmed"> {
-  const othersTotal = OTHER_KEYS.reduce((s, k) => s + Math.max(0, mix[k]), 0);
-  if (target <= mix.students || othersTotal <= 0) return mix;
-  const remaining = 100 - target;
-  const scaled = OTHER_KEYS.map((k) => Math.round((Math.max(0, mix[k]) / othersTotal) * remaining));
-  const diff = remaining - scaled.reduce((s, n) => s + n, 0);
-  const largestIdx = scaled.indexOf(Math.max(...scaled));
-  scaled[largestIdx] += diff;
-  return {
-    students: target,
-    workers: scaled[0],
-    residents: scaled[1],
-    shoppers: scaled[2],
-    other: scaled[3],
-  };
-}
-
 /**
  * 推断周边客群构成：
  * 1. 有 poiStats：住宅/写字楼/商场按分类统计计数；名称样本只用于识别高校（不重复累计）。
  *    无 poiStats（旧数据）：全部按名称关键词分类计数。
- * 2. 明确命中高校 → 大学生占比下限（1 个 40%；≥2 或大学城/学生公寓 50%）；
- *    学生偏好品类 +8，封顶 65（原始信号更高时不降低）。
+ * 2. 不由校园名称推断人口下限，不因品类固定提高学生占比。
  * 3. 归一化到 100。无任何信号返回全 0（低可信）。
  */
-export function inferAudienceMix(location: StoreLocation | undefined, category = ""): AudienceInference {
+export function inferAudienceMix(location: StoreLocation | undefined, category = "", demand?: DeliveryDemandModel): AudienceInference {
   const basis: string[] = [];
+  if (location && demand?.locationId === location.id) {
+    const counts = emptyMix();
+    const rows = activeDemandSubjects(demand.destinations, demand.subjects);
+    for (const { subject, destination } of rows) {
+      // 不跨户/人数直接比较；只有相对档位参与跨客群信号，数值规模不冒充同单位人口。
+      const weight = subject.scale.mode === "class" && subject.scale.sizeClass ? SIZE_CLASS_WEIGHTS[subject.scale.sizeClass] : 3;
+      counts[subject.kind] += weight * destinationDistanceWeight(effectiveDistanceKm(location, destination));
+    }
+    basis.push(`使用 ${demand.radiusKm}km 范围内 ${rows.length} 个启用归组主体，按相对档位和距离加权；不是人口或真实订单比例`);
+    basis.push(`${rows.filter(r => r.subject.scale.mode !== 'class').length} 个主体使用默认相对中档；户与人数不跨单位相加`);
+    if (!demand.poiSearch?.complete) basis.push("POI 非全量或完整性未知，未对缺失数据外推");
+    return { audience: { ...normalizeMix(counts), confirmed: false }, basis, confidence: "low" };
+  }
   const names = location?.poi ?? [];
   const ps = location?.poiStats;
   const counts = emptyMix();
@@ -155,22 +124,11 @@ export function inferAudienceMix(location: StoreLocation | undefined, category =
   const total = Object.values(counts).reduce((s, n) => s + n, 0);
   let mix: Omit<AudienceMix, "confirmed"> = total > 0 ? normalizeMix(counts) : { ...counts };
 
-  // 高校下限 + 品类加成
-  if (studentPoi.length > 0) {
-    const strongCampus = names.some((n) => STRONG_CAMPUS_KEYWORDS.some((k) => n.includes(k)));
-    const floor = studentPoi.length >= 2 || strongCampus ? STUDENT_FLOOR.strong : STUDENT_FLOOR.single;
-    const bonus = STUDENT_PREFERRED_CATEGORIES.includes(category) ? CATEGORY_BONUS : 0;
-    basis.push(`高校客群基础下限 ${floor}%`);
-    if (bonus > 0) basis.push(`${category} 属学生偏好品类：+${bonus}%`);
-    const target = mix.students > STUDENT_CAP ? mix.students : Math.min(Math.max(mix.students, floor) + bonus, STUDENT_CAP);
-    mix = liftStudents(mix, target);
-  }
+  basis.push("仅使用选址首批 POI 线索，各类采样口径不一致；建议先完成配送主体管理，不能视为真实客群占比");
 
   const audience: AudienceMix = { ...mix, confirmed: false };
 
   let confidence: AudienceInference["confidence"] = "low";
-  if (total >= 5) confidence = "high";
-  else if (total >= 2) confidence = "medium";
   if (total === 0) basis.push("周边 POI 数据不足，客群占比需手动填写");
 
   return { audience, basis, confidence };

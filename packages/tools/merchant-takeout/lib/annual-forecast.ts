@@ -2,7 +2,7 @@
  * 外卖开店模拟器 — 年度 12 个月销量与推广预测引擎
  * ============================================================================
  * 确定性骨架：基础单量 × 开业爬坡 × 客群季节 × 品类季节 × 营业时段。
- * AI 只在 ±20% 内校正订单、推荐推广预算（不超过上限），并给出解释。
+ * 可比竞店分位 × 显式获客假设，推广由预算/增量成本推导；AI 仅解释证据。
  * AI 失败或非法时回退纯确定性结果，绝不抛错。
  */
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,10 @@ import { annualForecastDraftSchema } from "./schema";
 import { baseOrderRange, computeConfidence, clampPromotionBudget, competitorMedian, averageTicket } from "./predict-sales";
 import { rampFactor, audienceFactor, categoryFactor, hoursFactor, seasonTags } from "./seasonality";
 import { basketPriceAcceptance } from "./market-menu";
+import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "./forecast-evidence";
+import { calculateSimulation, buildPhases } from "./calculate";
+import { buildDemandSupport } from "./delivery-demand";
+import { forecastEvidenceKey } from "./forecast-utils";
 
 const r2 = (n: number) => Math.round(n);
 
@@ -60,6 +64,8 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
   const audience = config.audience;
   const category = store.profile.category || "";
   const priceAcc = basketPriceAcceptance(store); // 周边价格接受度（竞店热销数据驱动）
+  const evidence = comparableEvidence(store);
+  const assumptions = store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS;
 
   return Array.from({ length: 12 }, (_, i) => {
     const monthIndex = (i + 1) as MonthIndex;
@@ -72,14 +78,21 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
     const factor = ramp * aud * cat * hours * priceAcc.factor;
     const tags = seasonTags(calendarNum, category, audience ?? { students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false });
     const reasons = [
+      ...evidence.warnings,
       ...(tags.length > 0 ? [`${cal} 属于${tags.join("、")}`] : []),
       `爬坡系数 ${ramp.toFixed(2)}，客群系数 ${aud.toFixed(2)}，品类系数 ${cat.toFixed(2)}`,
       ...(priceAcc.reason ? [priceAcc.reason] : []),
     ];
 
-    const baseline = Math.max(0, r2(base.baseline * factor));
-    const conservative = Math.max(0, r2(base.conservative * factor));
-    const optimistic = Math.max(0, r2(base.optimistic * factor));
+    const capacity = assumptions.dailyCapacity === null ? Infinity : assumptions.dailyCapacity * assumptions.operatingDays;
+    const budget = store.profile.promotionBudgetCap > 0 ? Math.min(assumptions.promotionBudget, store.profile.promotionBudgetCap) : 0;
+    const baselinePromo = assumptions.incrementalCostBase ? Math.round(budget / assumptions.incrementalCostBase) : 0;
+    const baseline = Math.min(capacity, Math.max(0, r2(base.baseline * factor * assumptions.captureBase)));
+    const conservative = Math.min(capacity, Math.max(0, r2(base.conservative * factor * assumptions.captureLow)));
+    const optimistic = Math.min(capacity, Math.max(0, r2(base.optimistic * factor * assumptions.captureHigh)));
+    reasons.push(`新店相对竞店获客水平假设 ${assumptions.captureLow}/${assumptions.captureBase}/${assumptions.captureHigh}（非实测）`);
+    if (assumptions.dailyCapacity) reasons.push(`月产能上限 ${capacity} 单（${assumptions.operatingDays}天）`);
+    if (budget) reasons.push(`推广预算 ${budget} 元，增量成本假设 ${assumptions.incrementalCostLow ?? '?'}/${assumptions.incrementalCostBase ?? '?'}/${assumptions.incrementalCostHigh ?? '?'} 元/单；须为扣除自然挤占后的增量成本，不另算复购`);
 
     return {
       monthIndex,
@@ -87,8 +100,8 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
       conservative,
       baseline,
       optimistic,
-      promotionBudget: 0,
-      promotionOrders: 0,
+      promotionBudget: budget,
+      promotionOrders: Math.max(0, Math.min(baselinePromo, capacity - baseline)),
       rampFactor: ramp,
       audienceFactor: aud,
       categoryFactor: cat,
@@ -96,12 +109,6 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
       reasons,
     };
   });
-}
-
-function clampCorrection(v: unknown): number {
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return 1;
-  return Math.min(1.2, Math.max(0.8, n));
 }
 
 const monthSchema = z.strictObject({
@@ -144,7 +151,7 @@ function stringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
-/** 解析并合并 AI 校正：订单 ×correction（±20%），预算截到上限；非法回退确定性 */
+/** 兼容 AI 输出旧数值字段，但不采用其销量与推广造数；仅提取解释。 */
 export function parseAnnualJson(
   text: string,
   store: MerchantStore,
@@ -164,32 +171,7 @@ export function parseAnnualJson(
 
     const parsed = annualJsonSchema.parse(JSON.parse(jsonText));
     const det = buildAnnualMonths(store, config);
-    const cap = store.profile.promotionBudgetCap;
-
-    const byMonth = new Map<number, { correction: number; budget: number; orders: number }>();
-    for (const month of parsed.months ?? []) {
-      const budget = clampPromotionBudget(month.promotionBudget ?? 0, cap);
-      // ponytail: 预算为 0 时新增订单必须为 0，避免 AI 凭空造出零成本订单
-      const orders = budget > 0 ? Math.max(0, Math.round(month.promotionOrders ?? 0)) : 0;
-      byMonth.set(month.monthIndex, {
-        correction: clampCorrection(month.correction ?? 1),
-        budget,
-        orders,
-      });
-    }
-
-    const months = det.map((d) => {
-      const adj = byMonth.get(d.monthIndex);
-      const c = adj?.correction ?? 1;
-      return {
-        ...d,
-        conservative: Math.max(0, r2(d.conservative * c)),
-        baseline: Math.max(0, r2(d.baseline * c)),
-        optimistic: Math.max(0, r2(d.optimistic * c)),
-        promotionBudget: adj?.budget ?? 0,
-        promotionOrders: adj?.orders ?? 0,
-      };
-    });
+    const months = det;
 
     return {
       months,
@@ -210,6 +192,10 @@ function buildContext(store: MerchantStore, config: AnnualForecastConfig): strin
   const base = baseOrderRange(store);
   const a = config.audience;
   const priceAcc = basketPriceAcceptance(store);
+  const evidence = comparableEvidence(store);
+  const result = calculateSimulation(store, buildPhases(store));
+  const demand = store.deliveryDemand;
+  const support = demand && loc ? buildDemandSupport(config.audience, demand.destinations, demand.subjects, loc, base.baseline) : null;
   return [
     `品类：${store.profile.category || "未填"}，城市：${store.profile.city || "未填"}`,
     `计划开业月：${config.openMonth}`,
@@ -219,6 +205,13 @@ function buildContext(store: MerchantStore, config: AnnualForecastConfig): strin
     `确定性基础区间（保守/基准/乐观）：${base.conservative} / ${base.baseline} / ${base.optimistic}`,
     `月推广预算上限：${store.profile.promotionBudgetCap > 0 ? store.profile.promotionBudgetCap : "未设置"}`,
     ...(priceAcc.reason ? [priceAcc.reason] : []),
+    `可比竞店：${evidence.basis.join('；') || '无，不能生成有锚点销量'}`,
+    `排除样本：${evidence.excluded.join('；') || '无'}`,
+    `限制：${evidence.warnings.join('；')}`,
+    `用户情景假设（非实测，推广净增按预算/增量成本，产能封顶）：${JSON.stringify(store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS)}`,
+    `经营数据（仅用于利润与资金检查，不据此抬高销量）：${JSON.stringify({ materials: store.materials, products: store.products, baskets: store.baskets, activities: store.activities, platform: store.platformRules, staffing: store.staffing, costs: store.costs, loss: store.loss, tax: store.tax })}`,
+    `资金与保本：开业现金需求 ${result.openingCapital.openingCashRequirement}，现金余额 ${result.openingCapital.cashAfterOpening}，保本单量 ${result.months[0]?.result.breakevenOrders ?? '未知'}`,
+    `主体需求支撑（不外推人口，不是销量证据）：${support ? JSON.stringify({ audiences: support.audiences, concentration: support.concentration, farShare: support.farShare, warnings: support.warnings }) : '主体未提供'}`,
   ].join("\n");
 }
 
@@ -226,8 +219,8 @@ const PROMPT = `你是外卖开店年度销量预测助手。依据店铺数据�
 
 必须遵守：
 1. 只输出一个 JSON 对象，不要解释文字、代码块或前后缀。
-2. correction 是对确定性订单的校正系数，范围 0.8~1.2，反映淡旺季、节假日、天气与品类季节性。
-3. promotionBudget 不得超过月推广预算上限；无把握时给 0。
+2. correction 固定1。只解释竞店可比性、需求支撑、季节假设、菜单价格、履约成本、人员与资金风险；不得改写计算结果。
+3. promotionBudget 和 promotionOrders 固定0。没有可验证增量获客成本时不得许诺推广增量，竞店月售已可能含推广。
 4. 严禁编造淘宝闪购内部大数据；资料没有的不写。
 
 JSON 结构：
@@ -250,6 +243,7 @@ export async function predictAnnualForecast(
     const conf = computeConfidence(store, (extra.sources?.length ?? 0) > 0);
     return {
       id: randomUUID(),
+      evidenceKey: forecastEvidenceKey(store),
       createdAt: Date.now(),
       sourceUpdatedAt: store.updatedAt,
       config,
@@ -257,10 +251,10 @@ export async function predictAnnualForecast(
       confidence: conf.confidence,
       score: conf.score,
       suggestions: conf.suggestions,
-      basis: [],
+       basis: comparableEvidence(store).basis,
       sources: [],
-      assumptions: [],
-      missing: [],
+       assumptions: comparableEvidence(store).warnings,
+       missing: comparableEvidence(store).excluded,
       ...extra,
     };
   };
@@ -281,10 +275,10 @@ export async function predictAnnualForecast(
     const conf = computeConfidence(store, parsed.sources.length > 0);
     return {
       ...wrap(parsed.months, {
-        basis: parsed.basis,
-        sources: parsed.sources,
-        assumptions: parsed.assumptions,
-        missing: parsed.missing,
+         basis: [...comparableEvidence(store).basis, ...parsed.basis],
+         sources: [], // 此调用未联网，AI 自报 URL 不作为核实来源。
+         assumptions: [...comparableEvidence(store).warnings, ...parsed.assumptions],
+         missing: [...comparableEvidence(store).excluded, ...parsed.missing],
       }),
       confidence: conf.confidence,
       score: conf.score,

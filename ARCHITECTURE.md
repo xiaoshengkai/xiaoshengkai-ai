@@ -232,6 +232,14 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ## 外卖开店模拟器（merchant-takeout 工具）
 
+### 开店前采样与证据情景
+
+`lib/subject-evidence.ts` 定义主体规模证据与逐字正文/数字校验；`server/subject-evidence.ts` 从当前存储的选址/主体身份构造查询，复用 search-service 搜索/抓取，再由宿主注入模型提取候选。只返回候选不写规模；`subject-evidence-results.tsx` 核对后保存到 `subjects[].evidence`，只有同单位的入住户数/在校生/员工数允许明确采用规模，规划户数与年轻人口单独留为资料。主体管理分页20条、代表点真实骑行距离常驻，成员POI按需展开；黄金选址地址/成本分区折叠，高级POI表折叠分页；确认按钮常驻且重复点击不重写，保存提示消费宿主自动保存状态。
+
+`lib/competitor-sample.ts` 定义 strict 截图草稿（未知数值 null、月售原文/单位/下限、商品价原文、冲突）；`server/competitor-sample.ts` 接收同店 1–6 张截图（单张 8MB、合计24MB，sharp 解码及像素限制），复用 shared 视觉模型生成草稿，来源图存媒体库。`client/components/competitor-import.tsx` 对照图片编辑、显式新增/更新竞店及确认，识别本身不写店铺；采样的 observed/confirmed、平台/日期/token 随竞店存储，旧 v5 可选字段兼容。ai-chat 新增薄 API 委托 `competitor-sample`。
+
+`lib/forecast-evidence.ts` 筛同品类、范围内且订单口径可用的去重竞店，生成 P25/中位/P75 锚点、排除原因；`annual-forecast.ts` 叠加显式获客情景、季节/时段/价格假设、预算÷增量成本与产能上限，AI 只解释前五关证据，不改写销量；无可用样本不生成默认销量。`forecast-utils.ts#forecastEvidenceKey` 跟踪采样、主体、菜单、活动、经营输入变化，旧预测保留但标过期。`merchant-loading.tsx` 复用列表/详情骨架，`demand-subject-editor` 支持折叠/类型筛选/全选/批量调档，`delivery-map` 店铺常驻置顶标签与定位按钮。
+
 ### 配送需求 model v2（顶层仍 strict v5）
 
 `schema.ts` 独立约束 `deliveryDemand.modelVersion:2`、主体唯一归属/同类/代表点/单位/确认正值；`delivery-demand.ts` 提供主体 create/group/ungroup/update、保守重复建议、统一主体分配、距离推导与需求支撑纯函数。旧目的地规模字段暂存迁移档案、禁止运行时消费者读取，主体 scale 是唯一真源。

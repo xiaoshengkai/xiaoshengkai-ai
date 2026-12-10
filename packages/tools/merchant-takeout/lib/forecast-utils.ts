@@ -4,6 +4,14 @@
  */
 import type { MerchantStore, AnnualForecastConfig, AnnualSalesForecast } from "./types";
 
+/** 只记录预测依据，不含采用后写回的 sales/annualForecast 或更新时间。 */
+export function forecastEvidenceKey(store: MerchantStore): string {
+  const value = JSON.stringify([store.profile,store.locations,store.deliveryDemand,store.materials,store.products,store.baskets,store.activities,store.platformRules,store.staffing,store.costs,store.loss,store.tax]);
+  let hash = 2166136261;
+  for (let i=0;i<value.length;i++) hash = Math.imul(hash ^ value.charCodeAt(i),16777619);
+  return `evidence-v1:${(hash>>>0).toString(16)}`;
+}
+
 export type ForecastScenario = "conservative" | "baseline" | "optimistic";
 
 export function forecastConfigMatchesStore(store: MerchantStore, config: AnnualForecastConfig): boolean {
@@ -28,7 +36,7 @@ export function isForecastStale(store: MerchantStore): boolean {
   if (!store.sales || store.sales.length < 12) return true;
   const f = store.annualForecast;
   if (!f || !f.config) return true;
-  return !forecastConfigMatchesStore(store, f.config);
+  return !forecastConfigMatchesStore(store, f.config) || (f.evidenceKey !== undefined && f.evidenceKey !== forecastEvidenceKey(store));
 }
 
 /** 构建指定情景的虚拟店铺：sales[].naturalOrders 使用对应情景值 */
@@ -44,5 +52,11 @@ export function buildScenarioStore(store: MerchantStore, scenario: ForecastScena
     activities: store.sales.find((s) => s.monthIndex === m.monthIndex)?.activities ?? null,
     naturalOrdersReference: null,
   }));
+  const a=store.profile.forecastAssumptions;
+  if(a) for(const s of sales) {
+    const cost=scenario==='conservative'?a.incrementalCostHigh:scenario==='optimistic'?a.incrementalCostLow:a.incrementalCostBase;
+    s.promotionOrders=cost && s.promotionBudget>0 ? Math.floor(s.promotionBudget/cost):0;
+    if(a.dailyCapacity) s.promotionOrders=Math.max(0,Math.min(s.promotionOrders,a.dailyCapacity*a.operatingDays-s.naturalOrders));
+  }
   return { ...store, sales };
 }

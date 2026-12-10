@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { BASE } from "../../client/base";
 import type { MerchantStore } from "../lib/types";
 import Workbench from "./components/workbench";
+import MerchantLoading from "./components/merchant-loading";
 import { merchantErrorMessage, useMerchantApi } from "./components/api";
 
 export default function StorePage() {
@@ -52,10 +53,7 @@ export default function StorePage() {
         ) : store ? (
           <Workbench initialStore={store} />
         ) : (
-          <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
-            <span className="text-3xl">🏪</span>
-            <p className="text-sm">加载中…</p>
-          </div>
+          <MerchantLoading />
         )}
       </div>
     </div>

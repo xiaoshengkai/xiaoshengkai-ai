@@ -67,7 +67,7 @@ test("buildAnnualMonths 大学生暑假低于开学季（同爬坡阶段比较�
   assert.ok(jul!.baseline < sep!.baseline, "大学生 7 月（暑假）应低于 9 月（开学季）");
 });
 
-test("parseAnnualJson 校正系数钳制在 ±20%，预算截到上限", () => {
+test("AI 不能改写销量证据或凭空叠加推广", () => {
   const store = makeStore();
   const det = buildAnnualMonths(store, config());
   const json = JSON.stringify({
@@ -77,8 +77,9 @@ test("parseAnnualJson 校正系数钳制在 ±20%，预算截到上限", () => {
   const parsed = parseAnnualJson(json, store, config());
   assert.ok(parsed);
   const m = parsed!.months.find((x) => x.monthIndex === 1)!;
-  assert.ok(Math.abs(m.baseline - det[0].baseline * 1.2) < 1.1, "correction 应被钳制到 1.2");
-  assert.ok(m.promotionBudget <= 3000, "预算应截到上限");
+  assert.equal(m.baseline, det[0].baseline);
+  assert.equal(m.promotionBudget, 0);
+  assert.equal(m.promotionOrders, 0);
 });
 
 test("parseAnnualJson 拒绝 AI 输出未知字段", () => {

@@ -1,4 +1,5 @@
 "use client";
+import MerchantLoading from "./components/merchant-loading";
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -176,10 +177,7 @@ export default function MerchantTakeoutPage() {
       {/* 列表 */}
       <div className="flex-1 overflow-auto p-4">
         {loading ? (
-          <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
-            <span className="text-3xl">🏪</span>
-            <p className="text-sm">加载中…</p>
-          </div>
+          <MerchantLoading list />
         ) : loadError ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
             <p className="text-sm text-orange">{loadError}</p>

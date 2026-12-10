@@ -406,6 +406,7 @@ export interface ReferenceRange {
 }
 
 export type MerchantStore = V5MerchantStore;
+export type ForecastAssumptions = NonNullable<V5MerchantStore['profile']['forecastAssumptions']>;
 
 // ── 配送客群与利润分布模型（v4：POI + 规模 + 骑行路线 + 确定性计算） ──
 

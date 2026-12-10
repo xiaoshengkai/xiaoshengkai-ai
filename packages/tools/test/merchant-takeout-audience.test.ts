@@ -40,32 +40,33 @@ test("inferAudienceMix 无数据返回全 0 低可信", () => {
   assert.equal(r.audience.students + r.audience.workers + r.audience.residents + r.audience.shoppers + r.audience.other, 0);
 });
 
-test("1 个高校 + 大量住宅/写字楼：大学生占比下限 40%", () => {
+test("高校不再强制占比下限", () => {
   const r = inferAudienceMix(loc(["学校·中山大学"], { residential: 20, office: 10, school: 1, mall: 0, restaurant: 5 }));
   assert.ok(isMixComplete(r.audience), "占比合计应为 100");
-  assert.ok(r.audience.students >= 40, `大学生占比应不低于 40，实际 ${r.audience.students}`);
+  assert.ok(r.audience.students < 40);
 });
 
-test("学生偏好品类 +8，非偏好品类不加成", () => {
+test("品类不制造学生人口比例", () => {
   const poi = loc(["学校·中山大学"], { residential: 20, office: 10, school: 1, mall: 0, restaurant: 5 });
   const foodie = inferAudienceMix(poi, "炸鸡汉堡").audience;
   const coffee = inferAudienceMix(poi, "咖啡烘焙").audience;
-  assert.equal(foodie.students - coffee.students, 8, "学生偏好品类应比非偏好品类高 8 个百分点");
+  assert.equal(foodie.students, coffee.students);
   assert.ok(isMixComplete(foodie) && isMixComplete(coffee));
 });
 
-test("2 个高校或大学城：大学生占比下限 50%", () => {
+test("两所高校或大学城不再固定50%", () => {
   const two = inferAudienceMix(loc(["学校·中山大学", "学校·杭州电子科技大学"], { residential: 20, office: 10, school: 2, mall: 0, restaurant: 5 }));
-  assert.ok(two.audience.students >= 50, `两所高校应不低于 50，实际 ${two.audience.students}`);
+  assert.ok(two.audience.students < 50);
 
   const town = inferAudienceMix(loc(["学校·某某大学城"], { residential: 20, office: 10, school: 2, mall: 0, restaurant: 5 }));
-  assert.ok(town.audience.students >= 50, `大学城应不低于 50，实际 ${town.audience.students}`);
+  assert.ok(town.audience.students < 50);
 });
 
-test("品类加成上限 65%，原始信号高于 65% 不降低", () => {
+test("不施加65%封顶或加成，保留相对信号并标低可信", () => {
   // 原始信号 60% 学生（3 学生 vs 2 上班族），+8 应被钳到 65
   const capped = inferAudienceMix(loc(["大学A", "大学B", "大学C", "写字楼A", "写字楼B"]), "炸鸡汉堡");
-  assert.equal(capped.audience.students, 65, `加成后应钳制在 65，实际 ${capped.audience.students}`);
+  assert.equal(capped.audience.students, 60);
+  assert.equal(capped.confidence, 'low');
 
   // 原始信号 100% 学生（仅高校 POI），不因规则降低
   const raw = inferAudienceMix(loc(["大学A", "大学B", "大学C"]), "炸鸡汉堡");

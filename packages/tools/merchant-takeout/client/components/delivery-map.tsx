@@ -35,6 +35,7 @@ const KIND_LABELS: Record<DemandDestinationKind, string> = {
 
 export default function DeliveryMap({ store }: { store: MerchantStore }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<any>(null);
   const [selected, setSelected] = useState<DeliveryMapRoute | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [retry, setRetry] = useState(0);
@@ -79,17 +80,20 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
         },
         onStatus: setStatus,
         cleanup: () => {
+          mapRef.current = null;
           disposed = true;
           listeners.forEach((off) => off());
           clearTimers();
         },
         fit: (map) => map.setFitView(overlays, false, [36, 36, 36, 36]),
         initialize: (map) => {
+          mapRef.current = map;
           const storeMarker = new AMap.Marker({
             position: [location.lng, location.lat],
-            title: location.name,
-            content: '<div style="width:18px;height:18px;border-radius:50%;background:#1c1917;border:4px solid #f59e0b"></div>',
-            offset: new AMap.Pixel(-9, -9),
+            title: `我的店铺：${store.profile.name}`,
+            content: '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;transform:translate(-50%,-100%);padding:7px 10px;background:#f97316;color:white;border:3px solid #1c1917;border-radius:10px 10px 10px 0;box-shadow:3px 3px 0 #1c1917;font-size:13px;font-weight:800"><span style="font-size:20px">⌂</span>我的店铺</div>',
+            offset: new AMap.Pixel(0, 0),
+            zIndex: 10000,
           });
           storeMarker.setMap(map);
           overlays.push(storeMarker);
@@ -171,6 +175,7 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
     <div className="space-y-2">
       <div className="flex items-center gap-3 flex-wrap text-[10px] text-muted-foreground">
         <span className="font-bold text-foreground">预计订单流向</span>
+        <span className="font-bold text-orange">⌂ 我的店铺</span>
         {(Object.keys(KIND_COLORS) as DemandDestinationKind[]).map((kind) => (
           <span key={kind} className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full inline-block" style={{ background: KIND_COLORS[kind] }} />
@@ -181,6 +186,7 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
       </div>
 
       <div className="relative brutal bg-muted/10 h-[420px] sm:h-[600px]">
+        {status === 'ready' && <button type="button" onClick={()=>mapRef.current?.setZoomAndCenter(16,[location.lng,location.lat])} className="absolute right-3 top-3 z-10 brutal-btn bg-card px-3 py-2 text-xs font-bold">⌂ 定位我的店铺</button>}
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} className={`absolute inset-0 ${status === "error" ? "hidden" : ""}`} />
         {status === "loading" && (
           <div className="absolute inset-0 grid place-items-center bg-card/80 text-sm font-bold text-foreground">高德地图加载中...</div>

@@ -38,6 +38,7 @@ import {
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
 import NumberField from "./number-field";
+import type { SaveStatus } from "./use-auto-save";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -66,6 +67,7 @@ const ANALYSIS_RADIUS_DEFAULT = 4;
 interface DeliveryDemandPanelProps {
   store: MerchantStore;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
+  saveStatus?:SaveStatus; saveError?:string|null; onRetrySave?:()=>void;
 }
 
 type Phase = "idle" | "searching" | "editing" | "routing" | "done";
@@ -75,10 +77,10 @@ type Phase = "idle" | "searching" | "editing" | "routing" | "done";
  * 搜索目的地 → 楼栋聚合 → 补规模 → 计算骑行路线 → 推导距离分布 → 确认写入。
  * 不展示利润分布（经营结算）和购物篮偏好（第 6 关）。
  */
-export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandPanelProps) {
+export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveError,onRetrySave }: DeliveryDemandPanelProps) {
   const location = store.locations.find((l) => l.selected);
   const demand = currentDeliveryDemand(store);
-  const [phase, setPhase] = useState<Phase>(demand ? "done" : "idle");
+  const [phase, setPhase] = useState<Phase>(demand?.distanceMix.confirmed ? "done" : demand ? "editing" : "idle");
   const [destinations, setDestinations] = useState<DemandDestination[]>(demand?.destinations ?? []);
   const [subjects, setSubjects] = useState<DemandSubject[]>(demand?.subjects ?? []);
   const [radiusKm, setRadiusKm] = useState(demand?.radiusKm ?? ANALYSIS_RADIUS_DEFAULT);
@@ -94,6 +96,13 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const routeGeneration = useRef(0);
   const [amapQueue] = useState(createAmapRequestQueue);
   const operationController = useRef<AbortController | null>(null);
+  const [confirmationRequested,setConfirmationRequested]=useState(false);
+  const [poiPage,setPoiPage]=useState(1);
+  useEffect(()=>{
+    if(!confirmationRequested)return;
+    if(saveStatus==='saved'){toast('配送覆盖模型已保存确认');setConfirmationRequested(false);}
+    if(saveStatus==='error'){toast.error(saveError||'保存失败，请重试');setConfirmationRequested(false);}
+  },[saveStatus,saveError,confirmationRequested]);
 
   const audience = store.profile.audience;
   const busy = searching || routing;
@@ -116,7 +125,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   useEffect(() => {
     if (previousInputSignature.current === inputSignature) return;
     previousInputSignature.current = inputSignature;
-    if (previousLocationSignature.current !== locationSignature) {
+    const locationChanged = previousLocationSignature.current !== locationSignature;
+    if (locationChanged) {
       previousLocationSignature.current = locationSignature;
       setDestinations([]);
       setSubjects([]);
@@ -129,7 +139,11 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     routeGeneration.current++;
     setSearching(false);
     setRouting(false);
-    onChange(current => deliveryInputs(current) === deliveryInputs(store) ? invalidateDeliveryModel(current) : current);
+    onChange(current => deliveryInputs(current) === deliveryInputs(store)
+      ? current.deliveryDemand && !locationChanged
+        ? { ...current, deliveryDemand: { ...current.deliveryDemand, analyzedAt: null, distanceMix: { ...current.deliveryDemand.distanceMix, confirmed: false } } }
+        : invalidateDeliveryModel(current)
+      : current);
   }, [inputSignature, invalidateAnalysis, store, onChange, amapQueue]);
 
   useEffect(() => () => operationController.current?.abort(), []);
@@ -451,9 +465,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   }, [poiSearch, location, store, onChange, destinations, subjects]);
 
   const applyToModel = useCallback(() => {
+    if(demand?.distanceMix.confirmed){toast(saveStatus==='error'?'模型保存失败，请点击重试保存':saveStatus==='saving'?'正在保存，请稍候':'当前模型已确认，无需重复确认');return;}
     if (poiSearchBlocksConfirm(poiSearch)) {
       toast("POI 搜索不完整，请先接受样本或重新搜索");
-      setPhase("editing");
       setAnalysisSignature(null);
       return;
     }
@@ -465,8 +479,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     const analyzedAt = Date.now();
     onChange(current => deliveryInputs(current) === deliveryInputs(store)
       ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...derivedMix, confirmed: true }, analyzedAt, subjects) : current);
-    toast("🟢 配送覆盖模型已确认");
-  }, [location, radiusKm, derivedMix, analysisSignature, destinations, subjects, audience, demand, store, onChange, invalidateAnalysis, poiSearch]);
+    setConfirmationRequested(true);
+    toast("模型已确认，等待保存…");
+  }, [location, radiusKm, derivedMix, analysisSignature, destinations, subjects, audience, demand, store, onChange, invalidateAnalysis, poiSearch,saveStatus]);
 
   const coverage = demandCoverage(destinations, subjects);
 
@@ -522,16 +537,17 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             )}
           </button>
         )}
-        {phase === "done" && derivedMix && (
+        {destinations.length > 0 && (
           <button
             onClick={applyToModel}
-            disabled={busy}
+            disabled={busy || (!demand?.distanceMix.confirmed && (phase !== 'done' || !derivedMix))}
             className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-lime text-white disabled:opacity-50"
           >
-            <CheckCircle2 className="w-3.5 h-3.5" /> 确认配送覆盖模型
+            <CheckCircle2 className="w-3.5 h-3.5" /> {demand?.distanceMix.confirmed ? '配送覆盖模型已确认' : '确认配送覆盖模型'}
           </button>
         )}
       </div>
+      <div role="status" className="text-xs text-muted-foreground">{demand?.distanceMix.confirmed ? <>当前模型已确认 · {saveStatus==='saving'?'保存中…':saveStatus==='error'?'保存失败':`确认时间 ${demand.analyzedAt ? new Date(demand.analyzedAt).toLocaleString('zh-CN'):'未知'}`}</> : '输入变更后需重新推导，再确认；按钮保留，条件不足时禁用。'}{saveStatus==='error'&&<button type="button" onClick={onRetrySave} className="ml-2 underline">重试保存</button>}</div>
 
       {poiSearch && !searching && (
         <div role="status" className="text-[11px] space-y-1">
@@ -568,11 +584,11 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       )}
 
       {/* 目的地列表 */}
-      {location && subjects.length > 0 && <DemandSubjectEditor model={draftModel()} origin={location} disabled={busy} onChange={model => {
+      {location && subjects.length > 0 && <DemandSubjectEditor storeId={store.id} model={draftModel()} origin={location} disabled={busy} onPatchDestination={patchDest} onRemoveDestination={removeDest} onChange={model => {
         invalidateAnalysis(); saveDraft(model.destinations, model.subjects);
       }} />}
       {destinations.length > 0 && (
-        <div className="space-y-1.5">
+        <details className="space-y-1.5"><summary className="cursor-pointer font-bold text-xs">高级 POI 编辑（{destinations.length} 个，坐标/类型/删除，点击展开）</summary>
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
               共 {destinations.length} 个，{destinations.filter((d) => d.enabled).length} 个启用（建议 {ROUTE_MAX_RECOMMENDED} 个，非硬上限）
@@ -583,7 +599,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             </span>
           </div>
 
-          {destinations.map((d) => (
+          <div className="flex gap-3 text-xs"><button type="button" disabled={poiPage<=1} onClick={()=>setPoiPage(p=>p-1)}>上一页</button><span>{poiPage} / {Math.ceil(destinations.length/20)||1}</span><button type="button" disabled={poiPage*20>=destinations.length} onClick={()=>setPoiPage(p=>p+1)}>下一页</button></div>
+          {destinations.slice((poiPage-1)*20,poiPage*20).map((d) => (
             <div key={d.id} className={`brutal p-2 space-y-1.5 ${d.enabled ? "bg-muted/20" : "bg-muted/10 opacity-50"}`}>
               <div className="flex items-center gap-2">
                 <input
@@ -696,7 +713,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
           >
             <Plus className="w-3 h-3" /> 手动添加目的地
           </button>
-        </div>
+        </details>
       )}
 
       {/* 距离分布确认 */}

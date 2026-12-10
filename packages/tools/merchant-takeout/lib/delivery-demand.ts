@@ -466,7 +466,13 @@ export function deliveryInputs(store: MerchantStore): string {
 }
 
 export function invalidateChangedDeliveryModel(previous: MerchantStore, next: MerchantStore): MerchantStore {
-  if (deliveryInputs(previous) !== deliveryInputs(next)) return invalidateDeliveryModel(next);
+  if (deliveryInputs(previous) !== deliveryInputs(next)) {
+    const before=previous.locations.find(l=>l.selected);
+    const after=next.locations.find(l=>l.selected);
+    const samePlace=before && after && before.id===after.id && before.lng===after.lng && before.lat===after.lat && before.name===after.name && before.address===after.address;
+    // 客群校正只使派生结果失效，不能删除用户归组/规模/已查路线。
+    return samePlace && next.deliveryDemand ? { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) } : invalidateDeliveryModel(next);
+  }
   const facts = (store: MerchantStore) => JSON.stringify(store.deliveryDemand && [store.deliveryDemand.subjects, store.deliveryDemand.destinations, store.deliveryDemand.radiusKm]);
   return previous.deliveryDemand && next.deliveryDemand && facts(previous) !== facts(next)
     ? { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) } : next;

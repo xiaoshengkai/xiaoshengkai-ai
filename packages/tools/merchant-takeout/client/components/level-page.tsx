@@ -43,10 +43,12 @@ function LevelBody({
   store,
   level,
   onChange,
+  saveStatus,saveError,onRetrySave,
 }: {
   store: MerchantStore;
   level: MerchantLevelId;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
+  saveStatus?:SaveStatus;saveError?:string|null;onRetrySave?:()=>void;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
@@ -61,13 +63,14 @@ function LevelBody({
     case 2:
       return (
         <div className="space-y-4">
-          <LocationEditor
+          <details open={!selectedLocation} className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">经营地址与地图 · {selectedLocation?.name || '尚未选定地址'}</summary><LocationEditor
             locations={store.locations}
             onChange={(locations) => set({ locations })}
             city={store.profile.city}
-          />
+          /></details>
           {selectedLocation && (
-            <LocationCostForm
+            <details className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">场地成本与竞店采样 · 年租 ¥{selectedLocation.costs.annualRent} · {selectedLocation.competitorList.length} 家竞店</summary><LocationCostForm
+              storeId={store.id}
               location={selectedLocation}
               onChange={(patch) =>
                 set({
@@ -76,9 +79,9 @@ function LevelBody({
                   ),
                 })
               }
-            />
+            /></details>
           )}
-          {selectedLocation && <DeliveryDemandPanel store={store} onChange={onChange} />}
+          {selectedLocation && <DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} />}
         </div>
       );
     case 3:
@@ -232,7 +235,7 @@ export default function LevelPage({
 
       {/* 关卡表单 */}
       <ReferenceProvider store={store} updateStore={onChange}>
-        <LevelBody store={store} level={level} onChange={onChange} />
+        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} />
       </ReferenceProvider>
     </div>
   );

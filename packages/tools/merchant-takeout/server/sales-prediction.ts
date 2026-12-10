@@ -8,13 +8,14 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { readStore, writeStore, StoreConflictError } from "../lib/store";
-import { predictAnnualForecast, applyAnnualForecast, calendarMonths, parseAnnualForecast } from "../lib/annual-forecast";
+import { predictAnnualForecast, applyAnnualForecast, calendarMonths, parseAnnualForecast, buildAnnualMonths } from "../lib/annual-forecast";
 import { isMixComplete } from "../lib/audience";
-import { forecastConfigMatchesStore } from "../lib/forecast-utils";
+import { forecastConfigMatchesStore, forecastEvidenceKey } from "../lib/forecast-utils";
 import type { GetWorkflowModel } from "../lib/model";
 import type { AnnualForecastConfig } from "../lib/types";
 import { z } from "zod";
 import { annualForecastDraftSchema } from "../lib/schema";
+import { comparableEvidence } from "../lib/forecast-evidence";
 import { parseJsonRequest, persistedDataErrorResponse } from "./request";
 
 const configSchema = z.strictObject({
@@ -60,6 +61,12 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           if (forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
+          if (forecast.evidenceKey && forecast.evidenceKey !== forecastEvidenceKey(store)) return NextResponse.json({ ok: false, error: "采样或测算依据已变化，请重新生成" }, { status: 409 });
+          if (forecast.evidenceKey) {
+            const expected = buildAnnualMonths(store, forecast.config);
+            if (forecast.months.some((m,i)=>['baseline','conservative','optimistic','promotionBudget','promotionOrders'].some(k=>m[k as keyof typeof m] !== expected[i][k as keyof typeof m])))
+              return NextResponse.json({ ok:false,error:"预测数值与当前证据或情景假设不一致，请重新生成" },{status:400});
+          }
           if (!forecastConfigMatchesStore(store, forecast.config)) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
@@ -78,6 +85,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
         if (!forecastConfigMatchesStore(store, config)) {
           return NextResponse.json({ ok: false, error: "预测配置尚未保存，请保存后重试" }, { status: 409 });
         }
+        if (!comparableEvidence(store).included.length) return NextResponse.json({ ok: false, error: "没有可比的精确订单口径竞店样本，请先采样并确认；当前可查看保本与自填销量情景" }, { status: 400 });
         const forecast = await predictAnnualForecast(store, config, getWorkflowModel);
         return NextResponse.json({ ok: true, forecast });
       } catch (error) {

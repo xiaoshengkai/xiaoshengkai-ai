@@ -3,6 +3,8 @@
 import { Plus, Trash2, Flame } from "lucide-react";
 import type { Competitor, CompetitorHotProduct } from "../../lib/types";
 import NumberField from "./number-field";
+import CompetitorImport from "./competitor-import";
+import { BASE } from "../../../client/base";
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
@@ -77,13 +79,21 @@ function TextInput({
 }
 
 interface CompetitorEditorProps {
+  storeId?: string;
   competitors: Competitor[];
   onChange: (competitors: Competitor[]) => void;
 }
 
-export default function CompetitorEditor({ competitors, onChange }: CompetitorEditorProps) {
+export default function CompetitorEditor({ competitors, onChange, storeId }: CompetitorEditorProps) {
   const patch = (id: string, p: Partial<Competitor>) =>
-    onChange(competitors.map((x) => (x.id === id ? { ...x, ...p } : x)));
+    onChange(competitors.map((x) => {
+      if (x.id !== id) return x;
+      const next = { ...x, ...p };
+      if (x.sample) next.sample = { ...x.sample, confirmed: { ...x.sample.confirmed,
+        ...Object.fromEntries(Object.entries(p).filter(([k]) => ['name','category','distance','monthlyOrders','avgTicket','rating','activities','hours','note'].includes(k))),
+        ...(p.hotProducts ? {hotProducts:p.hotProducts.map(h=>({name:h.name,actualPrice:h.actualPrice||null,monthlySales:h.monthlySales||null,priceText:x.sample!.confirmed.hotProducts.find(o=>o.name===h.name)?.priceText??'',salesText:x.sample!.confirmed.hotProducts.find(o=>o.name===h.name)?.salesText??'',note:h.note}))}:{}) } };
+      return next;
+    }));
 
   const add = () => onChange([...competitors, emptyCompetitor()]);
   const remove = (id: string) => onChange(competitors.filter((x) => x.id !== id));
@@ -101,6 +111,7 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
 
   return (
     <div className="space-y-2">
+      {storeId && <CompetitorImport storeId={storeId} competitors={competitors} onChange={onChange} />}
       {competitors.length === 0 ? (
         <div className="brutal bg-card p-3 text-xs text-muted-foreground">
           还没有结构化竞店。点击「添加竞店」录入月售、客单价、评分等指标。
@@ -109,6 +120,7 @@ export default function CompetitorEditor({ competitors, onChange }: CompetitorEd
         <ul className="space-y-2">
           {competitors.map((c) => (
             <li key={c.id} className="brutal bg-card p-2.5 space-y-2">
+              {c.sample && <details className="text-xs text-muted-foreground"><summary>采样依据：{c.sample.platform} · {c.sample.sampledAt} · {c.sample.confirmed.orderText || '月售原文未提供'} · {c.sample.confirmed.orderKind === 'lower-bound' ? '下限' : c.sample.confirmed.orderKind === 'exact' ? '展示值':'未知口径'}</summary><p>修改月售数值不改变原始截图和月售单位。如需修正单位或下限性质，请再次截图导入并选择更新此竞店。</p><div className="flex gap-2">{c.sample.images.map(t=><a key={t} href={`${BASE}/m/${t}`} target="_blank" rel="noreferrer">查看来源截图</a>)}</div></details>}
               <div className="flex items-center gap-2">
                 <input
                   type="text"

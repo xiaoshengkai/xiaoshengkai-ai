@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { competitorSampleSchema } from "./competitor-sample";
+import { subjectEvidenceSchema } from "./subject-evidence";
 
 const finite = z.number().finite();
 const nonnegative = finite.nonnegative();
@@ -68,6 +70,7 @@ export const demandSubjectSchema = z.strictObject({
     sizeClass: nullable(z.enum(["small", "medium", "large"])), value: nullable(nonnegative),
     unit: z.enum(["households", "people", "class"]), basis: z.enum(["default", "estimated", "verified"]),
   }),
+  evidence: z.array(subjectEvidenceSchema).max(12).optional(),
 }).superRefine((s, ctx) => {
   if (!s.destinationIds.includes(s.representativeDestinationId) || new Set(s.destinationIds).size !== s.destinationIds.length)
     ctx.addIssue({ code: "custom", message: "代表点必须为成员，成员不能重复" });
@@ -155,6 +158,7 @@ const forecastMonthSchema = z.strictObject({
 });
 
 const annualForecastBaseSchema = z.strictObject({
+  evidenceKey: z.string().optional(),
   id,
   createdAt: nonnegative,
   config: z.strictObject({
@@ -216,6 +220,13 @@ export const merchantStoreV5Schema = z.strictObject({
     experience: z.string(),
     riskNotes: z.string(),
     promotionBudgetCap: nonnegative,
+    forecastAssumptions: z.strictObject({
+      captureLow: ratio, captureBase: ratio, captureHigh: ratio,
+      promotionBudget: nonnegative,
+      incrementalCostLow: nullable(positive), incrementalCostBase: nullable(positive), incrementalCostHigh: nullable(positive),
+      dailyCapacity: nullable(positive), operatingDays: positive.max(31),
+    }).refine(a => a.captureLow <= a.captureBase && a.captureBase <= a.captureHigh, { message: "获客水平情景必须递增" })
+      .refine(a => !a.incrementalCostLow || !a.incrementalCostBase || !a.incrementalCostHigh || (a.incrementalCostLow <= a.incrementalCostBase && a.incrementalCostBase <= a.incrementalCostHigh), { message: "增量获客成本区间必须递增" }).optional(),
     openMonth: z.union([month, z.literal("")]),
     audience: audienceSchema,
     businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"]))
@@ -249,6 +260,12 @@ export const merchantStoreV5Schema = z.strictObject({
       activities: z.string(),
       hours: z.string(),
       note: z.string(),
+      sample: z.strictObject({
+        platform: z.string().max(80), sampledAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        images: z.array(z.string().regex(/^[A-Za-z0-9_-]{16,64}$/)).max(6),
+        observed: competitorSampleSchema,
+        confirmed: competitorSampleSchema,
+      }).optional(),
       hotProducts: z.array(z.strictObject({
         id, name: z.string(), actualPrice: nonnegative, monthlySales: nonnegative, note: z.string(),
       })),

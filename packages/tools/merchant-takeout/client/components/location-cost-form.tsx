@@ -33,6 +33,7 @@ export function defaultLocationCosts(): LocationCosts {
 }
 
 interface LocationCostFormProps {
+  storeId?: string;
   location: StoreLocation;
   onChange: (patch: Partial<StoreLocation>) => void;
 }
@@ -88,7 +89,7 @@ function TextField({
 
 const fmt = formatMoney;
 
-export default function LocationCostForm({ location, onChange }: LocationCostFormProps) {
+export default function LocationCostForm({ location, onChange, storeId }: LocationCostFormProps) {
   const c = location.costs;
   const competitorsId = useId();
   const set = (patch: Partial<LocationCosts>) => onChange({ costs: { ...c, ...patch } });
@@ -179,6 +180,7 @@ export default function LocationCostForm({ location, onChange }: LocationCostFor
       <div>
         <div className="text-xs font-bold text-foreground mb-1.5">竞店卡片</div>
         <CompetitorEditor
+          storeId={storeId}
           competitors={location.competitorList ?? []}
           onChange={(list) => onChange({ competitorList: list })}
         />

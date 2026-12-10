@@ -100,8 +100,11 @@ export function buildAdvisorContext(store: MerchantStore): string {
   const demand = currentDeliveryDemand(store);
   if (demand && demand.destinations.length > 0) {
     const coverage = demandCoverage(demand.destinations, demand.subjects);
+    const sampleNote = demand.poiSearch && !demand.poiSearch.complete
+      ? `（POI 搜索非全量，基于 ${demand.destinations.length} 个已返回样本）`
+      : "";
     lines.push(
-      `【配送客群分析】${demand.subjects.length} 个主体，${demand.destinations.filter((d) => d.enabled).length} 个 POI，路线覆盖 ${Math.round(coverage.routeCoverage * 100)}%，主体规模填写率 ${Math.round(coverage.scaleCoverage * 100)}%。这是资料完整度，不是统计置信度；${coverage.warnings.join("；") || "已填写不代表需求已验证"}。`,
+      `【配送客群分析】${demand.subjects.length} 个主体，${demand.destinations.filter((d) => d.enabled).length} 个 POI，路线覆盖 ${Math.round(coverage.routeCoverage * 100)}%，主体规模填写率 ${Math.round(coverage.scaleCoverage * 100)}%${sampleNote}。这是资料完整度，不是统计置信度；${coverage.warnings.join("；") || "已填写不代表需求已验证"}。`,
     );
     const dist = calculateProfitDistribution(store);
     if (dist) {

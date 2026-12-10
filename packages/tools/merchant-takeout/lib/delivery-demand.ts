@@ -14,6 +14,7 @@ import type {
   DeliveryDemandModel,
   DemandSubject,
   MerchantStore,
+  PoiSearchRecord,
 } from "./types";
 import { demandDestinationSchema, demandSubjectSchema } from "./schema";
 
@@ -187,6 +188,7 @@ export async function searchDemandPoiPages<T>(
   const pages: Array<{ kind: DemandDestinationKind; page: number; pois: T[] }> = [];
   const failedByKind = new Map<PoiPageFailure, number>();
   const failedPages: Array<{ kind: DemandDestinationKind; page: number; reason: PoiPageFailure }> = [];
+  const kindStats: Array<{ kind: DemandDestinationKind; declared: number | null; fetched: number }> = [];
   for (const kind of kinds) {
     let totalPages = Infinity;
     let expectedCount: number | undefined;
@@ -195,12 +197,17 @@ export async function searchDemandPoiPages<T>(
       failedByKind.set(reason, (failedByKind.get(reason) ?? 0) + 1);
       failedPages.push({ kind, page, reason });
     };
+    const recordKind = () => kindStats.push({ kind, declared: expectedCount ?? null, fetched: seen.size });
     for (let page = 1; page <= totalPages; page++) {
       const result = await queue.run(() => search(kind, page), options);
-      if (result.state === "cancelled") return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: true };
+      if (result.state === "cancelled") {
+        recordKind();
+        return { pages, failedByKind, failedPages, kindStats, pauseReason: queue.pauseReason, cancelled: true };
+      }
       if (result.state === "paused") {
         failedPages.push({ kind, page, reason: result.kind ?? queue.pauseReason ?? "unknown" });
-        return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
+        recordKind();
+        return { pages, failedByKind, failedPages, kindStats, pauseReason: queue.pauseReason, cancelled: false };
       }
       if (result.state === "empty") {
         if (expectedCount !== undefined && seen.size < expectedCount) fail(page, "incomplete");
@@ -235,8 +242,9 @@ export async function searchDemandPoiPages<T>(
         break;
       }
     }
+    recordKind();
   }
-  return { pages, failedByKind, failedPages, pauseReason: queue.pauseReason, cancelled: false };
+  return { pages, failedByKind, failedPages, kindStats, pauseReason: queue.pauseReason, cancelled: false };
 }
 
 export const isCurrentGeneration = (generation: number, current: number): boolean => generation === current;
@@ -504,6 +512,7 @@ export function applyDeliveryAnalysis(
       preferencesConfirmed: previous?.preferencesConfirmed ?? false,
       analyzedAt,
       distanceMix: derived,
+      poiSearch: previous?.poiSearch ?? null,
     },
   };
 }
@@ -715,13 +724,30 @@ export async function calculatePendingRoutes(
 
 export function routeAnalysisPhase(
   summary: { pending: number; pauseReason?: AmapErrorKind; failed?: number },
-  poiSearchIncomplete = false,
+  poiSearchBlocked = false,
   destinations: DemandDestination[] = [],
   subjects: DemandSubject[] = [],
 ): { phase: "editing" | "done"; confirmable: boolean } {
   const sizesComplete = subjects.every(s => s.scale.mode !== "exact" || (s.scale.value !== null && s.scale.value > 0));
-  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0 && sizesComplete && !hasDisabledDemandRepresentative(destinations, subjects);
+  const confirmable = !poiSearchBlocked && !summary.pauseReason && summary.pending === 0 && sizesComplete && !hasDisabledDemandRepresentative(destinations, subjects);
   return { phase: confirmable ? "done" : "editing", confirmable };
+}
+
+/**
+ * POI 搜索是否拦截模型确认：
+ * - 无搜索记录（手动目的地）不拦截；
+ * - 完整结束不拦截；
+ * - 截断/暂停且未明确接受样本时拦截。
+ */
+export function poiSearchBlocksConfirm(poiSearch: PoiSearchRecord | null | undefined): boolean {
+  if (!poiSearch) return false;
+  if (poiSearch.complete) return false;
+  return poiSearch.acceptedSampleAt == null;
+}
+
+/** 明确接受「非全量样本」：记录时间戳，后续分析按样本继续。 */
+export function acceptPoiSample(poiSearch: PoiSearchRecord, acceptedSampleAt = Date.now()): PoiSearchRecord {
+  return { ...poiSearch, acceptedSampleAt };
 }
 
 /**

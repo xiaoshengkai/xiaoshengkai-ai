@@ -426,3 +426,6 @@ export type AudienceBasketPreferences = Partial<Record<AudienceBucket, Record<st
 /** 配送需求模型（绑定选址；确认后自动更新五档距离分布） */
 export type DeliveryDemandModel = NonNullable<import("./schema").V5MerchantStore["deliveryDemand"]>;
 export type DemandSubject = DeliveryDemandModel["subjects"][number];
+
+/** POI 搜索记录（每次配送需求搜索的完整性事实，随模型持久化） */
+export type PoiSearchRecord = NonNullable<NonNullable<V5MerchantStore["deliveryDemand"]>["poiSearch"]>;

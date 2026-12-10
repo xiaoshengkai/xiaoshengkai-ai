@@ -111,6 +111,22 @@ export const demandDestinationSchema = z.discriminatedUnion("routeStatus", [
   if (value.sizeMode === "class" && value.sizeClass === null) ctx.addIssue({ code: "custom", path: ["sizeClass"], message: "规模档必填" });
 });
 
+export const poiSearchRecordSchema = z.strictObject({
+  kinds: z.array(z.strictObject({
+    kind: z.enum(["students", "residents", "workers", "shoppers"]),
+    declared: nullable(nonnegative),
+    fetched: nonnegative,
+  })),
+  complete: z.boolean(),
+  failedPages: z.array(z.strictObject({
+    kind: z.enum(["students", "residents", "workers", "shoppers"]),
+    page: z.number().int().positive(),
+    reason: z.string().min(1),
+  })),
+  pauseReason: nullable(z.string()),
+  acceptedSampleAt: nullable(nonnegative),
+});
+
 const forecastMonthSchema = z.strictObject({
   monthIndex: z.number().int().min(1).max(12),
   calendarMonth: month,
@@ -354,6 +370,7 @@ export const merchantStoreV5Schema = z.strictObject({
     preferencesConfirmed: z.boolean(),
     analyzedAt: nullable(nonnegative),
     distanceMix: distanceMixSchema,
+    poiSearch: nullable(poiSearchRecordSchema).optional(),
   })),
 }).superRefine((store, ctx) => {
   const collections: Array<[string, Array<{ id: string }>]> = [

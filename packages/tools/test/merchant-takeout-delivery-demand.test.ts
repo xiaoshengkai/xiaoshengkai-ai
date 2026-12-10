@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import type { AudienceMix, DemandDestination, DeliveryDistanceMix } from "../merchant-takeout/lib/types";
+import type { AudienceMix, DemandDestination, DeliveryDistanceMix, PoiSearchRecord } from "../merchant-takeout/lib/types";
 import {
   DEMAND_KIND_LIMITS,
   SIZE_CLASS_WEIGHTS,
@@ -28,9 +28,11 @@ import {
   searchDemandPoiPages,
   calculatePendingRoutes,
   routeAnalysisPhase,
+  poiSearchBlocksConfirm,
+  acceptPoiSample,
 } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
-import { demandDestinationSchema } from "../merchant-takeout/lib/schema";
+import { demandDestinationSchema, poiSearchRecordSchema } from "../merchant-takeout/lib/schema";
 import * as delivery from "../merchant-takeout/lib/delivery-demand";
 
 // Explicit fixture conversion: runtime never falls back to destination sizes.
@@ -935,4 +937,38 @@ test("POI 完整搜索且路线成功进入 done", () => {
 test("路线暂停保持 editing，普通路线失败估算仍可确认", () => {
   assert.deepEqual(routeAnalysisPhase({ pending: 2, pauseReason: "auth" }, false), { phase: "editing", confirmable: false });
   assert.deepEqual(routeAnalysisPhase({ pending: 0, pauseReason: undefined, failed: 2 }, false), { phase: "done", confirmable: true });
+});
+
+test("POI 截断记录 kindStats，未接受拦截、接受样本后放行确认", async () => {
+  const result = await searchDemandPoiPages(["students", "residents"], createAmapRequestQueue(fakeTime()), async (kind, page) => {
+    if (kind === "students") return { ok: true, value: { count: 120, pois: Array.from({ length: page === 3 ? 17 : 50 }, (_, i) => ({ id: `${kind}-${page}-${i}` })) } };
+    return { ok: false, kind: "no-data" };
+  });
+  assert.deepEqual(result.kindStats, [
+    { kind: "students", declared: 120, fetched: 117 },
+    { kind: "residents", declared: null, fetched: 0 },
+  ]);
+  assert.equal(result.failedPages[0].reason, "incomplete");
+
+  const record: PoiSearchRecord = {
+    kinds: result.kindStats,
+    complete: false,
+    failedPages: result.failedPages,
+    pauseReason: result.pauseReason ?? null,
+    acceptedSampleAt: null,
+  };
+  assert.equal(poiSearchBlocksConfirm(record), true);
+  assert.equal(poiSearchBlocksConfirm(acceptPoiSample(record)), false);
+});
+
+test("POI 搜索门禁：无记录与完整搜索放行，截断未接受拦截", () => {
+  assert.equal(poiSearchBlocksConfirm(null), false);
+  assert.equal(poiSearchBlocksConfirm({ kinds: [], complete: true, failedPages: [], pauseReason: null, acceptedSampleAt: null }), false);
+  assert.equal(poiSearchBlocksConfirm({ kinds: [], complete: false, failedPages: [], pauseReason: null, acceptedSampleAt: null }), true);
+});
+
+test("poiSearch 记录 schema 接受合法、拒绝缺 kind 的 failedPages", () => {
+  const valid = { kinds: [{ kind: "students", declared: 120, fetched: 117 }], complete: false, failedPages: [{ kind: "students", page: 3, reason: "incomplete" }], pauseReason: null, acceptedSampleAt: null };
+  assert.ok(poiSearchRecordSchema.safeParse(valid).success);
+  assert.equal(poiSearchRecordSchema.safeParse({ ...valid, failedPages: [{ page: 3, reason: "incomplete" }] }).success, false);
 });

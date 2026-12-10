@@ -75,7 +75,8 @@ export async function PUT(req: NextRequest) {
   const expectedUpdatedAt = parsedBody.data.updatedAt;
   const next = { ...parsedBody.data, createdAt: existing.createdAt };
   if (next.deliveryDemand?.distanceMix.confirmed) {
-    const { applyDeliveryAnalysis } = await import("../lib/delivery-demand");
+    const { applyDeliveryAnalysis, poiSearchBlocksConfirm } = await import("../lib/delivery-demand");
+    if (poiSearchBlocksConfirm(next.deliveryDemand.poiSearch)) return invalidStore([{ path: ["deliveryDemand", "poiSearch"], message: "POI 搜索不完整时确认需先接受样本" }]);
     try {
       const d = next.deliveryDemand;
       const derived = applyDeliveryAnalysis(next, d.locationId, d.radiusKm, d.destinations, d.distanceMix, d.analyzedAt ?? Date.now(), d.subjects).deliveryDemand!.distanceMix;

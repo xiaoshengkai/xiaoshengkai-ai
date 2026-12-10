@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Search, MapPin, Loader2, Trash2, Plus, CheckCircle2, AlertTriangle, Navigation } from "lucide-react";
 import { toast } from "sonner";
-import type { MerchantStore, DemandDestination, DemandDestinationKind, DemandSubject, DeliveryDemandModel } from "../../lib/types";
+import type { MerchantStore, DemandDestination, DemandDestinationKind, DemandSubject, DeliveryDemandModel, PoiSearchRecord } from "../../lib/types";
 import DemandSubjectEditor from "./demand-subject-editor";
 import { loadAMap } from "./amap-loader";
 import {
@@ -31,6 +31,8 @@ import {
   routeAnalysisPhase,
   searchDemandPoiPages,
   patchDemandDestination,
+  poiSearchBlocksConfirm,
+  acceptPoiSample,
   type AmapAttempt,
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
@@ -66,10 +68,6 @@ interface DeliveryDemandPanelProps {
 }
 
 type Phase = "idle" | "searching" | "editing" | "routing" | "done";
-type PoiSearchIncomplete = {
-  pauseReason?: string;
-  failedPages: Array<{ kind?: DemandDestinationKind; page?: number; reason: string }>;
-};
 
 /**
  * 配送覆盖模型（第 2 关·黄金选址）：只负责地理事实采集——
@@ -89,7 +87,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const [derivedMix, setDerivedMix] = useState(demand?.distanceMix ?? null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
   const [analysisSignature, setAnalysisSignature] = useState<string | null>(null);
-  const [poiSearchIncomplete, setPoiSearchIncomplete] = useState<PoiSearchIncomplete | null>(null);
+  const [poiSearch, setPoiSearch] = useState<PoiSearchRecord | null>(demand?.poiSearch ?? null);
   const searchGeneration = useRef(0);
   const routeGeneration = useRef(0);
   const [amapQueue] = useState(createAmapRequestQueue);
@@ -121,7 +119,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       setDestinations([]);
       setSubjects([]);
     }
-    setPoiSearchIncomplete({ failedPages: [] });
+    setPoiSearch(null);
     invalidateAnalysis();
     operationController.current?.abort();
     amapQueue.reset();
@@ -142,18 +140,19 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     return controller;
   };
 
-  const draftModel = (pois = destinations, nextSubjects = subjects): DeliveryDemandModel => ({
+  const draftModel = (pois = destinations, nextSubjects = subjects, nextPoiSearch: PoiSearchRecord | null = poiSearch): DeliveryDemandModel => ({
     modelVersion: 2, locationId: location!.id, radiusKm, destinations: pois, subjects: nextSubjects,
     basketPreferences: demand?.basketPreferences ?? null, preferencesConfirmed: demand?.preferencesConfirmed ?? false,
-    analyzedAt: null, distanceMix: { ...(demand?.distanceMix ?? { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0 }), confirmed: false },
+    analyzedAt: null, poiSearch: nextPoiSearch,
+    distanceMix: { ...(demand?.distanceMix ?? { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0 }), confirmed: false },
   });
-  const saveDraft = (pois: DemandDestination[], nextSubjects: DemandSubject[], isCurrent = () => true) => {
+  const saveDraft = (pois: DemandDestination[], nextSubjects: DemandSubject[], isCurrent = () => true, nextPoiSearch: PoiSearchRecord | null = poiSearch) => {
     setDestinations(pois);
     setSubjects(nextSubjects);
     if (location) onChange(current => {
       if (!isCurrent() || deliveryInputs(current) !== deliveryInputs(store)) return current;
       const previous = currentDeliveryDemand(current);
-      return { ...current, deliveryDemand: { ...draftModel(pois, nextSubjects),
+      return { ...current, deliveryDemand: { ...draftModel(pois, nextSubjects, nextPoiSearch),
         basketPreferences: previous?.basketPreferences ?? null, preferencesConfirmed: previous?.preferencesConfirmed ?? false,
         distanceMix: { ...(previous?.distanceMix ?? draftModel().distanceMix), confirmed: false },
       } };
@@ -225,7 +224,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     routeGeneration.current++;
     const controller = startOperation();
     invalidateAnalysis();
-    setPoiSearchIncomplete({ failedPages: [] });
+    setPoiSearch(null);
     setSearching(true);
     setPhase("searching");
     try {
@@ -310,10 +309,15 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       const failedPages = searchResult.failedPages;
       const failures = [...searchResult.failedByKind].map(([reason, count]) => `${reason} ${count} 页`).join("、");
       const paused = searchResult.pauseReason ? `，已暂停：${searchResult.pauseReason}` : "";
-      setPoiSearchIncomplete(searchResult.pauseReason || failedPages.length > 0 || searchResult.cancelled
-        ? { pauseReason: searchResult.pauseReason, failedPages }
-        : null);
-      saveDraft(selected, createDemandSubjects(selected), () => generation === searchGeneration.current && !controller.signal.aborted);
+      const nextPoiSearch: PoiSearchRecord = {
+        kinds: searchResult.kindStats,
+        complete: !searchResult.pauseReason && failedPages.length === 0 && !searchResult.cancelled,
+        failedPages: failedPages.map(({ kind, page, reason }) => ({ kind, page, reason })),
+        pauseReason: searchResult.pauseReason ?? null,
+        acceptedSampleAt: null,
+      };
+      setPoiSearch(nextPoiSearch);
+      saveDraft(selected, createDemandSubjects(selected), () => generation === searchGeneration.current && !controller.signal.aborted, nextPoiSearch);
       if (selected.length === 0) {
         toast(`${excludedCount > 0 ? `搜到 ${excludedCount} 个 POI 但全部被过滤（中小学/培训等）` : "未搜到需求目的地"}${failures ? `，失败：${failures}` : ""}${paused}，请手动添加或检查分析半径`);
         setPhase("editing");
@@ -323,7 +327,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 保留 ${selected.length} 个目的地${failures ? `，失败：${failures}` : ""}${paused}，请管理主体规模后计算路线`);
     } catch (e) {
       if (!isCurrentGeneration(generation, searchGeneration.current)) return;
-      setPoiSearchIncomplete({ pauseReason: e instanceof Error ? e.message : "unknown", failedPages: [{ reason: "unknown" }] });
+      setPoiSearch({ kinds: [], complete: false, failedPages: [], pauseReason: e instanceof Error ? e.message : "unknown", acceptedSampleAt: null });
       toast(`🔴 ${e instanceof Error ? e.message : "搜索失败"}`);
       setPhase("editing");
     } finally {
@@ -402,11 +406,11 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       setAllocations(allocs);
       const summary = routeResult.summary;
       saveDraft(updated, subjects, () => generation === routeGeneration.current && !controller.signal.aborted);
-      const completion = routeAnalysisPhase(summary, poiSearchIncomplete !== null, updated, subjects);
+      const completion = routeAnalysisPhase(summary, poiSearchBlocksConfirm(poiSearch), updated, subjects);
       setAnalysisSignature(completion.confirmable ? createDeliveryAnalysisSignature(location, radiusKm, updated, audience, subjects) : null);
       setPhase(completion.phase);
-      toast(poiSearchIncomplete
-        ? "POI搜索不完整，请先重新搜索"
+      toast(poiSearchBlocksConfirm(poiSearch)
+        ? "POI 搜索不完整，请接受样本后重新计算路线"
         : `路线：复用 ${summary.reused}，新增成功 ${summary.succeeded}，仍失败 ${summary.failed}，估算 ${summary.estimated}${summary.pending ? `，待计算 ${summary.pending}` : ""}${summary.pauseReason ? `，已暂停：${summary.pauseReason}` : ""}`);
     } catch (e) {
       if (!isCurrentGeneration(generation, routeGeneration.current)) return;
@@ -415,12 +419,12 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     } finally {
       if (isCurrentGeneration(generation, routeGeneration.current)) setRouting(false);
     }
-  }, [location, radiusKm, destinations, subjects, store, audience, invalidateAnalysis, amapQueue, poiSearchIncomplete]);
+  }, [location, radiusKm, destinations, subjects, store, audience, invalidateAnalysis, amapQueue, poiSearch]);
 
   const rederive = () => {
     if (!location || !audience?.confirmed) { toast("请先确认客群占比"); return; }
     const pending = destinations.filter(d => d.enabled && d.routeStatus !== "ready" && d.routeStatus !== "failed").length;
-    const completion = routeAnalysisPhase({ pending }, poiSearchIncomplete !== null, destinations, subjects);
+    const completion = routeAnalysisPhase({ pending }, poiSearchBlocksConfirm(poiSearch), destinations, subjects);
     const allocs = allocateAudienceDestinations(audience, destinations, location, subjects);
     setAllocations(allocs);
     setDerivedMix(deriveDistanceMix(audience, allocs, location, demand?.distanceMix));
@@ -428,9 +432,21 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     setPhase(completion.phase);
   };
 
+  const acceptSample = useCallback(() => {
+    if (!poiSearch || poiSearch.complete) return;
+    const next = acceptPoiSample(poiSearch);
+    setPoiSearch(next);
+    if (location) onChange(current => {
+      if (deliveryInputs(current) !== deliveryInputs(store)) return current;
+      const previous = currentDeliveryDemand(current);
+      return { ...current, deliveryDemand: { ...(previous ?? draftModel(destinations, subjects, next)), poiSearch: next } };
+    });
+    toast("已按已返回 POI 样本继续分析（非全量）");
+  }, [poiSearch, location, store, onChange, destinations, subjects]);
+
   const applyToModel = useCallback(() => {
-    if (poiSearchIncomplete) {
-      toast("POI搜索不完整，请先重新搜索");
+    if (poiSearchBlocksConfirm(poiSearch)) {
+      toast("POI 搜索不完整，请先接受样本或重新搜索");
       setPhase("editing");
       setAnalysisSignature(null);
       return;
@@ -444,7 +460,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     onChange(current => deliveryInputs(current) === deliveryInputs(store)
       ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...derivedMix, confirmed: true }, analyzedAt, subjects) : current);
     toast("🟢 配送覆盖模型已确认");
-  }, [location, radiusKm, derivedMix, analysisSignature, destinations, subjects, audience, demand, store, onChange, invalidateAnalysis, poiSearchIncomplete]);
+  }, [location, radiusKm, derivedMix, analysisSignature, destinations, subjects, audience, demand, store, onChange, invalidateAnalysis, poiSearch]);
 
   const coverage = demandCoverage(destinations, subjects);
 
@@ -511,18 +527,37 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         )}
       </div>
 
-      {poiSearchIncomplete && !searching && (
-        <div role="status" className="text-[11px] text-orange">
-          POI 搜索不完整，不能视为全量或确认模型。
-          {poiSearchIncomplete.failedPages.map(({ kind, page, reason }, i) => (
+      {poiSearch && !searching && (
+        <div role="status" className="text-[11px] space-y-1">
+          {poiSearch.complete
+            ? <div className="text-muted-foreground">POI 搜索完成。</div>
+            : <div className="text-orange">POI 搜索不完整，不能视为全量；可接受已返回 POI 作为样本继续分析。</div>}
+          {poiSearch.kinds.length > 0 && (
+            <div className="space-y-0.5">
+              {poiSearch.kinds.map(({ kind, declared, fetched }) => (
+                <div key={kind}>
+                  {KIND_LABELS[kind]}：获取 {fetched}{declared != null ? ` / 接口声明 ${declared}` : "（总数未知）"}
+                </div>
+              ))}
+            </div>
+          )}
+          {poiSearch.failedPages.map(({ kind, page, reason }, i) => (
             <div key={i}>
-              {kind ? KIND_LABELS[kind] : "搜索"}{page ? ` 第 ${page} 页` : ""}：
+              {KIND_LABELS[kind]} 第 {page} 页：
               {reason === "incomplete" ? "API 截断：返回数量不足 count（提前空页/短页或结果缺失）"
                 : reason === "repeated-page" ? "API 截断：返回重复页，已停止翻页"
                   : `API 查询失败：${reason}`}。已保留返回结果，不绕过 API 限制。
             </div>
           ))}
-          {poiSearchIncomplete.pauseReason && <div>已暂停：{poiSearchIncomplete.pauseReason}</div>}
+          {poiSearch.pauseReason && <div>已暂停：{poiSearch.pauseReason}</div>}
+          {!poiSearch.complete && poiSearch.acceptedSampleAt == null && (
+            <button type="button" onClick={acceptSample} disabled={busy} className="brutal-btn px-2 py-1 text-[11px] font-bold bg-orange text-white">
+              接受已返回 POI，按样本继续分析
+            </button>
+          )}
+          {!poiSearch.complete && poiSearch.acceptedSampleAt != null && (
+            <div className="text-orange">已按非全量样本继续分析。</div>
+          )}
         </div>
       )}
 
@@ -662,8 +697,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       {derivedMix && (
         <div className="brutal bg-muted/40 p-3 space-y-1">
           <div className="text-xs font-bold text-foreground">推导距离分布（{derivedMix.confirmed ? "已确认" : "待确认"}）</div>
-          {poiSearchIncomplete
-            ? <div className="text-[10px] text-orange">POI搜索不完整，请先重新搜索</div>
+          {poiSearchBlocksConfirm(poiSearch)
+            ? <div className="text-[10px] text-orange">POI 搜索不完整，请接受样本或重新搜索</div>
             : phase !== "done" && <div className="text-[10px] text-orange">路线查询已暂停，仍有目的地待计算，暂不能确认。</div>}
           <div className="text-[11px] font-mono text-muted-foreground">
             0-1km: {derivedMix.within1Km}% · 1-2km: {derivedMix.within2Km}% · 2-2.5km: {derivedMix.within2_5Km}% · 2.5-4km: {derivedMix.from2_5To4Km}% · 4km+: {derivedMix.beyond4Km}%

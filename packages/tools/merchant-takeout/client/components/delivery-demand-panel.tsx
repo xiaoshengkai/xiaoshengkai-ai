@@ -33,6 +33,7 @@ import {
   patchDemandDestination,
   poiSearchBlocksConfirm,
   acceptPoiSample,
+  canAcceptPoiSample,
   type AmapAttempt,
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
@@ -87,7 +88,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const [derivedMix, setDerivedMix] = useState(demand?.distanceMix ?? null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
   const [analysisSignature, setAnalysisSignature] = useState<string | null>(null);
-  const [poiSearch, setPoiSearch] = useState<PoiSearchRecord | null>(demand?.poiSearch ?? null);
+  const [poiSearch, setPoiSearch] = useState<PoiSearchRecord | null>(demand?.poiSearch ?? (demand && !demand.distanceMix.confirmed
+    ? { kinds: [], complete: false, failedPages: [], pauseReason: null, acceptedSampleAt: null } : null));
   const searchGeneration = useRef(0);
   const routeGeneration = useRef(0);
   const [amapQueue] = useState(createAmapRequestQueue);
@@ -118,8 +120,8 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       previousLocationSignature.current = locationSignature;
       setDestinations([]);
       setSubjects([]);
+      setPoiSearch({ kinds: [], complete: false, failedPages: [], pauseReason: "选址或半径已变化，请重新搜索", acceptedSampleAt: null });
     }
-    setPoiSearch(null);
     invalidateAnalysis();
     operationController.current?.abort();
     amapQueue.reset();
@@ -224,7 +226,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
     routeGeneration.current++;
     const controller = startOperation();
     invalidateAnalysis();
-    setPoiSearch(null);
+    const pendingSearch: PoiSearchRecord = { kinds: [], complete: false, failedPages: [], pauseReason: "搜索尚未完成，请重新搜索", acceptedSampleAt: null };
+    setPoiSearch(pendingSearch);
+    saveDraft(destinations, subjects, () => generation === searchGeneration.current && !controller.signal.aborted, pendingSearch);
     setSearching(true);
     setPhase("searching");
     try {
@@ -327,7 +331,9 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       toast(`有效 POI ${rawCount}（排除 ${excludedCount} 个中小学/培训等）→ 保留 ${selected.length} 个目的地${failures ? `，失败：${failures}` : ""}${paused}，请管理主体规模后计算路线`);
     } catch (e) {
       if (!isCurrentGeneration(generation, searchGeneration.current)) return;
-      setPoiSearch({ kinds: [], complete: false, failedPages: [], pauseReason: e instanceof Error ? e.message : "unknown", acceptedSampleAt: null });
+      const failedSearch: PoiSearchRecord = { kinds: [], complete: false, failedPages: [], pauseReason: e instanceof Error ? e.message : "unknown", acceptedSampleAt: null };
+      setPoiSearch(failedSearch);
+      saveDraft(destinations, subjects, () => generation === searchGeneration.current && !controller.signal.aborted, failedSearch);
       toast(`🔴 ${e instanceof Error ? e.message : "搜索失败"}`);
       setPhase("editing");
     } finally {
@@ -433,7 +439,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   };
 
   const acceptSample = useCallback(() => {
-    if (!poiSearch || poiSearch.complete) return;
+    if (!poiSearch || !canAcceptPoiSample(poiSearch)) return;
     const next = acceptPoiSample(poiSearch);
     setPoiSearch(next);
     if (location) onChange(current => {
@@ -531,7 +537,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
         <div role="status" className="text-[11px] space-y-1">
           {poiSearch.complete
             ? <div className="text-muted-foreground">POI 搜索完成。</div>
-            : <div className="text-orange">POI 搜索不完整，不能视为全量；可接受已返回 POI 作为样本继续分析。</div>}
+            : <div className="text-orange">POI 搜索不完整或历史完整性未知，不能视为全量。{canAcceptPoiSample(poiSearch) ? "可接受已返回 POI 作为样本继续分析。" : "API 查询失败或未完成，请重新搜索。"}</div>}
           {poiSearch.kinds.length > 0 && (
             <div className="space-y-0.5">
               {poiSearch.kinds.map(({ kind, declared, fetched }) => (
@@ -550,7 +556,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
             </div>
           ))}
           {poiSearch.pauseReason && <div>已暂停：{poiSearch.pauseReason}</div>}
-          {!poiSearch.complete && poiSearch.acceptedSampleAt == null && (
+          {canAcceptPoiSample(poiSearch) && poiSearch.acceptedSampleAt == null && (
             <button type="button" onClick={acceptSample} disabled={busy} className="brutal-btn px-2 py-1 text-[11px] font-bold bg-orange text-white">
               接受已返回 POI，按样本继续分析
             </button>

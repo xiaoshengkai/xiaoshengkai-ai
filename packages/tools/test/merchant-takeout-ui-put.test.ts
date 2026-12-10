@@ -202,6 +202,11 @@ for (const operation of ["draft", "route", "search"] as const) {
       finishSearch = undefined;
       const search = click(render, "重新搜索");
       assert.ok(nodes(render()).find(n => n.type === DemandSubjectEditor).props.disabled);
+      assert.equal(typeof pending, "function");
+      const starting = (pending as (s: typeof store) => typeof store)(store);
+      assert.ok(starting.deliveryDemand?.poiSearch?.pauseReason, "搜索开始即持久化阻断状态，刷新不能恢复旧接受状态");
+      assert.equal(starting.deliveryDemand?.poiSearch?.acceptedSampleAt, null);
+      pending = undefined;
       await new Promise(resolve => setTimeout(resolve, 0));
       assert.ok(finishSearch);
       (finishSearch as () => void)();

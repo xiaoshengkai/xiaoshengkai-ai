@@ -17,6 +17,8 @@ import type {
   PoiSearchRecord,
 } from "./types";
 import { demandDestinationSchema, demandSubjectSchema } from "./schema";
+import { canAcceptPoiSample } from "./schema";
+export { canAcceptPoiSample } from "./schema";
 
 export function createDemandSubjects(destinations: DemandDestination[], existingIds: string[] = []): DemandSubject[] {
   const used = new Set(existingIds);
@@ -496,6 +498,7 @@ export function applyDeliveryAnalysis(
   }
   if (distanceMix.confirmed && hasDisabledDemandRepresentative(destinations, subjects)) throw new Error("启用主体的代表点必须启用");
   const previous = store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : null;
+  if (distanceMix.confirmed && poiSearchBlocksConfirm(previous?.poiSearch)) throw new Error("POI 搜索未完成或尚未接受样本");
   const location = store.locations.find(l => l.id === locationId);
   const audience = store.profile.audience;
   if (distanceMix.confirmed && (!location || !audience?.confirmed)) throw new Error("确认分析需要选址和已确认客群");
@@ -741,12 +744,13 @@ export function routeAnalysisPhase(
  */
 export function poiSearchBlocksConfirm(poiSearch: PoiSearchRecord | null | undefined): boolean {
   if (!poiSearch) return false;
-  if (poiSearch.complete) return false;
-  return poiSearch.acceptedSampleAt == null;
+  if (poiSearch.complete) return poiSearch.pauseReason !== null || poiSearch.failedPages.length > 0;
+  return !canAcceptPoiSample(poiSearch) || poiSearch.acceptedSampleAt == null;
 }
 
 /** 明确接受「非全量样本」：记录时间戳，后续分析按样本继续。 */
 export function acceptPoiSample(poiSearch: PoiSearchRecord, acceptedSampleAt = Date.now()): PoiSearchRecord {
+  if (!canAcceptPoiSample(poiSearch)) throw new Error("API 错误或暂停不能接受为样本，请重新搜索");
   return { ...poiSearch, acceptedSampleAt };
 }
 

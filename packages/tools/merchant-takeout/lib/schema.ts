@@ -111,6 +111,11 @@ export const demandDestinationSchema = z.discriminatedUnion("routeStatus", [
   if (value.sizeMode === "class" && value.sizeClass === null) ctx.addIssue({ code: "custom", path: ["sizeClass"], message: "规模档必填" });
 });
 
+export function canAcceptPoiSample(record: { complete: boolean; pauseReason: string | null; failedPages: Array<{ reason: string }> }): boolean {
+  return !record.complete && record.pauseReason === null
+    && record.failedPages.every(p => p.reason === "incomplete" || p.reason === "repeated-page");
+}
+
 export const poiSearchRecordSchema = z.strictObject({
   kinds: z.array(z.strictObject({
     kind: z.enum(["students", "residents", "workers", "shoppers"]),
@@ -125,6 +130,11 @@ export const poiSearchRecordSchema = z.strictObject({
   })),
   pauseReason: nullable(z.string()),
   acceptedSampleAt: nullable(nonnegative),
+}).superRefine((record, ctx) => {
+  if (record.complete && (record.pauseReason !== null || record.failedPages.length > 0))
+    ctx.addIssue({ code: "custom", message: "搜索完成标记与失败记录冲突" });
+  if (record.acceptedSampleAt !== null && !canAcceptPoiSample(record))
+    ctx.addIssue({ code: "custom", message: "API 错误或暂停不能接受为样本" });
 });
 
 const forecastMonthSchema = z.strictObject({
@@ -430,6 +440,10 @@ export const merchantStoreV5Schema = z.strictObject({
 
   const demand = store.deliveryDemand;
   if (!demand) return;
+  if (demand.distanceMix.confirmed && demand.poiSearch && !demand.poiSearch.complete
+    && (!canAcceptPoiSample(demand.poiSearch) || demand.poiSearch.acceptedSampleAt === null)) {
+    ctx.addIssue({ code: "custom", path: ["deliveryDemand", "poiSearch"], message: "确认模型需要搜索完成或明确接受非全量样本" });
+  }
   const selected = store.locations.find((location) => location.selected);
   if (!selected || demand.locationId !== selected.id) {
     ctx.addIssue({ code: "custom", path: ["deliveryDemand", "locationId"], message: "配送需求必须匹配当前选址" });

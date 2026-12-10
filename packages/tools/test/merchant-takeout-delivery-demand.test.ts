@@ -34,6 +34,7 @@ import {
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { demandDestinationSchema, poiSearchRecordSchema } from "../merchant-takeout/lib/schema";
 import * as delivery from "../merchant-takeout/lib/delivery-demand";
+import { buildReportContext } from "../merchant-takeout/lib/report";
 
 // Explicit fixture conversion: runtime never falls back to destination sizes.
 function allocateAudienceDestinations(audience: AudienceMix, destinations: DemandDestination[], center?: { lng: number; lat: number }) {
@@ -971,4 +972,38 @@ test("poiSearch 记录 schema 接受合法、拒绝缺 kind 的 failedPages", ()
   const valid = { kinds: [{ kind: "students", declared: 120, fetched: 117 }], complete: false, failedPages: [{ kind: "students", page: 3, reason: "incomplete" }], pauseReason: null, acceptedSampleAt: null };
   assert.ok(poiSearchRecordSchema.safeParse(valid).success);
   assert.equal(poiSearchRecordSchema.safeParse({ ...valid, failedPages: [{ page: 3, reason: "incomplete" }] }).success, false);
+});
+
+test("接受样本不能绕过真实 API 错误或暂停（包括伪造接受时间）", () => {
+  for (const reason of ["auth", "quota", "rate-limit", "timeout", "service-unavailable", "unknown"]) {
+    const record: PoiSearchRecord = { kinds: [], complete: false, failedPages: [{ kind: "students", page: 1, reason }], pauseReason: null, acceptedSampleAt: 123 };
+    assert.equal(poiSearchBlocksConfirm(record), true, reason);
+    assert.throws(() => acceptPoiSample(record), /样本/);
+    assert.equal(poiSearchRecordSchema.safeParse(record).success, false);
+  }
+  const paused: PoiSearchRecord = { kinds: [], complete: false, failedPages: [], pauseReason: "auth", acceptedSampleAt: 123 };
+  assert.equal(poiSearchBlocksConfirm(paused), true);
+  assert.throws(() => acceptPoiSample(paused), /样本/);
+});
+
+test("完整标记不能掩盖失败页", () => {
+  const record: PoiSearchRecord = { kinds: [], complete: true, failedPages: [{ kind: "students", page: 1, reason: "auth" }], pauseReason: null, acceptedSampleAt: null };
+  assert.equal(poiSearchBlocksConfirm(record), true);
+  assert.equal(poiSearchRecordSchema.safeParse(record).success, false);
+});
+
+test("样本记录 JSON 往返后保留接受状态，应用分析保留来源，报告说明非全量", () => {
+  const store = createEmptyStore("样本持久化");
+  const record: PoiSearchRecord = { kinds: [{ kind: "students", declared: 118, fetched: 117 }], complete: false,
+    failedPages: [{ kind: "students", page: 3, reason: "incomplete" }], pauseReason: null, acceptedSampleAt: null };
+  const accepted = poiSearchRecordSchema.parse(JSON.parse(JSON.stringify(acceptPoiSample(record, 123))));
+  store.deliveryDemand = { modelVersion: 2, subjects: [], locationId: "loc", radiusKm: 3, destinations: [],
+    basketPreferences: null, preferencesConfirmed: false, analyzedAt: null,
+    distanceMix: { within1Km: 100, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: false }, poiSearch: accepted };
+  const result = delivery.applyDeliveryAnalysis(store, "loc", 3, [], store.deliveryDemand.distanceMix);
+  assert.equal(result.deliveryDemand?.poiSearch?.acceptedSampleAt, 123);
+  assert.equal(poiSearchBlocksConfirm(result.deliveryDemand?.poiSearch), false);
+  assert.match(buildReportContext(result), /非全量样本/);
+  store.deliveryDemand.poiSearch = record;
+  assert.throws(() => delivery.applyDeliveryAnalysis(store, "loc", 3, [], { ...store.deliveryDemand!.distanceMix, confirmed: true }), /POI 搜索/);
 });

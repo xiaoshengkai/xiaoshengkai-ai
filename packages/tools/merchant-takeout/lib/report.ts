@@ -29,6 +29,9 @@ export function buildReportContext(store: MerchantStore): string {
   lines.push(`【店铺画像】品类=${p.category || "未填写"}，阶段=${p.stage}，城市=${p.city || "未填写"}`);
   lines.push(`可投入资金=¥${fmtMoney(p.availableCapital)}，预留周转金=¥${fmtMoney(p.workingCapital)}，目标月净利润=¥${fmtMoney(p.targetNetProfit)}`);
   lines.push(`经营经验=${p.experience || "未填写"}，风险提示=${p.riskNotes || "未填写"}`);
+  if (store.deliveryDemand) lines.push(`【配送 POI 数据范围】${store.deliveryDemand.poiSearch?.complete
+    ? "API 已结束返回，不保证地理数据穷尽"
+    : "非全量样本或历史完整性未知，不得描述为全量覆盖或统计置信度"}`);
 
   const cap = sim.openingCapital;
   lines.push(

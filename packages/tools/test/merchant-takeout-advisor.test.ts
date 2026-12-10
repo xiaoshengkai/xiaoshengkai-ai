@@ -46,10 +46,14 @@ test("buildAdvisorContext：完整店铺含菜单/价格带/竞店信息", () =>
   const p = simpleProduct(s, "p1", "香辣鸡腿饭", 20, 6, 0.05, 1, 1);
   s.products = [p];
   s.baskets = [{ id: "b1", name: "一人食", items: [{ productId: p.id, quantity: 1 }], orderShare: 100 }];
-  s.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 800 + i * 10, promotionBudget: 0, promotionOrders: 0 }));
+  s.sales = Array.from({ length: 12 }, (_, i) => ({
+    monthIndex: i + 1, calendarMonth: `2027-${String(i + 1).padStart(2, "0")}`,
+    naturalOrders: 800 + i * 10, promotionBudget: 0, promotionOrders: 0,
+    activities: null, naturalOrdersReference: null,
+  }));
   s.locations = [{
     id: "l1", name: "店", address: "", lng: 120, lat: 30, deliveryRadius: 3,
-    poi: [], competitors: "", selected: true,
+    poi: [], poiStats: null, competitors: "", selected: true,
     competitorList: [
       { id: "c1", name: "竞店A", distance: 0.4, category: "快餐", monthlyOrders: 2000, avgTicket: 22, rating: 4.6, activities: "", hours: "", note: "", hotProducts: [
         { id: "h1", name: "鸡腿饭", actualPrice: 18.8, monthlySales: 1200, note: "" },

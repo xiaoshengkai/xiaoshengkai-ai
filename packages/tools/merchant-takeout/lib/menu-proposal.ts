@@ -42,23 +42,23 @@ export function medianPackagingFee(store: MerchantStore): number {
   return roundMoney(median);
 }
 
-const recipeItemSchema = z.object({
+const recipeItemSchema = z.strictObject({
   materialId: z.string(),
   quantity: z.number().finite(),
 });
 
-const optionSchema = z.object({
+const optionSchema = z.strictObject({
   name: z.string(),
   recipe: z.array(recipeItemSchema).min(1),
 });
 
-const optionGroupSchema = z.object({
+const optionGroupSchema = z.strictObject({
   name: z.string(),
   selectCount: z.number().int().min(1),
   options: z.array(optionSchema).min(1),
 });
 
-const productSchema = z.object({
+const productSchema = z.strictObject({
   name: z.string(),
   price: z.number().finite(),
   recipe: z.array(recipeItemSchema).min(1),
@@ -67,7 +67,7 @@ const productSchema = z.object({
   weight: z.number().finite().optional(),
 });
 
-const proposalJsonSchema = z.object({
+const proposalJsonSchema = z.strictObject({
   suggestedShare: z.number().finite().optional(),
   products: z.array(z.unknown()).optional(),
 });
@@ -143,7 +143,6 @@ export function parseMenuProposalJson(
 
     const product: StoreProduct = {
       id: uid(),
-      type: "single", // 占位：inferProductKind 在配方校验后统一判断
       name,
       price,
       packagingFee,
@@ -165,8 +164,6 @@ export function parseMenuProposalJson(
       notes.push(`「${name}」配方无效（${validation.errors.join("；")}），已忽略`);
       continue;
     }
-    product.type = inferProductKind(product, store.materials);
-
     // 盈利门禁：按当前平台规则与活动计算单笔贡献
     const basket = { id: "tmp", name: "tmp", items: [{ productId: product.id, quantity: 1 }], orderShare: 0 };
     let contribution = -Infinity;
@@ -288,18 +285,18 @@ export interface MenuRenameResult {
   notes: string[]; // 被过滤项与原因
 }
 
-const renameOptionItemSchema = z.object({ id: z.string(), name: z.string() });
-const renameGroupSchema = z.object({
+const renameOptionItemSchema = z.strictObject({ id: z.string(), name: z.string() });
+const renameGroupSchema = z.strictObject({
   optionGroupId: z.string(),
   name: z.string().optional(),
   options: z.array(renameOptionItemSchema).optional(),
 });
-const renameProductSchema = z.object({
+const renameProductSchema = z.strictObject({
   productId: z.string(),
   name: z.string().optional(),
   optionGroups: z.array(renameGroupSchema).optional(),
 });
-const renameJsonSchema = z.object({
+const renameJsonSchema = z.strictObject({
   products: z.array(renameProductSchema).optional(),
 });
 

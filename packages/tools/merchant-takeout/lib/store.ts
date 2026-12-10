@@ -5,9 +5,11 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
-import type { MerchantStore } from "./types";
-import { createEmptyStore, normalizeStore } from "./defaults";
+import { createEmptyStore } from "./defaults";
 import { getEffectiveCompletedLevels } from "./game";
+import { merchantStoreV5Schema, type V5MerchantStore } from "./schema";
+import type { MerchantStore } from "./types";
+import { InvalidPersistedDataError, persistedDataIssues } from "./data-error";
 
 // ponytail: MERCHANT_TAKEOUT_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/stores
 const DIR = process.env.MERCHANT_TAKEOUT_DIR || path.resolve(process.cwd(), "..", "..", "data", "merchant-takeout", "stores");
@@ -27,15 +29,21 @@ function isValidId(id: string): boolean {
   return UUID_RE.test(id);
 }
 
-function readNormalized(p: string): MerchantStore {
-  const raw = JSON.parse(readFileSync(p, "utf-8")) as MerchantStore;
-  const normalized = normalizeStore(raw);
-  if (JSON.stringify(raw) !== JSON.stringify(normalized)) {
-    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(normalized, null, 2));
-    renameSync(tmp, p);
+export class InvalidMerchantStoreError extends InvalidPersistedDataError {
+  constructor(public readonly id: string, issues: unknown[]) {
+    super("MerchantStore", persistedDataIssues({ issues }));
+    this.name = "InvalidMerchantStoreError";
+    this.message = `店铺 ${id} 的磁盘数据无效`;
   }
-  return normalized;
+}
+
+function readV5(p: string): MerchantStore {
+  const id = path.basename(p, ".json");
+  try {
+    return merchantStoreV5Schema.parse(JSON.parse(readFileSync(p, "utf-8")));
+  } catch (error) {
+    throw new InvalidMerchantStoreError(id, persistedDataIssues(error));
+  }
 }
 
 export function createStore(name: string): MerchantStore {
@@ -50,9 +58,6 @@ export function copyStore(sourceId: string, name: string): MerchantStore | null 
   const source = readStore(sourceId);
   if (!source) return null;
   const base = createEmptyStore(name);
-  const evidence = Object.fromEntries(
-    Object.entries(source.fieldEvidence ?? {}).filter(([key]) => !key.startsWith("location:") && !key.startsWith("sales:")),
-  );
   return writeStore({
     ...base,
     profile: {
@@ -70,7 +75,6 @@ export function copyStore(sourceId: string, name: string): MerchantStore | null 
     platformRules: structuredClone(source.platformRules),
     activities: structuredClone(source.activities),
     sweep: structuredClone(source.sweep),
-    fieldEvidence: evidence,
     gameProgress: {
       completedLevels: getEffectiveCompletedLevels(source).filter((l) => l !== 2 && l !== 6),
     },
@@ -81,7 +85,7 @@ export function readStore(id: string): MerchantStore | null {
   if (!isValidId(id)) return null;
   const p = filePath(id);
   if (!existsSync(p)) return null;
-  return readNormalized(p);
+  return readV5(p);
 }
 
 export class StoreConflictError extends Error {
@@ -91,7 +95,7 @@ export class StoreConflictError extends Error {
   }
 }
 
-export function writeStore(store: MerchantStore, expectedUpdatedAt?: number): MerchantStore {
+export function writeStore(store: MerchantStore | V5MerchantStore, expectedUpdatedAt?: number): MerchantStore {
   // ponytail: CAS 仅覆盖单 Node 进程的同步临界区；多进程部署改用数据库事务或文件锁。
   if (!isValidId(store.id)) throw new Error("非法的店铺 id");
   ensureDir();
@@ -99,8 +103,9 @@ export function writeStore(store: MerchantStore, expectedUpdatedAt?: number): Me
   if (expectedUpdatedAt !== undefined && existing?.updatedAt !== expectedUpdatedAt) {
     throw new StoreConflictError();
   }
-  const record: MerchantStore = normalizeStore({
+  const record = merchantStoreV5Schema.parse({
     ...store,
+    schemaVersion: 5,
     createdAt: existing?.createdAt ?? store.createdAt ?? Date.now(),
     updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
   });
@@ -115,7 +120,7 @@ export function listStores(): MerchantStore[] {
   ensureDir();
   return readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
-    .map((f) => readNormalized(path.join(DIR, f)))
+    .map((f) => readV5(path.join(DIR, f)))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 

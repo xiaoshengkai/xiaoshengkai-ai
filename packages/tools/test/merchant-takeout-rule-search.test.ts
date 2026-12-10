@@ -10,6 +10,7 @@ import {
   referencesToRulesPatch,
   type RuleReference,
 } from "../merchant-takeout/lib/rule-search";
+import { parseModelOutput } from "../merchant-takeout/lib/rule-search";
 
 import type { PlatformRules } from "../merchant-takeout/lib/types";
 
@@ -150,4 +151,12 @@ test("referencesToRulesPatch: 只返回实际命中字段", () => {
   assert.equal(patch.commissionRate, 0.05);
   assert.equal("fixedServiceFee" in patch, false);
   assert.equal(patch.confirmed, false);
+});
+
+test("parseModelOutput 拒绝 AI 输出未知字段", () => {
+  assert.deepEqual(parseModelOutput(JSON.stringify({ rules: [], extra: true })), []);
+  assert.deepEqual(parseModelOutput(JSON.stringify({ rules: [{
+    field: "commissionRate", value: 5, unit: "%", sourceUrl: "https://taobao.com/rule",
+    confidence: "high", conditions: [], extra: true,
+  }] })), []);
 });

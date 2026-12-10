@@ -9,23 +9,40 @@ import { NextRequest, NextResponse } from "next/server";
 import { searchPlatformRules, referencesToRulesPatch } from "../lib/rule-search";
 import type { PlatformRules } from "../lib/types";
 import type { GetWorkflowModel } from "../lib/model";
+import { z } from "zod";
+import { merchantStoreV5Schema } from "../lib/schema";
+import { parseJsonRequest } from "./request";
+
+const requestSchema = z.strictObject({
+  city: z.string().optional(),
+  rules: merchantStoreV5Schema.shape.platformRules.optional(),
+});
 
 const FALLBACK_RULES: PlatformRules = {
   platform: "taobao-flash",
+  commissionRate: null,
+  fixedServiceFee: null,
+  customerDeliveryFee: null,
+  deliveryPricing: null,
+  priceCharge: null,
+  timeChargeBands: [],
+  deliveryFeeCapRate: null,
+  minCommission: null,
   commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
   discountBeforeCommission: false,
   confirmed: false,
-  source: {},
+  source: { sourceUrl: null, publishedAt: null, fetchedAt: null, region: null, confidence: null, conflictNote: null },
 };
 
 export function createPlatformRulesHandlers(getWorkflowModel: GetWorkflowModel) {
   return {
     POST: async (req: NextRequest) => {
       try {
-        const body = await req.json().catch(() => ({}));
-        const city = typeof body?.city === "string" ? body.city : undefined;
+        const body = await parseJsonRequest(req, requestSchema);
+        if (body instanceof NextResponse) return body;
+        const city = body.city;
         const references = await searchPlatformRules({ city }, getWorkflowModel);
-        const current = (body?.rules ?? FALLBACK_RULES) as PlatformRules;
+        const current = body.rules ?? FALLBACK_RULES;
         const patch = referencesToRulesPatch(references, current);
         return NextResponse.json({ ok: true, references, patch });
       } catch (error) {

@@ -8,6 +8,7 @@ import type { MerchantStore } from "../../lib/types";
 import type { MarketBand, MenuProposalItem } from "../../lib/market-menu";
 import { applyMenuProposal, redistributeBasketShares } from "../../lib/market-menu";
 import { formatMoney } from "../../lib/numbers";
+import { inferProductKind } from "../../lib/materials";
 import NumberField from "./number-field";
 import { merchantErrorMessage, useMerchantApi } from "./api";
 
@@ -177,8 +178,8 @@ export default function MenuAssistantPanel({
                       className="accent-foreground shrink-0"
                       aria-label={`采用 ${p.product.name}`}
                     />
-                    <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${p.product.type === "combo" ? "bg-blue-soft" : "bg-card"}`}>
-                      {p.product.type === "combo" ? "套餐" : "单品"}
+                    <span className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${inferProductKind(p.product, store.materials) === "combo" ? "bg-blue-soft" : "bg-card"}`}>
+                      {inferProductKind(p.product, store.materials) === "combo" ? "套餐" : "单品"}
                     </span>
                     <span className="text-sm font-bold text-foreground truncate flex-1">{p.product.name}</span>
                     <span className="text-xs font-mono font-bold text-foreground shrink-0">售价 {formatMoney(p.product.price)}</span>

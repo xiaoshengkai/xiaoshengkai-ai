@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { MerchantStore, StoreSnapshot, StoreScenario } from "../merchant-takeout/lib/types";
+import { completeReport } from "./fixtures";
 
 // ponytail: 快照与店铺走不同目录，测试缝隙隔离真实 data/merchant-takeout
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-"));
@@ -143,4 +144,39 @@ test("非法 id 被拒绝（非 UUID）", () => {
   assert.equal(readSnapshot("not-a-uuid"), null);
   assert.equal(deleteSnapshot("not-a-uuid"), false);
   assert.throws(() => createSnapshot({ ...makeSnapshot(store), id: "not-a-uuid" }), /非法/);
+});
+
+test("快照读写都拒绝未知字段和非 v5 input", () => {
+  const store = createStore("严格快照店");
+  assert.throws(() => createSnapshot({ ...makeSnapshot(store), extra: true } as any));
+
+  const bad = makeSnapshot(store);
+  writeFileSync(
+    path.join(process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR!, `${bad.id}.json`),
+    JSON.stringify({ ...bad, input: { ...store, schemaVersion: 4 } }),
+  );
+  assert.throws(() => readSnapshot(bad.id));
+  assert.throws(() => listSnapshots());
+});
+
+test("快照读写拒绝不完整报告", () => {
+  const store = createStore("报告快照店");
+  const invalid = { ...completeReport(), dimensions: completeReport().dimensions.slice(0, 4) };
+  assert.throws(() => createSnapshot({ ...makeSnapshot(store), report: invalid } as StoreSnapshot));
+
+  const snapshot = makeSnapshot(store);
+  writeFileSync(
+    path.join(process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR!, `${snapshot.id}.json`),
+    JSON.stringify({ ...snapshot, report: invalid }),
+  );
+  assert.throws(() => readSnapshot(snapshot.id));
+});
+
+test("快照创建请求只发送 storeId 和 label", async () => {
+  const { buildCreateSnapshotRequest } = await import("../merchant-takeout/client/snapshot-request");
+  const id = randomUUID();
+  assert.deepEqual(
+    buildCreateSnapshotRequest({ id } as MerchantStore, "方案 A"),
+    { storeId: id, label: "方案 A" },
+  );
 });

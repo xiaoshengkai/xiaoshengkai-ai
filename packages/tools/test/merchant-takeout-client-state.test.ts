@@ -15,9 +15,8 @@ import {
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { npcIdentitySignature } from "../merchant-takeout/lib/neighborhood";
 import { applyAnnualForecast, buildAnnualMonths } from "../merchant-takeout/lib/annual-forecast";
-import { applySalesAiEvidence } from "../merchant-takeout/lib/reference";
 
-test("规则检索只覆盖规则和证据，不丢请求期间的店铺编辑", () => {
+test("规则检索只覆盖 v5 规则，不写旧字段或证据", () => {
   const current = createEmptyStore("当前店名");
   current.profile.city = "杭州";
   current.platformRules.fixedServiceFee = 9;
@@ -27,7 +26,8 @@ test("规则检索只覆盖规则和证据，不丢请求期间的店铺编辑",
   assert.equal(next.profile.city, "杭州");
   assert.equal(next.platformRules.commissionRate, 0.08);
   assert.equal(next.platformRules.fixedServiceFee, 9, "未命中字段保留请求期间用户修改");
-  assert.equal(next.fieldEvidence?.["platform:commissionRate"]?.appliedValue, 0.08);
+  assert.equal("fieldEvidence" in next, false);
+  assert.equal("merchantDeliveryFee" in next.platformRules, false);
 });
 
 test("删除购物篮会清理配送偏好中的悬空 id 并取消确认", () => {
@@ -39,6 +39,8 @@ test("删除购物篮会清理配送偏好中的悬空 id 并取消确认", () =
       students: { keep: 0.6, removed: 0.4 },
       workers: { removed: 1 },
     },
+    analyzedAt: null,
+    distanceMix: { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: false },
   };
 
   const next = sanitizeBasketPreferences(store, store.baskets);
@@ -50,7 +52,8 @@ test("删除购物篮会清理配送偏好中的悬空 id 并取消确认", () =
 test("购物篮偏好只 patch 调用时的最新 store", () => {
   const current = createEmptyStore("请求期间改名");
   current.deliveryDemand = {
-    locationId: "location", radiusKm: 3, destinations: [], preferencesConfirmed: true,
+    locationId: "location", radiusKm: 3, destinations: [], basketPreferences: null, preferencesConfirmed: true, analyzedAt: null,
+    distanceMix: { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: false },
   };
 
   const next = patchBasketPreferences(current, { students: { basket: 1 } }, false);
@@ -82,17 +85,12 @@ test("采用年度预测时只合并预测字段，保留请求期间的编辑�
     basis: [], sources: [], assumptions: [], missing: [],
   };
   const saved = {
-    ...applySalesAiEvidence(applyAnnualForecast(requested, forecast)),
+    ...applyAnnualForecast(requested, forecast),
     updatedAt: requested.updatedAt + 10,
   };
   const current = {
     ...requested,
     profile: { ...requested.profile, name: "同期改名" },
-    fieldEvidence: {
-      ...requested.fieldEvidence,
-      "platform:commissionRate": { source: "user" as const, status: "confirmed" as const, appliedValue: 0.08 },
-      "sales:1:naturalOrders": { source: "user" as const, status: "confirmed" as const, appliedValue: 999 },
-    },
   };
 
   const merged = mergeAppliedForecast(current, requested, saved);
@@ -101,8 +99,6 @@ test("采用年度预测时只合并预测字段，保留请求期间的编辑�
   assert.equal(merged.sales, saved.sales);
   assert.equal(merged.annualForecast, saved.annualForecast);
   assert.equal(merged.updatedAt, saved.updatedAt);
-  assert.equal(merged.fieldEvidence?.["platform:commissionRate"]?.appliedValue, 0.08);
-  assert.equal(merged.fieldEvidence?.["sales:1:naturalOrders"]?.source, "ai");
 });
 
 test("采用年度预测期间无业务编辑时接受完整服务端响应", () => {

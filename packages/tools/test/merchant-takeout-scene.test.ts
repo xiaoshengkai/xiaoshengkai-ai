@@ -58,8 +58,7 @@ function completeStore(): MerchantStore {
   store.locations = [
     { id: "l1", name: "店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
   ];
-  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
-  store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000, salaryConfirmed: true }], tiers: [] };
   store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [{ id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = { ...store.platformRules, commissionRate: 0.1, confirmed: true };

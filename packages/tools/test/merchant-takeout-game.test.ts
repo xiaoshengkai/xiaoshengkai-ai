@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
+import { calculateBasket, getReportReadiness } from "../merchant-takeout/lib/calculate";
+import { merchantStoreV5Schema } from "../merchant-takeout/lib/schema";
 import {
   LEVELS,
   getLevelReadiness,
@@ -27,8 +29,8 @@ function completeStore(): MerchantStore {
   store.locations = [
     { id: "l1", name: "中山公园店", address: "某路 1 号", lng: 120.1, lat: 30.2, deliveryRadius: 3, poi: [], competitors: "", competitorList: [], selected: true, costs: { annualRent: 120000, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "" } },
   ];
-  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
-  store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000, salaryConfirmed: true }], tiers: [] };
+  store.locations[0].poiStats = null;
   store.products = [simpleProduct(store, "p1", "招牌饭", 30, 8, 0.1, 1, 1)];
   store.baskets = [{ id: "b1", name: "单份套餐", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
   store.platformRules = {
@@ -37,14 +39,14 @@ function completeStore(): MerchantStore {
     confirmed: true,
   };
   store.loss = { orderLossRate: 0, lossAmountPerOrder: 0, confirmed: true };
-  store.tax = { rate: 0, base: "preTaxProfit", confirmed: true };
+  store.tax = { rate: 0, base: "preTaxProfit", customBase: null, confirmed: true };
   store.profile = {
     ...store.profile,
     openMonth: "2026-09",
     audience: { students: 40, workers: 30, residents: 20, shoppers: 5, other: 5, confirmed: true },
     businessHours: ["lunch", "dinner"],
   };
-  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10 }));
+  store.sales = Array.from({ length: 12 }, (_, i) => ({ monthIndex: i + 1, naturalOrders: 100, promotionBudget: 100, promotionOrders: 10, calendarMonth: null, activities: null, naturalOrdersReference: null }));
   return store;
 }
 
@@ -76,9 +78,7 @@ test("第 2 关就绪条件：已选定地址", () => {
 test("第 3 关就绪条件：人员有效且工资已确认", () => {
   const store = baseStore();
   assert.equal(getLevelReadiness(store, 3).ready, false);
-  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] };
-  assert.equal(getLevelReadiness(store, 3).ready, false, "工资未确认不能通关");
-  store.fieldEvidence = { "staff:s1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000, confirmedAt: Date.now() } };
+  store.staffing = { base: [{ id: "s1", role: "老板", count: 1, monthlySalary: 8000, salaryConfirmed: true }], tiers: [] };
   assert.equal(getLevelReadiness(store, 3).ready, true);
 });
 
@@ -103,6 +103,52 @@ test("第 5 关就绪条件：平台规则确认，活动可选", () => {
   assert.equal(getLevelReadiness(store, 5).ready, false);
   store.platformRules = { ...store.platformRules, confirmed: true };
   assert.equal(getLevelReadiness(store, 5).ready, true);
+});
+
+test("zero full reduction and red packet amounts persist as drafts but block completion and calculation", () => {
+  const drafts: MerchantStore["activities"]["list"] = [
+    { id: "a", type: "fullReduction", threshold: 0, reduction: 0, merchantShare: 1 },
+    { id: "a", type: "fullReduction", threshold: 20, reduction: 0, merchantShare: 1 },
+    { id: "a", type: "redPacket", amount: 0, merchantShare: 1 },
+  ];
+  for (const activity of drafts) {
+    const store = completeStore();
+    store.activities = { list: [activity], stackOrder: [activity.id] };
+    merchantStoreV5Schema.parse(store);
+    assert.equal(getLevelReadiness(store, 5).ready, false);
+    assert.ok(getReportReadiness(store).some((message) => message.includes("活动")));
+    assert.throws(() => calculateBasket(store.baskets[0], store.products, store.materials, store, store.activities), /活动/);
+  }
+});
+
+test("activity completion checks positive values, ranges and monthly overrides using the same rules", () => {
+  const invalid: MerchantStore["activities"]["list"] = [
+    { id: "a", type: "fullReduction", threshold: 10, reduction: 11, merchantShare: 1 },
+    { id: "a", type: "discount", rate: 0, merchantShare: 1 },
+    { id: "a", type: "discount", rate: 1.1, merchantShare: 1 },
+    { id: "a", type: "redPacket", amount: 2, merchantShare: 1.1 },
+  ];
+  for (const activity of invalid) {
+    const store = completeStore();
+    store.activities = { list: [activity], stackOrder: [activity.id] };
+    assert.equal(getLevelReadiness(store, 5).ready, false);
+    assert.ok(getReportReadiness(store).some((message) => message.includes("活动")));
+    assert.throws(() => calculateBasket(store.baskets[0], store.products, store.materials, store, store.activities), /活动/);
+    store.sales[0].activities = store.activities;
+    store.activities = { list: [], stackOrder: [] };
+    assert.ok(getReportReadiness(store).some((message) => message.includes("活动")));
+  }
+  for (const activity of [
+    { id: "a", type: "fullReduction", threshold: 20, reduction: 5, merchantShare: 0.5 },
+    { id: "a", type: "redPacket", amount: 3, merchantShare: 0 },
+    { id: "a", type: "discount", rate: 0.9, merchantShare: 1 },
+  ] as MerchantStore["activities"]["list"]) {
+    const store = completeStore();
+    store.activities = { list: [activity], stackOrder: [activity.id] };
+    assert.equal(getLevelReadiness(store, 5).ready, true);
+    assert.deepEqual(getReportReadiness(store), []);
+    assert.ok(Number.isFinite(calculateBasket(store.baskets[0], store.products, store.materials, store, store.activities).contribution));
+  }
 });
 
 test("第 6 关就绪条件：开业月+客群+时段+12 个月+损失税费确认", () => {
@@ -149,4 +195,19 @@ test("六关有效通关且报告就绪才可开放经营结算", () => {
 test("店铺创建即带 gameProgress 空进度", () => {
   const store = createEmptyStore("新店");
   assert.deepEqual(store.gameProgress, { completedLevels: [] });
+});
+
+test("empty basket items remain a draft but block level4, report and business result", () => {
+  const store = completeStore();
+  store.gameProgress.completedLevels = [1, 2, 3, 4, 5, 6];
+  assert.equal(canOpenBusinessResult(store), true);
+  store.baskets[0].items = [];
+  merchantStoreV5Schema.parse(store);
+  assert.equal(getLevelReadiness(store, 4).ready, false);
+  assert.ok(getReportReadiness(store).some((message) => message.includes("购物篮")));
+  assert.equal(canOpenBusinessResult(store), false);
+  for (const items of [[{ productId: "missing", quantity: 1 }], [{ productId: "p1", quantity: 0 }]]) {
+    store.baskets[0].items = items;
+    assert.equal(merchantStoreV5Schema.safeParse(store).success, false);
+  }
 });

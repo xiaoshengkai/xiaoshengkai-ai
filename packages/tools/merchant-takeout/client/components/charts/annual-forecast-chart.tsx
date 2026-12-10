@@ -10,7 +10,7 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
-import type { AnnualForecastMonth } from "../../../lib/types";
+import type { AnnualForecastDraft } from "../../../lib/types";
 import { ORANGE, fmtTick, BrutalTooltip } from "./chart-primitives";
 
 function monthLabel(calendarMonth: string): string {
@@ -18,7 +18,7 @@ function monthLabel(calendarMonth: string): string {
   return Number.isFinite(m) ? `${m}月` : calendarMonth;
 }
 
-export default function AnnualForecastChart({ months }: { months: AnnualForecastMonth[] }) {
+export default function AnnualForecastChart({ months }: { months: AnnualForecastDraft["months"] }) {
   const data = months.map((m) => ({
     label: monthLabel(m.calendarMonth),
     conservative: m.conservative,

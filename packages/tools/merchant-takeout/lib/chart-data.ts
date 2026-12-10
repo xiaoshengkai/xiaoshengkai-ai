@@ -4,11 +4,10 @@
  * 返回空数组表示「数据不足，不画图」。以 12 个自然月为轴。
  */
 import type { MerchantStore } from "./types";
-import { calculateSimulation, buildPhases, calculateMonth, calculateBasket, calculateAnnualSummary, venueMonthlyCosts } from "./calculate";
-import { hasCompleteMenu } from "./materials";
+import { calculateSimulation, buildPhases, calculateMonth, calculateBasket, calculateAnnualSummary, venueMonthlyCosts, isBasketCalculationReady, isSimulationCalculationReady } from "./calculate";
 
 function computable(store: MerchantStore): boolean {
-  return store.baskets.length > 0 && store.products.length > 0;
+  return isSimulationCalculationReady(store);
 }
 
 export interface PhaseTrendPoint {
@@ -141,7 +140,7 @@ export interface WaterfallStep {
 export function buildBasketWaterfall(store: MerchantStore, basketId: string): WaterfallStep[] {
   const basket = store.baskets.find((b) => b.id === basketId);
   if (!basket) return [];
-  if (!hasCompleteMenu(store)) return [];
+  if (!isBasketCalculationReady(store)) return [];
   const r = calculateBasket(basket, store.products, store.materials, store, store.activities);
   const merchantDelivery = r.merchantDeliveryCost;
 

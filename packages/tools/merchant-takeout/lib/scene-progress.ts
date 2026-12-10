@@ -4,10 +4,10 @@ import type { SceneProgress } from "./types";
 export function defaultSceneProgress(): SceneProgress {
   return {
     version: 1,
-    cat: { affinity: 0 },
+    cat: { name: null, affinity: 0, lastFedAt: null },
     plants: {
-      hall: { level: 0, waterCount: 0 },
-      kitchen: { level: 0, waterCount: 0 },
+      hall: { level: 0, waterCount: 0, lastWateredAt: null },
+      kitchen: { level: 0, waterCount: 0, lastWateredAt: null },
     },
   };
 }

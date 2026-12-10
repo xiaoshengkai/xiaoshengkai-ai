@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Plus, Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
 import type { BasketItem, MerchantStore, StoreBasket } from "../../lib/types";
 import { calculateBasket } from "../../lib/calculate";
-import { hasCompleteMenu } from "../../lib/materials";
+import { hasCompleteMenu, inferProductKind } from "../../lib/materials";
 import { formatMoney } from "../../lib/numbers";
 import NumberField from "./number-field";
 
@@ -199,7 +199,7 @@ export default function BasketEditor({ store, onChange }: BasketEditorProps) {
                       >
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.type === "combo" ? "【套餐】" : ""}{p.name || "未命名商品"}
+                            {inferProductKind(p, materials) === "combo" ? "【套餐】" : ""}{p.name || "未命名商品"}
                           </option>
                         ))}
                       </select>

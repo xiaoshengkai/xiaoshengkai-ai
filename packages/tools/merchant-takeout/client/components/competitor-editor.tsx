@@ -9,7 +9,7 @@ const uid = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random()}`;
 
-const emptyCompetitor = (): Competitor => ({
+export const emptyCompetitor = (): Competitor => ({
   id: uid(),
   name: "",
   distance: 0,
@@ -20,6 +20,7 @@ const emptyCompetitor = (): Competitor => ({
   activities: "",
   hours: "",
   note: "",
+  hotProducts: [],
 });
 
 const emptyHotProduct = (): CompetitorHotProduct => ({

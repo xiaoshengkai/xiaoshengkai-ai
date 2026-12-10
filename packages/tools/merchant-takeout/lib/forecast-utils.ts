@@ -41,7 +41,8 @@ export function buildScenarioStore(store: MerchantStore, scenario: ForecastScena
     naturalOrders: m[scenario],
     promotionBudget: m.promotionBudget,
     promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0,
-    activities: store.sales.find((s) => s.monthIndex === m.monthIndex)?.activities,
+    activities: store.sales.find((s) => s.monthIndex === m.monthIndex)?.activities ?? null,
+    naturalOrdersReference: null,
   }));
   return { ...store, sales };
 }

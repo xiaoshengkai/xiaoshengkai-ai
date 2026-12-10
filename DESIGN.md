@@ -2,6 +2,25 @@
 
 > 本文档记录**设计决策、规范与约定**。代码怎么组织（目录结构、模块职责、子系统实现）见 `ARCHITECTURE.md`，版本变更历史见 `CHANGELOG.md`。
 
+## 离线 merchant-takeout v5 事务恢复
+
+- exchange 抛错不代表未交换。apply/rollback 在尝试交换前持久化父目录独立 journal（原子替换、文件与父目录 fsync），保存 root/staging/backup、sourceHash/targetHash、phase 和来源 manifest；不向 source 注入准备信息。
+- 恢复以目录 hash 为准：root=target、staging=source 时收尾（apply 写 backup manifest 后 rename）；root=source、staging=target 时可重试；root=target、backup=source 且 staging 不存在时仅清 journal。其他状态中止并保留全部文件，禁止凭 phase 或异常盲删 staging。
+- `--recover --dir DIR --stopped-confirm` 可幂等恢复 apply/rollback；apply 在检查 changed 前检测 journal。锁仅在 `kill(pid, 0)` 明确返回 ESRCH 后接管；活进程、权限不足、无效 PID 均拒绝，stale 接管串行化。
+- removedFields 记录实际输入→输出中消失的路径，数组对象按 id 对齐；保留的材料 lossRate、活动 type 不计删除。
+- reportsInvalidated 大于 0 即需执行事务，不能只按 changed 判断 noop；清空报告后再次 apply 才可无操作。
+
+## merchant-takeout 编辑草稿与完成门禁
+
+- 完整 PUT 保留 strict 结构、有限数值范围、唯一性和引用校验；购物篮总占比可暂不为 100，菜单选项组/选项配方可为空、配方数量/selectCount 可为 0 草稿。通关与报告仍要求占比 100 和完整菜单，AI 菜单提案使用同一配方完成度校验（含重复物料拒绝）。
+- 目的地精确规模 null/0 是可保存的编辑态，分析确认须为正数。可关闭平台字段用 null，禁止 undefined 导致完整 PUT 缺字段。
+- 离线迁移仅对已知缺失字段补默认，不对已存在的金额/数量/比例作 Number 强制转换或用默认覆盖坏值；明确 nullable 字段保留 null。未知结构和错误类型报错，半迁移 v5 同样执行此约束。
+- 用户批准旧配送路线离线降级：ready 缺 v5 轨迹/来源、failed 信息不完整时改 pending，全部路线结果置 null，保留目的地/规模/偏好/distanceMix，不推测路径；完整合法 v5 路线保持不变。临时 idx 仅允许非负整数并移除，否则报错。所有目的地改动逐字段记入 manifest corrections（结构化 old/new，缺失/删除用 null），原始数据完整保留在 backup；check 只读。
+- 单一配送费搜索引用只作距离计价建议，不把已配置距离阶梯改为固定计价；已有固定模式可更新费用。
+- 满减门槛/减免及红包金额允许 0 草稿；`validateActivities` 统一完成/计算校验，满减须正数且减免不超过门槛、红包须正数、折扣须在 (0,1]、承担比例在 [0,1]。报告同时校验逐月活动覆盖。
+- 空购物篮 items 可保存，第四关、报告与经营结算必须阻止；非空 items 仍由 schema 保证有效商品引用和正数量。固定/option 配方下拉禁用其他行已用物料，事件处理再防重复。
+- 旧商品 ingredientCost/packagingCost/lossRate 先验证原始有限非负 number；全部为 0 才可移除，任一非零以路径及 `legacy product cost cannot be migrated losslessly` 整批中止，即使已有配方也不猜测成本对应关系。
+
 ## UI 风格
 
 **Neo-Brutalism 糖果色** — 后续所有 UI 开发均遵循此风格，组件库使用 shadcn/ui。多主题可切换（`data-theme` 作用域覆盖 token）。

@@ -14,6 +14,7 @@ import type {
   DeliveryDemandModel,
   MerchantStore,
 } from "./types";
+import { demandDestinationSchema } from "./schema";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -347,8 +348,12 @@ export function applyDestinationSizeSelection(
   selection: "small" | "medium" | "large" | "exact",
 ): DemandDestination {
   return selection === "exact"
-    ? { ...destination, sizeMode: "exact", sizeClass: undefined }
-    : { ...destination, sizeMode: "class", sizeClass: selection, exactSize: undefined };
+    ? { ...destination, sizeMode: "exact", sizeClass: null }
+    : { ...destination, sizeMode: "class", sizeClass: selection, exactSize: null };
+}
+
+export function patchDemandDestination(destination: DemandDestination, patch: object): DemandDestination {
+  return demandDestinationSchema.parse({ ...destination, ...patch });
 }
 
 /** 分析结果绑定当前选址、半径和目的地事实，防止确认陈旧结果。 */
@@ -368,12 +373,7 @@ export function createDeliveryAnalysisSignature(
 
 /** 清除依赖选址和客群推导的持久化模型；无数据时保留身份供 effect 幂等调用。 */
 export function invalidateDeliveryModel(store: MerchantStore): MerchantStore {
-  if (!store.deliveryDemand && !store.platformRules.deliveryDistanceMix) return store;
-  return {
-    ...store,
-    deliveryDemand: undefined,
-    platformRules: { ...store.platformRules, deliveryDistanceMix: undefined },
-  };
+  return store.deliveryDemand === null ? store : { ...store, deliveryDemand: null };
 }
 
 function deliveryInputs(store: MerchantStore): string {
@@ -390,26 +390,49 @@ export function invalidateChangedDeliveryModel(previous: MerchantStore, next: Me
 }
 
 /** 只返回属于当前选址的配送模型。 */
-export function currentDeliveryDemand(store: MerchantStore): DeliveryDemandModel | undefined {
+export function currentDeliveryDemand(store: MerchantStore): NonNullable<MerchantStore["deliveryDemand"]> | undefined {
   const locationId = store.locations.find((location) => location.selected)?.id;
-  return store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : undefined;
+  const demand = store.deliveryDemand;
+  return demand && demand.locationId === locationId ? demand : undefined;
 }
 
 /** 仅返回绑定当前选址配送模型的距离分布。 */
 export function currentDeliveryDistanceMix(store: MerchantStore): DeliveryDistanceMix | undefined {
-  return currentDeliveryDemand(store) ? store.platformRules.deliveryDistanceMix : undefined;
+  return currentDeliveryDemand(store)?.distanceMix;
+}
+
+export function applyDeliveryAnalysis(
+  store: MerchantStore,
+  locationId: string,
+  radiusKm: number,
+  destinations: DemandDestination[],
+  distanceMix: DeliveryDistanceMix,
+  analyzedAt = Date.now(),
+): MerchantStore {
+  if (destinations.some((destination) => destination.enabled && destination.sizeMode === "exact" && !(destination.exactSize !== null && destination.exactSize > 0))) {
+    throw new Error("确认分析时精确规模必须大于 0");
+  }
+  const previous = store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : null;
+  return {
+    ...store,
+    deliveryDemand: {
+      locationId, radiusKm, destinations,
+      basketPreferences: previous?.basketPreferences ?? null,
+      preferencesConfirmed: previous?.preferencesConfirmed ?? false,
+      analyzedAt,
+      distanceMix,
+    },
+  };
 }
 
 /** 清理绑定到其他选址或缺少 demand 的孤立距离分布。 */
 export function invalidateMismatchedDeliveryModel(store: MerchantStore): MerchantStore {
-  return (!store.deliveryDemand && store.platformRules.deliveryDistanceMix) || (store.deliveryDemand && !currentDeliveryDemand(store))
-    ? invalidateDeliveryModel(store)
-    : store;
+  return store.deliveryDemand && !currentDeliveryDemand(store) ? invalidateDeliveryModel(store) : store;
 }
 
 /** 手动目的地先落在店铺坐标；路线计算前明确使用基础距离回退。 */
-export function manualDestinationLocation(center: { lng: number; lat: number }): Pick<DemandDestination, "lng" | "lat" | "routeDistanceSource"> {
-  return { ...center, routeDistanceSource: "base-fallback" };
+export function manualDestinationLocation(center: { lng: number; lat: number }): Pick<DemandDestination, "lng" | "lat"> {
+  return center;
 }
 
 function routePoint(value: unknown): { lng: number; lat: number } | undefined {
@@ -480,7 +503,7 @@ function roundedShares(weights: number[], total: number): number[] {
  */
 export function effectiveDistanceKm(
   center: { lng: number; lat: number },
-  dest: { lng: number; lat: number; routeDistanceKm?: number; routeStatus?: string },
+  dest: { lng: number; lat: number; routeDistanceKm?: number | null; routeStatus?: string | null },
 ): number {
   const route = dest.routeDistanceKm;
   if (dest.routeStatus !== "failed" && Number.isFinite(route) && (route ?? 0) > 0) {
@@ -498,17 +521,18 @@ export function finalizeRouteResult(
   destination: DemandDestination,
   route: { distance: number; duration: number; path: Array<{ lng: number; lat: number }> },
   fetchedAt = Date.now(),
-): Pick<DemandDestination, "routeDistanceKm" | "routeDurationMin" | "routeFetchedAt" | "routeStatus" | "routePath" | "routeDistanceSource"> {
+) {
   if (route.path.length >= 2) {
     return {
       routeDistanceKm: r2(route.distance), routeDurationMin: route.duration, routeFetchedAt: fetchedAt,
-      routeStatus: "ready", routePath: route.path, routeDistanceSource: "riding",
+      routeStatus: "ready", routeErrorKind: null, routeError: null, routePath: route.path, routeDistanceSource: "riding",
     };
   }
   const baseFallback = destination.lng === center.lng && destination.lat === center.lat;
   return {
     routeDistanceKm: effectiveDistanceKm(center, { ...destination, routeStatus: "failed" }),
-    routeDurationMin: undefined, routeFetchedAt: fetchedAt, routeStatus: "failed", routePath: undefined,
+    routeDurationMin: null, routeFetchedAt: fetchedAt, routeStatus: "failed",
+    routeErrorKind: "no-route", routeError: "complete: route path has fewer than 2 points", routePath: null,
     routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
   };
 }
@@ -552,28 +576,27 @@ export async function calculatePendingRoutes(
       const finalized = finalizeRouteResult(center, destination, result.value, now);
       if (finalized.routeStatus === "ready") {
         succeeded++;
-        updated[i] = { ...destination, ...finalized, routeErrorKind: undefined, routeError: undefined };
+        updated[i] = patchDemandDestination(destination, finalized);
       } else {
         failed++;
         estimated++;
-        updated[i] = { ...destination, ...finalized, routeErrorKind: "no-route", routeError: "complete: route path has fewer than 2 points" };
+        updated[i] = patchDemandDestination(destination, finalized);
       }
       onProgress?.(++done, total);
     } else if (result.state === "empty" || result.state === "failed" || result.state === "paused") {
       failed++;
       estimated++;
       const baseFallback = destination.lng === center.lng && destination.lat === center.lat;
-      updated[i] = {
-        ...destination,
+      updated[i] = patchDemandDestination(destination, {
         routeDistanceKm: effectiveDistanceKm(center, { ...destination, routeStatus: "failed" }),
-        routeDurationMin: undefined,
+        routeDurationMin: null,
         routeFetchedAt: now,
         routeStatus: "failed",
-        routePath: undefined,
+        routePath: null,
         routeDistanceSource: baseFallback ? "base-fallback" : "straight-estimate",
         routeErrorKind: result.state === "empty" ? "no-route" : result.kind ?? "unknown",
         routeError: typeof result.evidence === "string" ? result.evidence : JSON.stringify(result.evidence ?? { kind: result.kind }),
-      };
+      });
       onProgress?.(++done, total);
       if (result.state === "paused") break;
     }
@@ -585,8 +608,10 @@ export async function calculatePendingRoutes(
 export function routeAnalysisPhase(
   summary: { pending: number; pauseReason?: AmapErrorKind; failed?: number },
   poiSearchIncomplete = false,
+  destinations: DemandDestination[] = [],
 ): { phase: "editing" | "done"; confirmable: boolean } {
-  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0;
+  const sizesComplete = destinations.every((destination) => !destination.enabled || destination.sizeMode !== "exact" || (destination.exactSize !== null && destination.exactSize > 0));
+  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0 && sizesComplete;
   return { phase: confirmable ? "done" : "editing", confirmable };
 }
 

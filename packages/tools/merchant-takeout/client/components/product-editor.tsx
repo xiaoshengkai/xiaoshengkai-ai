@@ -28,9 +28,8 @@ interface RenameResponse {
   error?: string;
 }
 
-const emptyProduct = (): StoreProduct => ({
+export const emptyProduct = (): StoreProduct => ({
   id: uid(),
-  type: "single", // 展示用占位；实际类型由 inferProductKind 自动判断
   name: "",
   price: 0,
   packagingFee: 0,
@@ -405,17 +404,18 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
                         <select
                           value={item.materialId}
                           aria-label="配方物料"
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (p.recipe.some((x, i) => i !== ri && x.materialId === e.target.value)) return;
                             patchRecipe(
                               p.id,
                               p.recipe.map((x, i) => (i === ri ? { ...x, materialId: e.target.value } : x)),
-                            )
-                          }
+                            );
+                          }}
                           className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
                         >
                           {materials.length === 0 && <option value={item.materialId}>（请先录入物料）</option>}
                           {materials.map((m2) => (
-                            <option key={m2.id} value={m2.id}>
+                            <option key={m2.id} value={m2.id} disabled={p.recipe.some((x, i) => i !== ri && x.materialId === m2.id)}>
                               {m2.name || "未命名物料"}（{m2.kind === "packaging" ? "耗材" : "食材"} · {m2.unit}）
                             </option>
                           ))}
@@ -442,11 +442,12 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
                       </div>
                     );
                   })}
-                  {materials.length > 0 && (
+                  {materials.some((m) => !p.recipe.some((item) => item.materialId === m.id)) && (
                     <button
                       type="button"
                       onClick={() => {
-                        const firstIngredient = materials.find((m) => m.kind === "ingredient") ?? materials[0];
+                        const unused = materials.filter((m) => !p.recipe.some((item) => item.materialId === m.id));
+                        const firstIngredient = unused.find((m) => m.kind === "ingredient") ?? unused[0];
                         patchRecipe(p.id, [...p.recipe, { materialId: firstIngredient.id, quantity: 1 }]);
                       }}
                       className="brutal-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold bg-muted/40 text-foreground"
@@ -554,15 +555,16 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
                                 <select
                                   value={item.materialId}
                                   aria-label="选项配方物料"
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    if (o.recipe.some((x, i) => i !== ri && x.materialId === e.target.value)) return;
                                     patchOption(p.id, g.id, o.id, {
                                       recipe: o.recipe.map((x, i) => (i === ri ? { ...x, materialId: e.target.value } : x)),
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="w-full px-1.5 py-1 text-xs border-2 border-border bg-card"
                                 >
                                   {materials.map((m2) => (
-                                    <option key={m2.id} value={m2.id}>
+                                    <option key={m2.id} value={m2.id} disabled={o.recipe.some((x, i) => i !== ri && x.materialId === m2.id)}>
                                       {m2.name || "未命名物料"}（{m2.kind === "packaging" ? "耗材" : "食材"} · {m2.unit}）
                                     </option>
                                   ))}
@@ -586,11 +588,12 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
                                 </button>
                               </div>
                             ))}
-                            {materials.length > 0 && (
+                            {materials.some((m) => !o.recipe.some((item) => item.materialId === m.id)) && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const first = materials.find((m) => m.kind === "ingredient") ?? materials[0];
+                                  const unused = materials.filter((m) => !o.recipe.some((item) => item.materialId === m.id));
+                                  const first = unused.find((m) => m.kind === "ingredient") ?? unused[0];
                                   patchOption(p.id, g.id, o.id, { recipe: [...o.recipe, { materialId: first.id, quantity: 1 }] });
                                 }}
                                 className="brutal-btn px-1.5 py-0.5 text-[10px] font-bold bg-muted/40 text-foreground"

@@ -10,6 +10,7 @@
  */
 import type { PlatformRules } from "./types";
 import type { GetWorkflowModel } from "./model";
+import { z } from "zod";
 
 export type Confidence = "high" | "medium" | "low";
 
@@ -34,6 +35,19 @@ export interface RuleReference {
 }
 
 const FIELDS: RuleField[] = ["commissionRate", "fixedServiceFee", "merchantDeliveryFee", "customerDeliveryFee"];
+const modelOutputSchema = z.strictObject({
+  rules: z.array(z.strictObject({
+    field: z.enum(FIELDS),
+    value: z.number().finite().nullable(),
+    unit: z.enum(["%", "元/单"]),
+    sourceUrl: z.string().min(1),
+    sourceTitle: z.string().optional(),
+    publishedAt: z.string().optional(),
+    region: z.string().optional(),
+    conditions: z.array(z.string()),
+    confidence: z.enum(["high", "medium", "low"]),
+  })),
+});
 
 const OFFICIAL_SUFFIXES = ["taobao.com", "tmall.com", "alibaba.com", "aliyun.com", "alicdn.com"];
 
@@ -97,6 +111,8 @@ export function applyReferencesToRules(refs: RuleReference[], current: PlatformR
         next.commissionRate = primary.value / 100;
       } else if (field === "commissionRate") {
         next.commissionRate = primary.value;
+      } else if (field === "merchantDeliveryFee") {
+        if (current.deliveryPricing?.mode !== "distance") next.deliveryPricing = { mode: "fixed", feePerOrder: primary.value };
       } else {
         next[field] = primary.value;
       }
@@ -111,11 +127,11 @@ export function applyReferencesToRules(refs: RuleReference[], current: PlatformR
   if (sourcePrimary) {
     next.source = {
       sourceUrl: sourcePrimary.sourceUrl,
-      publishedAt: sourcePrimary.publishedAt,
+      publishedAt: sourcePrimary.publishedAt ?? null,
       fetchedAt: sourcePrimary.fetchedAt,
-      region: sourcePrimary.region,
+      region: sourcePrimary.region ?? null,
       confidence: sourcePrimary.confidence,
-      conflictNote: conflictNote || undefined,
+      conflictNote: conflictNote || null,
     };
   }
 
@@ -127,7 +143,11 @@ export function referencesToRulesPatch(refs: RuleReference[], current: PlatformR
   const applied = applyReferencesToRules(refs, current);
   const patch: Partial<PlatformRules> = { confirmed: false };
   for (const field of FIELDS) {
-    if (pickPrimary(refs, field)) patch[field] = applied[field];
+    if (!pickPrimary(refs, field)) continue;
+    if (field === "merchantDeliveryFee") {
+      if (current.deliveryPricing?.mode !== "distance") patch.deliveryPricing = applied.deliveryPricing;
+    }
+    else patch[field] = applied[field];
   }
   if (applied.source?.sourceUrl) patch.source = applied.source;
   return patch;
@@ -238,7 +258,7 @@ ${sources}`;
   }
 }
 
-function parseModelOutput(text: string): RuleReference[] {
+export function parseModelOutput(text: string): RuleReference[] {
   try {
     const stripped = text
       .replace(/```json\s*/gi, "")
@@ -247,37 +267,28 @@ function parseModelOutput(text: string): RuleReference[] {
     const start = stripped.indexOf("{");
     const end = stripped.lastIndexOf("}");
     if (start < 0 || end < 0) return [];
-    const parsed = JSON.parse(stripped.slice(start, end + 1)) as { rules?: unknown };
-    if (!parsed.rules || !Array.isArray(parsed.rules)) return [];
+    const parsed = modelOutputSchema.parse(JSON.parse(stripped.slice(start, end + 1)));
 
     const known: RuleField[] = FIELDS;
     const out: RuleReference[] = [];
-    for (const raw of parsed.rules) {
-      if (!raw || typeof raw !== "object") continue;
-      const r = raw as Record<string, unknown>;
-      const field = r.field as RuleField;
+    for (const rule of parsed.rules) {
+      const field = rule.field;
       if (!known.includes(field)) continue;
-      const sourceUrl = typeof r.sourceUrl === "string" ? r.sourceUrl : "";
-      if (!sourceUrl) continue;
-
-      const num = typeof r.value === "number" ? r.value : Number(r.value);
-      const confidence = (["high", "medium", "low"].includes(r.confidence as string)
-        ? r.confidence
-        : "low") as Confidence;
+      const sourceUrl = rule.sourceUrl;
 
       const unit = field === "commissionRate" ? "%" : "元/单";
 
       out.push({
         field,
-        value: Number.isFinite(num) ? num : null,
+        value: rule.value,
         unit,
         sourceUrl,
-        sourceTitle: typeof r.sourceTitle === "string" ? r.sourceTitle : undefined,
-        publishedAt: typeof r.publishedAt === "string" ? r.publishedAt : undefined,
+        sourceTitle: rule.sourceTitle,
+        publishedAt: rule.publishedAt,
         fetchedAt: Date.now(),
-        region: typeof r.region === "string" ? r.region : undefined,
-        conditions: Array.isArray(r.conditions) ? r.conditions.filter((c): c is string => typeof c === "string") : [],
-        confidence,
+        region: rule.region,
+        conditions: rule.conditions,
+        confidence: rule.confidence,
         official: isOfficial(sourceUrl),
       });
     }

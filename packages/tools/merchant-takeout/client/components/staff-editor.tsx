@@ -14,7 +14,7 @@ const uid = () =>
 const staffCostTotal = (members: StaffMember[]) =>
   members.reduce((s, m) => s + (m.count || 0) * (m.monthlySalary || 0), 0);
 
-const emptyMember = (): StaffMember => ({ id: uid(), role: "", count: 1, monthlySalary: 0 });
+const emptyMember = (): StaffMember => ({ id: uid(), role: "", count: 1, monthlySalary: 0, salaryConfirmed: false });
 
 function MemberRow({
   member,
@@ -46,7 +46,7 @@ function MemberRow({
       ) : (
         <NumberField
           value={member.monthlySalary}
-          onChange={(v) => onChange({ ...member, monthlySalary: v })}
+          onChange={(v) => onChange({ ...member, monthlySalary: v, salaryConfirmed: true })}
           money
           placeholder="月薪/人"
           ariaLabel="月薪（每人）"
@@ -77,7 +77,7 @@ export default function StaffEditor({ staffing, onChange }: StaffEditorProps) {
     list.map((x, i) => (i === idx ? m : x));
 
   const addTier = () => {
-    const next = [...tiers, { minMonthlyOrders: 0, members: [] } as StaffingTier].sort(
+    const next = [...tiers, { minMonthlyOrders: Math.max(0, ...tiers.map((tier) => tier.minMonthlyOrders)) + 1000, members: [] } as StaffingTier].sort(
       (a, b) => a.minMonthlyOrders - b.minMonthlyOrders,
     );
     setTiers(next);

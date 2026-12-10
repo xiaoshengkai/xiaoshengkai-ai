@@ -3,12 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { FileText, Loader2, AlertTriangle, Info, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import type { AiReport, MerchantStore, ReportStatus, ReportDimension, StoredAiReport } from "../../lib/types";
-import { getEvidenceSummary } from "../../lib/reference";
 import { buildDecisionDashboard, buildAnnualPLSummary, type DashboardMetric, type DashboardDimension, type AnnualPLSummary } from "../../lib/report-dashboard";
 import { BASE } from "../../../client/base";
 import { formatMoney } from "../../lib/numbers";
 import { merchantErrorMessage, useMerchantApi } from "./api";
-import EvidenceReviewList from "./evidence-review-list";
 
 const money = formatMoney;
 const signedMoney = (n: number) => `${n >= 0 ? "+" : ""}${formatMoney(n)}`;
@@ -272,7 +270,6 @@ export default function ReportView({
   // 可行性等级由确定性看板决定，AI 只提供文案与行动
   const feasibility = dashboard.feasibility;
   const dimMap = new Map((aiReport?.dimensions ?? []).map((d) => [d.id, d]));
-  const evidence = getEvidenceSummary(store);
   const generatedAt = stored ? new Date(stored.generatedAt).toLocaleString("zh-CN", { hour12: false }) : null;
 
   return (
@@ -384,19 +381,6 @@ export default function ReportView({
 
       {resp?.kind === "error" && (
         <div className="brutal bg-orange-soft p-3 text-xs text-foreground">报告生成失败：{resp.message}</div>
-      )}
-
-      {/* 数据可信度 + 复核 */}
-      {evidence.reviewTargets.length > 0 && (
-        <details className="brutal bg-yellow-soft p-3">
-          <summary className="flex items-start gap-2 text-xs text-foreground cursor-pointer">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>有 {evidence.reviewTargets.length} 项关键数据为参考/AI/待确认，展开查看并复核。</span>
-          </summary>
-          <div className="mt-2">
-            <EvidenceReviewList store={store} onUpdate={onUpdate} />
-          </div>
-        </details>
       )}
 
       <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">

@@ -3,6 +3,8 @@
  * 一个数字店铺 = 一个 MerchantStore，各子模型对应数据流中的每一步（创建→品类→选址→成本→商品→购物篮→规则→活动→销量→沙盘→报告→快照）。
  * 第一版仅淘宝闪购平台，不做多平台 union 抽象；所有字段取自设计文档已确认项，不预铺未描述字段。
  */
+import type { V5MerchantStore } from "./schema";
+export type { AnnualForecastDraft, AnnualSalesForecast } from "./schema";
 
 export type StoreStatus = "simulation" | "preparing" | "trial" | "running" | "closed";
 
@@ -26,22 +28,7 @@ export interface AudienceMix {
 }
 
 /** 店铺基本信息 + 品类初筛 */
-export interface StoreProfile {
-  name: string; // 店铺名称
-  stage: StoreStage; // 开店阶段
-  category: string; // 主营品类
-  tags: string[]; // 辅助标签
-  city: string; // 城市
-  availableCapital: number; // 可投入资金
-  workingCapital: number; // 周转金
-  targetNetProfit: number; // 目标净利润
-  experience: string; // 经营经验
-  riskNotes: string; // 风险提示
-  promotionBudgetCap: number; // 统一月推广预算上限（元），0 表示未设置/无上限
-  openMonth?: string; // 计划开业月（YYYY-MM）
-  audience?: AudienceMix; // 客群构成
-  businessHours?: BusinessHour[]; // 营业时段
-}
+export type StoreProfile = V5MerchantStore["profile"];
 
 /** 租金付款周期（月） */
 export type RentPaymentMonths = 1 | 3 | 6 | 12;
@@ -78,45 +65,13 @@ export interface CompetitorHotProduct {
 }
 
 /** 结构化竞店卡片（单家竞店的公开可观察指标） */
-export interface Competitor {
-  id: string;
-  name: string; // 竞店名称
-  distance: number; // 距离（km）
-  category: string; // 品类
-  monthlyOrders: number; // 月售
-  avgTicket: number; // 客单价（元）
-  rating: number; // 评分 0~5
-  activities: string; // 活动说明
-  hours: string; // 营业时间
-  note: string; // 备注
-  hotProducts?: CompetitorHotProduct[]; // 热销商品（销量前三等；可选，旧数据按空数组处理）
-}
+export type Competitor = V5MerchantStore["locations"][number]["competitorList"][number];
 
 /** 周边 POI 分类统计（配送半径内五类数量） */
-export interface PoiStats {
-  residential: number; // 住宅区
-  office: number; // 写字楼
-  school: number; // 学校
-  mall: number; // 商场
-  restaurant: number; // 餐饮
-  fetchedAt?: number; // 查询时间戳
-}
+export type PoiStats = NonNullable<V5MerchantStore["locations"][number]["poiStats"]>;
 
 /** 候选选址（地图搜索 + 点选 + 配送半径 + 周边 POI） */
-export interface StoreLocation {
-  id: string;
-  name: string; // 候选名称
-  address: string; // 地址
-  lng: number; // 经度
-  lat: number; // 纬度
-  deliveryRadius: number; // 配送半径（km）
-  poi: string[]; // 周边 POI（代表地点名称）
-  poiStats?: PoiStats; // 周边 POI 分类统计
-  competitors: string; // 周边竞店说明
-  competitorList: Competitor[]; // 结构化竞店卡片
-  selected: boolean; // 是否已选定
-  costs: LocationCosts; // 该候选地址的成本明细
-}
+export type StoreLocation = V5MerchantStore["locations"][number];
 
 /** 一次性投入（进启动资金/现金流/回本周期，不摊入月利润）；押金单源在选址成本 LocationCosts.deposit */
 export interface OneTimeCosts {
@@ -146,22 +101,10 @@ export interface StoreCosts {
 }
 
 /** 阶梯用工：基础人员 + 按月订单量触发增员档位 */
-export interface StaffMember {
-  id?: string; // 稳定 ID（证据层定位用；旧数据由 normalizeStore 补齐）
-  role: string; // 岗位
-  count: number; // 人数
-  monthlySalary: number; // 月工资（每人）
-}
+export type StaffMember = V5MerchantStore["staffing"]["base"][number];
 
-export interface StaffingTier {
-  minMonthlyOrders: number; // 触发月订单量
-  members: StaffMember[]; // 该档位累计目标人员结构
-}
-
-export interface StoreStaffing {
-  base: StaffMember[]; // 基础人员（无论销量都需要的岗位，含老板合理工资）
-  tiers: StaffingTier[]; // 增员档位
-}
+export type StaffingTier = V5MerchantStore["staffing"]["tiers"][number];
+export type StoreStaffing = V5MerchantStore["staffing"];
 
 /** 物料类型：食材 / 包装耗材（计算口径不同：食材损耗单列，包装损耗并入包装成本） */
 export type MaterialKind = "ingredient" | "packaging";
@@ -201,15 +144,7 @@ export interface ProductOptionGroup {
 }
 
 /** 菜单商品/套餐（成本由配方派生，不做原料嵌套；不允许商品引用商品；type 由 inferProductKind 自动判断） */
-export interface StoreProduct {
-  id: string;
-  type: ProductKind;
-  name: string;
-  price: number; // 售价
-  packagingFee: number; // 顾客支付包装费（按商品数量累加）
-  recipe: ProductRecipeItem[]; // 固定配方
-  optionGroups?: ProductOptionGroup[]; // 选项组（可选，旧数据按空数组处理）
-}
+export type StoreProduct = V5MerchantStore["products"][number];
 
 /** 典型购物篮（商品组合 + 订单占比，占比合计 100%） */
 export interface BasketItem {
@@ -292,24 +227,7 @@ export interface DeliveryDistanceMix {
 }
 
 /** 平台规则（第一版仅淘宝闪购）；找不到可靠来源的字段保持空白，确认后才生成正式报告 */
-export interface PlatformRules {
-  platform: "taobao-flash"; // 第一版仅淘宝闪购
-  commissionRate?: number; // 平台扣点（比例 0~1）
-  fixedServiceFee?: number; // 平台固定服务费（元/单）
-  merchantDeliveryFee?: number; // 商家承担配送费（元/单，旧字段，固定价兼容）
-  customerDeliveryFee?: number; // 向顾客收取的配送费（元/单）
-  deliveryPricing?: DeliveryPricing; // 配送计价方式（起步价+多段距离阶梯；缺省按 merchantDeliveryFee 固定价）
-  deliveryDistanceMix?: DeliveryDistanceMix; // 订单距离分布
-  priceCharge?: PriceCharge; // 配送价格收费（按活动前原价阶梯加价）
-  nightOrderShare?: number; // 旧字段（v3，21-24点占比）；v4 迁移到 timeChargeBands 后废弃
-  timeChargeBands?: TimeChargeBand[]; // 时段收费档（v4）
-  deliveryFeeCapRate?: number; // 配送费封顶比例 0~1（分母 = 商品原价+包装费-商家活动支出）
-  minCommission?: number; // 佣金保底（元/单），commission = max(基数×费率, 保底)
-  commissionBase: CommissionBase; // 扣点基数勾选
-  discountBeforeCommission: boolean; // 佣金基数扣除商家活动支出（v4：减 merchantDiscountCost 而非 totalDiscount）
-  confirmed: boolean; // 是否已在商家后台确认
-  source: RuleSource; // 规则来源元数据
-}
+export type PlatformRules = V5MerchantStore["platformRules"];
 
 /** 超级吃货卡 v2：商家为主、平台为辅的联合补贴（规则见 lib/foodie-card.ts） */
 export type StoreActivity =
@@ -343,26 +261,13 @@ export interface StoreLoss {
 }
 
 /** 税费测算参数 */
-export interface StoreTax {
-  rate: number; // 综合税费比例（0~1）
-  base: TaxBaseKind; // 计税基数
-  customBase?: number; // 自定义计税基数（元）
-  confirmed: boolean; // 是否已确认（含 0 值场景）
-}
+export type StoreTax = V5MerchantStore["tax"];
 
 /** 自然月序号（1~12） */
 export type MonthIndex = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 /** 销量与推广：单个自然月（用户确认采用后的基准方案） */
-export interface SalesPhase {
-  monthIndex: number; // 1~12 自然月
-  calendarMonth?: string; // "YYYY-MM"，预测起始自然月
-  naturalOrders: number; // 自然订单量
-  promotionBudget: number; // 推广预算（元）
-  promotionOrders: number; // 推广新增订单量
-  activities?: StoreActivities; // 本阶段活动覆盖，缺省沿用全局 store.activities
-  naturalOrdersReference?: string; // AI 参考区间展示用，非计算
-}
+export type SalesPhase = V5MerchantStore["sales"][number];
 
 /** 年度预测的单月结果（含季节性系数与解释） */
 export interface AnnualForecastMonth {
@@ -385,23 +290,6 @@ export interface AnnualForecastConfig {
   openMonth: string; // "YYYY-MM"
   audience: AudienceMix;
   businessHours: BusinessHour[];
-}
-
-/** 年度销量与推广预测（12 个月，先展示不落盘，用户采用后才写 store.sales） */
-export interface AnnualSalesForecast {
-  id: string;
-  createdAt: number;
-  sourceUpdatedAt: number; // 生成预测时的店铺版本，采用时必须完全一致
-  appliedAt?: number; // 用户整体采用时间
-  config: AnnualForecastConfig;
-  months: AnnualForecastMonth[];
-  confidence: "low" | "medium" | "high";
-  basis: string[];
-  sources: string[];
-  assumptions: string[];
-  missing: string[];
-  score?: number;
-  suggestions?: string[];
 }
 
 /** 敏感性扫描配置：围绕代表月总订单量做上下限 + 步长推演 */
@@ -484,35 +372,17 @@ export interface MerchantGameProgress {
 }
 
 /** 趣味互动进度（服务端持久化；仅保存跨会话有意义的结果） */
-export interface SceneProgress {
-  version: 1;
-  cat: {
-    name?: string | null; // trim 后 1~20 字；null=用户选择跳过命名
-    affinity: number; // 0~100
-    lastFedAt?: number; // 毫秒时间戳（冷却防刷）
-  };
-  plants: {
-    hall: { level: number; waterCount: number; lastWateredAt?: number };
-    kitchen: { level: number; waterCount: number; lastWateredAt?: number };
-  };
-}
+export type SceneProgress = V5MerchantStore["sceneProgress"];
 
 /** 城市档位（用于本地参考值系数，不做区县级伪精度） */
 export type CityTier = "tier-1" | "new-tier-1" | "tier-2-3" | "tier-4-5";
 
-/** 字段来源：用户实填 / 本地预设 / 联网参考 / AI 预测 */
-export type EvidenceSource = "user" | "preset" | "web" | "ai";
-
-/** 证据状态：suggested=仅展示参考、confirmed=已确认写入 */
-export type EvidenceStatus = "suggested" | "confirmed";
-
-/** 证据目标键：稳定定位某个具体字段（人员/地址/阶段用 id 区分；商品成本来自物料配方，不再有商品级证据） */
+/** 参考快捷填值目标。 */
 export type EvidenceTarget =
   | "costs:monthlyFixed:utilities"
   | "costs:oneTime:renovation"
   | "costs:oneTime:equipment"
   | "platform:commissionRate"
-  | "platform:merchantDeliveryFee"
   | `location:${string}:annualRent`
   | `staff:${string}:monthlySalary`
   | `sales:${MonthIndex}:naturalOrders`
@@ -535,40 +405,7 @@ export interface ReferenceRange {
   area?: number;
 }
 
-/** 字段证据：某字段的来源、确认状态与（可选的）参考区间 */
-export interface FieldEvidence {
-  source: EvidenceSource;
-  status: EvidenceStatus;
-  appliedValue?: number;
-  confirmedAt?: number;
-  reference?: ReferenceRange;
-}
-
-export interface MerchantStore {
-  id: string;
-  createdAt: number;
-  updatedAt: number;
-  status: StoreStatus;
-  profile: StoreProfile;
-  locations: StoreLocation[];
-  costs: StoreCosts;
-  staffing: StoreStaffing;
-  materials: StoreMaterial[];
-  products: StoreProduct[];
-  baskets: StoreBasket[];
-  platformRules: PlatformRules;
-  activities: StoreActivities;
-  loss: StoreLoss;
-  tax: StoreTax;
-  sales: SalesPhase[];
-  sweep: SweepConfig;
-  annualForecast?: AnnualSalesForecast;
-  gameProgress?: MerchantGameProgress;
-  sceneProgress?: SceneProgress;
-  fieldEvidence?: Partial<Record<EvidenceTarget, FieldEvidence>>;
-  deliveryDemand?: DeliveryDemandModel;
-  dataVersion?: number;
-}
+export type MerchantStore = V5MerchantStore;
 
 // ── 配送客群与利润分布模型（v4：POI + 规模 + 骑行路线 + 确定性计算） ──
 
@@ -579,46 +416,12 @@ export type DemandDestinationKind = "students" | "residents" | "workers" | "shop
 export type DestinationSizeClass = "small" | "medium" | "large";
 
 /** 单个需求目的地（POI 或手动补充） */
-export interface DemandDestination {
-  id: string;
-  amapId?: string;
-  name: string;
-  kind: DemandDestinationKind;
-  address: string;
-  lng: number;
-  lat: number;
-  enabled: boolean;
-
-  /** 规模输入方式：精确人数/户数、大中小档、未填（默认中等） */
-  sizeMode: "exact" | "class" | "default";
-  exactSize?: number;
-  sizeClass?: DestinationSizeClass;
-
-  /** 高德骑行路线；failed 表示路线查询失败，距离可另存直线估算或基础档回退 */
-  routeDistanceKm?: number;
-  routeDurationMin?: number;
-  routeFetchedAt?: number;
-  routeStatus?: "pending" | "ready" | "failed";
-  routeErrorKind?: "rate-limit" | "auth" | "quota" | "no-data" | "service-unavailable" | "timeout" | "no-route" | "unknown";
-  /** 原始 status/info/message 摘要，供排障。 */
-  routeError?: string;
-  /** 骑行路线点列（最多约 100 点，Loca 粒子路径用） */
-  routePath?: Array<{ lng: number; lat: number }>;
-  /** 距离来源：riding=实际骑行 / straight-estimate=直线×1.25 / base-fallback=2.5km 基础档 */
-  routeDistanceSource?: "riding" | "straight-estimate" | "base-fallback";
-  /** 聚合前的子 POI（楼栋/入口，不参与计算，仅展示） */
-  childPois?: Array<{ name: string; lng: number; lat: number }>;
-}
+export type DemandDestination = import("./schema").V5MerchantStore["deliveryDemand"] extends infer D
+  ? NonNullable<D> extends { destinations: Array<infer T> } ? T : never
+  : never;
 
 /** 客群 × 购物篮偏好（每类内部合计 100%） */
 export type AudienceBasketPreferences = Partial<Record<AudienceBucket, Record<string, number>>>;
 
 /** 配送需求模型（绑定选址；确认后自动更新五档距离分布） */
-export interface DeliveryDemandModel {
-  locationId: string;
-  radiusKm: number;
-  destinations: DemandDestination[];
-  basketPreferences?: AudienceBasketPreferences;
-  preferencesConfirmed: boolean;
-  analyzedAt?: number;
-}
+export type DeliveryDemandModel = NonNullable<import("./schema").V5MerchantStore["deliveryDemand"]>;

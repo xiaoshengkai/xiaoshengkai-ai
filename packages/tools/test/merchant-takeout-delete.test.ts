@@ -6,7 +6,7 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
-import { simpleProduct } from "./fixtures";
+import { completeReport, simpleProduct } from "./fixtures";
 
 // 隔离四类真实数据（先设 env 再动态 import，与 store 测试同套路）
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "mt-del-stores-"));
@@ -33,12 +33,7 @@ function storeWithEverything(name: string): MerchantStore {
   const p = simpleProduct(s, "p1", "商品", 20, 6, 0.05, 1, 1);
   s.products = [p];
   s.baskets = [{ id: "b1", name: "篮", items: [{ productId: p.id, quantity: 1 }], orderShare: 100 }];
-  writeReport(s.id, {
-    feasibility: "较可行",
-    headline: "测试",
-    dimensions: [],
-    topActions: [],
-  }, "hash");
+  writeReport(s.id, completeReport(), "hash");
   createSnapshot({
     id: randomUUID(),
     storeId: s.id,
@@ -89,7 +84,11 @@ test("DELETE 批量：级联删除并返回明细；非法/缺失 ids 400", asyn
   const b = storeWithEverything("批B");
   const c = storeWithEverything("批C");
 
-  const res = await merchantTakeoutHandlers.DELETE(makeDeleteReq({ ids: [a.id, b.id, "not-a-uuid", c.id] }, true));
+  const invalid = await merchantTakeoutHandlers.DELETE(makeDeleteReq({ ids: [a.id, "not-a-uuid"] }, true));
+  assert.equal(invalid.status, 400);
+  assert.ok(readStore(a.id));
+
+  const res = await merchantTakeoutHandlers.DELETE(makeDeleteReq({ ids: [a.id, b.id, c.id] }, true));
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.ok(data.ok);

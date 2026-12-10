@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
 import { simpleProduct } from "./fixtures";
@@ -55,6 +56,11 @@ test("parseBasketPreferenceJson：非 JSON 返回 null", () => {
   assert.equal(parseBasketPreferenceJson("不输出", s), null);
 });
 
+test("parseBasketPreferenceJson：拒绝 AI 输出未知字段", () => {
+  const s = makeStore();
+  assert.equal(parseBasketPreferenceJson(JSON.stringify({ preferences: {}, extra: true }), s), null);
+});
+
 test("parseBasketPreferenceJson：空偏好返回空对象 + 回退提示", () => {
   const s = makeStore();
   const json = JSON.stringify({ preferences: {} });
@@ -71,7 +77,7 @@ test("POST basket-preference：缺店 404 / 无购物篮 400 / 模型失败 500"
   const notFound = new NextRequest("http://localhost/api/tools/merchant-takeout/basket-preference", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ storeId: "not-a-uuid" }),
+    body: JSON.stringify({ storeId: randomUUID() }),
   });
   assert.equal((await handlers.POST(notFound)).status, 404);
 

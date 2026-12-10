@@ -12,6 +12,9 @@ import {
   buildPhases,
   calculateLocationMonthlyCosts,
   calculateAnnualSummary,
+  validateActivities,
+  isBasketCalculationReady,
+  isSimulationCalculationReady,
 } from "./calculate";
 
 export interface LevelCheck {
@@ -75,8 +78,7 @@ export const LEVELS: LevelMeta[] = [
           s.staffing.base.every(
             (m) =>
               m.role.trim() !== "" &&
-              m.count > 0 &&
-              (m.id ? s.fieldEvidence?.[`staff:${m.id}:monthlySalary`]?.status === "confirmed" : false),
+              m.count > 0 && m.monthlySalary >= 0 && m.salaryConfirmed,
           ),
       },
     ],
@@ -92,6 +94,7 @@ export const LEVELS: LevelMeta[] = [
       { label: "食材与耗材库", test: (s) => s.materials.length > 0 },
       { label: "所有菜单配方完整", test: hasCompleteMenu },
       { label: "至少一个典型购物篮", test: (s) => s.baskets.length > 0 },
+      { label: "所有购物篮均已添加商品", test: (s) => s.baskets.every((basket) => basket.items.length > 0) },
       {
         label: "购物篮订单占比合计 100%",
         test: (s) => {
@@ -110,6 +113,7 @@ export const LEVELS: LevelMeta[] = [
     accent: "bg-purple-soft",
     checks: [
       { label: "平台规则已确认", test: (s) => s.platformRules.confirmed === true },
+      { label: "活动参数完整有效", test: (s) => validateActivities(s.activities).valid },
     ],
   },
   {
@@ -169,7 +173,7 @@ export interface LevelMetric {
 
 /** 按购物篮订单占比加权平均某个单笔指标（客单价/贡献利润等）；配方不完整时返回 null */
 function basketWeighted(store: MerchantStore, pick: (r: ReturnType<typeof calculateBasket>) => number): number | null {
-  if (store.baskets.length === 0) return null;
+  if (!isBasketCalculationReady(store)) return null;
   const total = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
   if (total <= 0) return null;
   let sum = 0;
@@ -242,7 +246,7 @@ export function getLevelMetrics(store: MerchantStore, levelId: MerchantLevelId):
         { label: "平台扣点率", value: (store.platformRules.commissionRate ?? 0) * 100, format: "percent" },
       ];
     case 6: {
-      if (store.baskets.length === 0 || store.products.length === 0 || store.sales.length < 12) {
+      if (!isSimulationCalculationReady(store) || store.sales.length < 12) {
         return [
           { label: "年度净利润", value: null, format: "money" },
           { label: "最佳月净利润", value: null, format: "money" },

@@ -10,6 +10,7 @@ import {
   buildOpeningCapital,
   venueMonthlyCosts,
   calculateBasket,
+  isSimulationCalculationReady,
 } from "../../lib/calculate";
 import { calculateProductCost, inferProductKind } from "../../lib/materials";
 import { calculateProfitDistribution } from "../../lib/profit-distribution";
@@ -26,6 +27,13 @@ const STAGE_LABELS: Record<string, string> = {
 
 /** 打印专用报告：确定性经营数据，无 AI 内容；A4 纵向，自动触发打印 */
 export default function PrintableReport({ store }: { store: MerchantStore }) {
+  if (!isSimulationCalculationReady(store)) {
+    return <div className="p-6 text-sm text-muted-foreground">菜单配方、购物篮或活动参数待完成，补齐后可查看报告</div>;
+  }
+  return <ReadyPrintableReport store={store} />;
+}
+
+function ReadyPrintableReport({ store }: { store: MerchantStore }) {
   const sim = useMemo(() => calculateSimulation(store, buildPhases(store)), [store]);
   const annual = useMemo(() => calculateAnnualSummary(store), [store]);
   const opening = sim.openingCapital;

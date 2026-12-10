@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { MerchantStore } from "../merchant-takeout/lib/types";
 import { simpleProduct } from "./fixtures";
 import { analyzeMarket } from "../merchant-takeout/lib/market-menu";
+import { inferProductKind } from "../merchant-takeout/lib/materials";
 import { parseMenuProposalJson, medianPackagingFee, parseMenuRenameJson } from "../merchant-takeout/lib/menu-proposal";
 import { createMenuProposalHandlers } from "../merchant-takeout/server/menu-proposal";
 
@@ -33,7 +35,6 @@ function aiJson(products: unknown[], suggestedShare?: number): string {
 function validProduct(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: "香辣鸡腿饭",
-    type: "single",
     price: 18.5,
     weight: 8,
     reason: "贴近主力价",
@@ -56,6 +57,17 @@ test("parseMenuProposalJson：合法提案通过，包装费沿用中位数", ()
   assert.ok(p.contribution > 0, "贡献利润应为正");
   assert.ok(p.cost > 0);
   assert.equal(r.suggestedShare, 20, "无市场数据（低可信）回落 20");
+});
+
+test("AI duplicate fixed and option recipes are rejected before adoption", () => {
+  const store = baseStore();
+  const recipe = [{ materialId: "p1-ing", quantity: 1 }, { materialId: "p1-ing", quantity: 1 }];
+  const result = parseMenuProposalJson(aiJson([
+    validProduct({ name: "重复固定", price: 100, recipe }),
+    validProduct({ name: "重复选项", price: 100, optionGroups: [{ name: "组", selectCount: 1, options: [{ name: "选项", recipe }] }] }),
+  ]), store, null)!;
+  assert.equal(result.proposals.length, 0);
+  assert.ok(result.notes.every((note) => note.includes("重复")));
 });
 
 test("parseMenuProposalJson：非法项被拒并给出说明", () => {
@@ -116,6 +128,10 @@ test("parseMenuProposalJson：非 JSON 返回 null", () => {
   assert.equal(parseMenuProposalJson("抱歉我无法输出", baseStore(), null), null);
 });
 
+test("parseMenuProposalJson：拒绝 AI 输出未知字段", () => {
+  assert.equal(parseMenuProposalJson(JSON.stringify({ products: [], extra: true }), baseStore(), null), null);
+});
+
 test("parseMenuProposalJson：选项组提案——类型自动判断、非法选项组被拒", () => {
   const s = baseStore(); // 物料：p1-ing（食材）+ p1-pack（包装）
   const withGroups = aiJson([
@@ -138,7 +154,7 @@ test("parseMenuProposalJson：选项组提案——类型自动判断、非法�
   ]);
   const ok = parseMenuProposalJson(withGroups, s, null)!;
   assert.equal(ok.proposals.length, 1);
-  assert.equal(ok.proposals[0].product.type, "combo", "存在选项组 → 套餐（自动判断）");
+  assert.equal(inferProductKind(ok.proposals[0].product, s.materials), "combo", "存在选项组 → 套餐（自动判断）");
   assert.equal(ok.proposals[0].product.optionGroups?.[0].options.length, 3);
   assert.ok(ok.proposals[0].cost > 0, "成本含选项组平均成本");
 
@@ -185,7 +201,7 @@ const failModel = () => {
 test("POST menu-proposal：店铺不存在 404；无食材 400", async () => {
   const handlers = createMenuProposalHandlers(failModel);
 
-  const notFound = await handlers.POST(makePostReq({ storeId: "not-a-uuid", count: 5 }));
+  const notFound = await handlers.POST(makePostReq({ storeId: randomUUID(), count: 5 }));
   assert.equal(notFound.status, 404);
 
   const empty = createStore("无食材店");

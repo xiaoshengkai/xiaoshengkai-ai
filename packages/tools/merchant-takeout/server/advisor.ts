@@ -18,6 +18,13 @@ import { readAdvisor, appendAdvisorExchange, deleteAdvisor, type StoreAdvisorCon
 import { validateAdvisorRequest, streamAdvisorCheckup, streamAdvisorReply, normalizeAdvisorMarkdown } from "../lib/advisor";
 import type { GetWorkflowModel } from "../lib/model";
 import { createRequestLock } from "../lib/client-state";
+import { z } from "zod";
+import { parseJsonRequest, persistedDataErrorResponse, withPersistedDataErrors } from "./request";
+
+const requestSchema = z.union([
+  z.strictObject({ storeId: z.string().uuid(), action: z.literal("checkup") }),
+  z.strictObject({ storeId: z.string().uuid(), message: z.string() }),
+]);
 
 // ponytail: process-local per-store lock; multi-process deployment needs a shared lock if duplicate checkups become observable.
 const checkupLock = createRequestLock();
@@ -75,7 +82,7 @@ export function advisorStream(
 }
 
 export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
-  return {
+  const handlers = {
     GET: async (req: NextRequest) => {
       const storeId = req.nextUrl.searchParams.get("storeId") || "";
       const store = readStore(storeId);
@@ -85,13 +92,14 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
 
     POST: async (req: NextRequest) => {
       try {
-        const body = await req.json().catch(() => ({}));
-        const storeId = String(body?.storeId || "");
+        const body = await parseJsonRequest(req, requestSchema);
+        if (body instanceof NextResponse) return body;
+        const storeId = body.storeId;
         const store = readStore(storeId);
         if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
 
         // 首次体检：空会话才流式生成；非空幂等直接 done
-        if (body?.action === "checkup") {
+        if ("action" in body) {
           const existing = readAdvisor(storeId);
           if (existing && existing.messages.length > 0) {
             const emptyGen = async function* (): AsyncGenerator<string, string, void> {
@@ -125,6 +133,8 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
           (full) => appendAdvisorExchange(storeId, { user: v.message, assistant: normalizeAdvisorMarkdown(full) }),
         ).response;
       } catch (e) {
+        const dataError = persistedDataErrorResponse(e);
+        if (dataError) return dataError;
         console.error("POST /api/tools/merchant-takeout/advisor error:", e);
         return NextResponse.json({ ok: false, error: "未知错误" }, { status: 500 });
       }
@@ -137,5 +147,9 @@ export function createAdvisorHandlers(getWorkflowModel: GetWorkflowModel) {
       deleteAdvisor(storeId);
       return NextResponse.json({ ok: true });
     },
+  };
+  return {
+    GET: withPersistedDataErrors(handlers.GET), POST: handlers.POST,
+    DELETE: withPersistedDataErrors(handlers.DELETE),
   };
 }

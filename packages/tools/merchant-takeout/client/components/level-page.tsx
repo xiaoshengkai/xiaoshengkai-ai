@@ -4,7 +4,6 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { ArrowLeft, ArrowRight, AlertTriangle, CheckCircle2, Trophy } from "lucide-react";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { getLevelMeta, getLevelReadiness } from "../../lib/game";
-import { inferProductKind } from "../../lib/materials";
 import type { SaveStatus } from "./use-auto-save";
 import { LEVEL_ICONS } from "./level-icons";
 import ProfileEditor from "./profile-editor";
@@ -50,10 +49,6 @@ function LevelBody({
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
-    // 商品类型自动判断：编辑配方/选项组后会话内即时生效（服务端 normalizeStore 兜底）
-    if (patch.products && Array.isArray(next.materials)) {
-      next.products = patch.products.map((p) => ({ ...p, type: inferProductKind(p, next.materials) }));
-    }
     const sanitized = patch.baskets ? sanitizeBasketPreferences(next, patch.baskets) : next;
     onChange(invalidateChangedDeliveryModel(store, sanitized));
   };

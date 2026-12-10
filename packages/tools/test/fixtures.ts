@@ -1,4 +1,15 @@
-import type { MerchantStore, StoreMaterial, StoreProduct } from "../merchant-takeout/lib/types";
+import type { AiReport, MerchantStore, StoreMaterial, StoreProduct } from "../merchant-takeout/lib/types";
+
+export function completeReport(): AiReport {
+  return {
+    feasibility: "较可行",
+    headline: "整体可行",
+    dimensions: (["capital", "profitability", "demand", "unitEconomics", "execution"] as const).map((id) => ({
+      id, status: "ready", headline: id, explanation: "数据正常", evidence: [],
+    })),
+    topActions: [],
+  };
+}
 
 /**
  * 测试夹具助手：单食材 + 可选单包装的简单商品。
@@ -26,7 +37,7 @@ export function simpleProduct(
     recipe.push({ materialId: packId, quantity: 1 });
   }
   store.materials = [...(store.materials ?? []), ...materials];
-  return { id, type: name.includes("套餐") ? "combo" : "single", name, price, packagingFee, recipe };
+  return { id, name, price, packagingFee, recipe, optionGroups: [] };
 }
 
 /** 直接构造物料 */
@@ -43,5 +54,5 @@ export function product(
   packagingFee = 0,
   type: StoreProduct["type"] = "single",
 ): StoreProduct {
-  return { id, type, name, price, packagingFee, recipe };
+  return { id, type, name, price, packagingFee, recipe, optionGroups: [] };
 }

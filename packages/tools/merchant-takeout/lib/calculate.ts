@@ -128,6 +128,35 @@ export interface BasketDeliveryScenario {
   timeChargeFee?: number; // 该时段固定费用（有值时覆盖加权时段费）
 }
 
+/** 草稿可持久化；完成与计算共用此校验，避免把未填活动算作完整规则。 */
+export function validateActivities(activities: StoreActivities): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  const nonnegative = (value: number) => Number.isFinite(value) && value >= 0;
+  const positive = (value: number) => Number.isFinite(value) && value > 0;
+  for (const activity of activities.list) {
+    let valid: boolean;
+    if (activity.type === "superFoodieCard") {
+      valid = positive(activity.threshold) && [activity.baseMerchantSubsidy, activity.basePlatformSubsidy, activity.boostMerchantSubsidy].every(nonnegative);
+    } else {
+      valid = nonnegative(activity.merchantShare) && activity.merchantShare <= 1;
+      if (activity.type === "discount") valid = valid && positive(activity.rate) && activity.rate <= 1;
+      else if (activity.type === "fullReduction") valid = valid && positive(activity.threshold) && positive(activity.reduction) && activity.reduction <= activity.threshold;
+      else valid = valid && positive(activity.amount);
+    }
+    if (!valid) errors.push(`活动「${activity.id}」参数未完成或范围无效`);
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+/** 仅供 UI/纯派生读取判断草稿；严格计算与完成门禁仍独立校验。 */
+export function isBasketCalculationReady(store: MerchantStore): boolean {
+  return store.baskets.length > 0 && hasCompleteMenu(store) && validateActivities(store.activities).valid;
+}
+
+export function isSimulationCalculationReady(store: MerchantStore): boolean {
+  return isBasketCalculationReady(store) && store.sales.every((sale) => !sale.activities || validateActivities(sale.activities).valid);
+}
+
 export function calculateBasket(
   basket: StoreBasket,
   products: StoreProduct[],
@@ -136,6 +165,8 @@ export function calculateBasket(
   activities: StoreActivities,
   scenario?: BasketDeliveryScenario,
 ): BasketResult {
+  const activityValidation = validateActivities(activities);
+  if (!activityValidation.valid) throw new Error(activityValidation.errors.join("；"));
   const rules = "platformRules" in rulesOrStore ? rulesOrStore.platformRules : rulesOrStore;
   const deliveryDistanceMix = "platformRules" in rulesOrStore ? currentDeliveryDistanceMix(rulesOrStore) : undefined;
   const map = new Map(products.map((p) => [p.id, p]));
@@ -218,11 +249,11 @@ export function calculateBasket(
     0,
   );
   const rawDeliveryFee = scenario?.routeDistanceKm !== undefined
-    ? computeDeliveryFee(rules.deliveryPricing, scenario.routeDistanceKm) +
+    ? computeDeliveryFee(rules.deliveryPricing ?? undefined, scenario.routeDistanceKm) +
       (scenario?.timeChargeFee ?? 0) +
-      computePriceCharge(rules.priceCharge, grossProduct)
+      computePriceCharge(rules.priceCharge ?? undefined, grossProduct)
     : merchantDeliveryServiceFee(rules, grossProduct, deliveryDistanceMix);
-  const merchantDeliveryCost = capDeliveryFee(rawDeliveryFee, deliveryCapBase, rules.deliveryFeeCapRate);
+  const merchantDeliveryCost = capDeliveryFee(rawDeliveryFee, deliveryCapBase, rules.deliveryFeeCapRate ?? undefined);
 
   const settlement =
     grossProduct +
@@ -420,7 +451,7 @@ export function buildPhases(store: MerchantStore): SimulationPhase[] {
 }
 
 /** 阶段展示标签：优先自然月，否则第 N 月 */
-export function phaseLabel(p: { monthIndex: number; calendarMonth?: string }): string {
+export function phaseLabel(p: { monthIndex: number; calendarMonth?: string | null }): string {
   if (p.calendarMonth) {
     const m = Number(p.calendarMonth.split("-")[1]);
     if (Number.isFinite(m)) return `${m}月`;
@@ -662,11 +693,13 @@ export function getReportReadiness(store: MerchantStore): string[] {
   if (store.products.length === 0) missing.push("未录入商品/套餐");
   if (!hasCompleteMenu(store)) missing.push("菜单配方不完整");
   if (store.baskets.length === 0) missing.push("未录入典型购物篮");
+  if (store.baskets.some((basket) => basket.items.length === 0)) missing.push("购物篮未添加商品");
   const shareSum = store.baskets.reduce((s, b) => s + (b.orderShare || 0), 0);
   if (store.baskets.length > 0 && Math.abs(shareSum - 100) > EPS) {
     missing.push("购物篮订单占比合计不是 100%");
   }
   if (!store.platformRules.confirmed) missing.push("平台规则未确认");
+  if (!validateActivities(store.activities).valid || store.sales.some((sale) => sale.activities && !validateActivities(sale.activities).valid)) missing.push("活动参数未完成或范围无效");
   if (store.staffing.base.length === 0) missing.push("未填写基础人员与老板工资");
   if (store.profile.availableCapital <= 0) missing.push("未填写可投入资金");
 

@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
+import { randomUUID } from "node:crypto";
 
 // 隔离真实店铺数据（先设 env 再动态 import，与 store 测试同套路）
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-npc-"));
@@ -111,7 +112,7 @@ test("handler：店铺不存在 404", async () => {
   const handlers = createNpcChatHandlers(() => {
     throw new Error("不应调用模型");
   });
-  const res = await handlers.POST(makeReq({ ...okBody(), storeId: "不存在的店" }));
+  const res = await handlers.POST(makeReq({ ...okBody(), storeId: randomUUID() }));
   assert.equal(res.status, 404);
 });
 

@@ -5,10 +5,9 @@
  * generateReport 在函数体内动态 import 模型与 SDK，保持模块级无服务端依赖。
  */
 
-import { z } from "zod";
 import type { AiReport, MerchantStore } from "./types";
+import { aiReportSchema, REPORT_DIMENSION_IDS } from "./schema";
 import { calculateSimulation, buildPhases, calculateAnnualSummary, venueMonthlyCosts } from "./calculate";
-import { getEvidenceSummary } from "./reference";
 import type { GetWorkflowModel } from "./model";
 import { formatFixed2 } from "./numbers";
 
@@ -69,50 +68,8 @@ export function buildReportContext(store: MerchantStore): string {
   lines.push(`【现金流最低点】¥${fmtMoney(sim.minCash)}`);
   lines.push(`【回本周期】${sim.cashRecoveryMonths === null ? "首年内未回收开业现金" : `第 ${sim.cashRecoveryMonths} 个月回收开业现金`}`);
 
-  const ev = getEvidenceSummary(store);
-  lines.push(
-    `【数据来源可信度】${ev.trust === "high" ? "高" : ev.trust === "medium" ? "中" : "低"}——` +
-      `关键数据 ${ev.total} 项：用户实填 ${ev.user}、本地参考 ${ev.preset}、联网参考 ${ev.web}、AI 预测 ${ev.ai}、待确认 ${ev.unmarked}、已过期 ${ev.stale}。`,
-  );
-  if (ev.reviewTargets.length > 0) {
-    lines.push(`【需优先复核的估算项】${ev.reviewTargets.length} 项（参考/AI/联网或待确认数据）`);
-  }
-
   return lines.join("\n");
 }
-
-const DIMENSION_IDS = ["capital", "profitability", "demand", "unitEconomics", "execution"] as const;
-
-const dimensionSchema = z.object({
-  id: z.enum(DIMENSION_IDS),
-  status: z.enum(["ready", "attention", "risk"]),
-  headline: z.string(),
-  explanation: z.string(),
-  evidence: z.array(z.string()),
-});
-
-const actionSchema = z.object({
-  priority: z.number().int().min(1),
-  action: z.string(),
-  reason: z.string(),
-  metric: z.string(),
-});
-
-const reportSchema = z.object({
-  feasibility: z.enum(["较可行", "谨慎考虑", "风险较高", "信息不足"]),
-  headline: z.string(),
-  dimensions: z.array(dimensionSchema),
-  topActions: z.array(actionSchema),
-});
-
-/** 维度中文标题（用于缺省补全） */
-const DIMENSION_TITLES: Record<string, string> = {
-  capital: "资金安全",
-  profitability: "盈利能力",
-  demand: "流量与淡旺季",
-  unitEconomics: "单位经济与成本",
-  execution: "执行准备度",
-};
 
 function stringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 3) : [];
@@ -120,7 +77,7 @@ function stringArray(v: unknown): string[] {
 
 /**
  * 防御性解析模型返回的 JSON：剥代码围栏 → JSON.parse → Zod 校验 → 归一化。
- * 归一化规则：五个维度缺一补一；topActions 按 priority 排序并截到 3 条。
+ * 归一化规则：五个维度必须齐全；topActions 按 priority 排序并截到 3 条。
  * 失败返回 null（路由据此降级）。
  */
 export function parseReportJson(text: string): AiReport | null {
@@ -136,14 +93,12 @@ export function parseReportJson(text: string): AiReport | null {
     }
 
     const parsed = JSON.parse(jsonText);
-    const result = reportSchema.parse(parsed);
+    const result = aiReportSchema.parse(parsed);
 
     const dimMap = new Map(result.dimensions.map((d) => [d.id, d]));
-    const dimensions = DIMENSION_IDS.map((id) => {
-      const d = dimMap.get(id);
-      return d
-        ? { id, status: d.status, headline: d.headline, explanation: d.explanation, evidence: stringArray(d.evidence) }
-        : { id, status: "ready" as const, headline: DIMENSION_TITLES[id], explanation: "", evidence: [] };
+    const dimensions = REPORT_DIMENSION_IDS.map((id) => {
+      const d = dimMap.get(id)!;
+      return { id, status: d.status, headline: d.headline, explanation: d.explanation, evidence: stringArray(d.evidence) };
     });
 
     const topActions = [...result.topActions]

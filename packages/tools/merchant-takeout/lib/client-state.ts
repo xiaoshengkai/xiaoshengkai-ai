@@ -1,14 +1,7 @@
 import type { AudienceBasketPreferences, AudienceMix, BusinessHour, MerchantStore, PlatformRules, StoreBasket } from "./types";
 
 export function applyRuleSearchResult(current: MerchantStore, patch: Partial<PlatformRules>): MerchantStore {
-  const fieldEvidence = { ...(current.fieldEvidence ?? {}) };
-  if (patch.commissionRate != null) {
-    fieldEvidence["platform:commissionRate"] = { source: "web", status: "confirmed", appliedValue: patch.commissionRate, confirmedAt: Date.now() };
-  }
-  if (patch.merchantDeliveryFee != null) {
-    fieldEvidence["platform:merchantDeliveryFee"] = { source: "web", status: "confirmed", appliedValue: patch.merchantDeliveryFee, confirmedAt: Date.now() };
-  }
-  return { ...current, platformRules: { ...current.platformRules, ...patch }, fieldEvidence };
+  return { ...current, platformRules: { ...current.platformRules, ...patch } };
 }
 
 export function sanitizeBasketPreferences(store: MerchantStore, baskets: StoreBasket[]): MerchantStore {
@@ -25,7 +18,7 @@ export function sanitizeBasketPreferences(store: MerchantStore, baskets: StoreBa
 
 export function patchBasketPreferences(
   current: MerchantStore,
-  preferences: AudienceBasketPreferences | undefined,
+  preferences: AudienceBasketPreferences | null,
   confirmed: boolean,
 ): MerchantStore {
   return current.deliveryDemand
@@ -46,15 +39,10 @@ export function mergeAppliedForecast(
   const { updatedAt: _requestedUpdatedAt, ...requestedBusiness } = requested;
   if (JSON.stringify(currentBusiness) === JSON.stringify(requestedBusiness)) return saved;
 
-  const fieldEvidence = Object.fromEntries([
-    ...Object.entries(current.fieldEvidence ?? {}).filter(([key]) => !key.startsWith("sales:")),
-    ...Object.entries(saved.fieldEvidence ?? {}).filter(([key]) => key.startsWith("sales:")),
-  ]);
   return {
     ...current,
     sales: saved.sales,
     annualForecast: saved.annualForecast,
-    fieldEvidence,
     updatedAt: saved.updatedAt,
   };
 }

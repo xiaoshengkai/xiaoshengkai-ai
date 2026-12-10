@@ -10,7 +10,7 @@ import type { GetWorkflowModel } from "./model";
 
 const AUDIENCE_KEYS: AudienceBucket[] = ["students", "workers", "residents", "shoppers", "other"];
 
-const prefsSchema = z.object({
+const prefsSchema = z.strictObject({
   students: z.record(z.string(), z.number().finite()).optional(),
   workers: z.record(z.string(), z.number().finite()).optional(),
   residents: z.record(z.string(), z.number().finite()).optional(),
@@ -18,7 +18,7 @@ const prefsSchema = z.object({
   other: z.record(z.string(), z.number().finite()).optional(),
 });
 
-const responseSchema = z.object({
+const responseSchema = z.strictObject({
   preferences: prefsSchema,
 });
 

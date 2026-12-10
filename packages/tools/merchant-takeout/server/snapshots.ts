@@ -1,7 +1,7 @@
 /**
  * 外卖开店模拟器 — 方案快照 API
  * ============================================================================
- * POST   { storeId, label, input, scenarios }  → 创建快照
+ * POST   { storeId, label }                    → 创建快照
  * GET    ?storeId=<storeId>                     → 某店铺快照列表（createdAt 倒序）
  * GET    ?id=<snapshotId>                       → 读取单个快照
  * DELETE ?id=<snapshotId>                       → 删除快照
@@ -20,6 +20,11 @@ import {
 } from "../lib/snapshots";
 import { readReport, reportInputHash } from "../lib/report-store";
 import { readStore } from "../lib/store";
+import { z } from "zod";
+import { parseJsonRequest, withPersistedDataErrors } from "./request";
+
+const createSchema = z.strictObject({ storeId: z.string().uuid(), label: z.string().optional() });
+const copySchema = z.strictObject({ id: z.string().uuid(), name: z.string() });
 
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
@@ -34,17 +39,16 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (req.nextUrl.searchParams.get("copy") === "1") {
-    const body = await req.json().catch(() => ({}));
-    const id = String(body?.id || "");
-    const name = String(body?.name || "");
-    const store = copySnapshotToDraft(id, name);
+    const body = await parseJsonRequest(req, copySchema);
+    if (body instanceof NextResponse) return body;
+    const store = copySnapshotToDraft(body.id, body.name);
     if (!store) return NextResponse.json({ ok: false, error: "快照不存在" }, { status: 404 });
     return NextResponse.json({ ok: true, store });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const storeId = String(body?.storeId || "").trim();
-  if (!storeId) return NextResponse.json({ ok: false, error: "缺少 storeId" }, { status: 400 });
+  const body = await parseJsonRequest(req, createSchema);
+  if (body instanceof NextResponse) return body;
+  const storeId = body.storeId;
   const input = readStore(storeId);
   if (!input) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
   // 仅当存在且未过期的最新报告时冻结进快照（过期报告不附加，避免冻结错误结论）
@@ -54,7 +58,7 @@ export async function POST(req: NextRequest) {
     id: randomUUID(),
     storeId,
     createdAt: Date.now(),
-    label: String(body?.label || "").trim() || "未命名方案",
+    label: body.label?.trim() || "未命名方案",
     input,
     scenarios: buildSnapshotScenarios(input),
     report,
@@ -69,4 +73,6 @@ export async function DELETE(req: NextRequest) {
   return NextResponse.json({ ok }, { status: ok ? 200 : 404 });
 }
 
-export const merchantSnapshotsHandlers = { GET, POST, DELETE };
+export const merchantSnapshotsHandlers = {
+  GET: withPersistedDataErrors(GET), POST: withPersistedDataErrors(POST), DELETE: withPersistedDataErrors(DELETE),
+};

@@ -5,7 +5,7 @@
  * 纯函数、无副作用；金额中间求和用原始数值，出口统一 roundMoney 两位小数。
  * 引用保护：被菜单（含选项组配方）引用的物料、被购物篮引用的商品禁止删除（由 UI 拦截）。
  */
-import type { MerchantStore, StoreBasket, StoreMaterial, StoreProduct } from "./types";
+import type { MerchantStore, ProductKind, StoreBasket, StoreMaterial, StoreProduct } from "./types";
 import { roundMoney } from "./numbers";
 
 /** 单个菜单商品的成本拆解 */
@@ -86,6 +86,7 @@ function validateRecipePart(
   let hasValidRef = false;
   let hasIngredient = false;
   if (recipe.length === 0) errors.push(`${label}配方为空`);
+  if (new Set(recipe.map((item) => item.materialId)).size !== recipe.length) errors.push(`${label}配方物料不能重复`);
   for (const item of recipe) {
     const m = map.get(item.materialId);
     if (!m) {
@@ -157,7 +158,7 @@ export function validateProductRecipe(product: StoreProduct, materials: StoreMat
  * - 固定配方 ≥2 种食材（包装不计、重复引用去重）或存在选项组 → combo
  * - 其余（1 种或 0 种食材且无选项组）→ single
  */
-export function inferProductKind(product: StoreProduct, materials: StoreMaterial[]): StoreProduct["type"] {
+export function inferProductKind(product: StoreProduct, materials: StoreMaterial[]): ProductKind {
   if ((product?.optionGroups ?? []).length > 0) return "combo";
   const map = new Map(materials.map((m) => [m.id, m]));
   const ingredientIds = new Set<string>();

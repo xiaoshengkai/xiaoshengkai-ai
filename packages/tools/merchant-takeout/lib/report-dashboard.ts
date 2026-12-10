@@ -10,7 +10,6 @@ import {
   calculateSimulation,
   buildPhases,
 } from "./calculate";
-import { getEvidenceSummary } from "./reference";
 import { formatMoney } from "./numbers";
 import { isForecastStale, buildScenarioStore, type ForecastScenario } from "./forecast-utils";
 
@@ -293,13 +292,11 @@ function unitEconomicsDimension(store: MerchantStore): DashboardDimension {
 }
 
 function executionDimension(store: MerchantStore): DashboardDimension {
-  const ev = getEvidenceSummary(store);
   const items: Array<{ label: string; ok: boolean; note: string }> = [
     { label: "人员配置", ok: store.staffing.base.length > 0, note: store.staffing.base.length > 0 ? "已配置基础人员" : "未配置基础人员" },
     { label: "经营经验", ok: !!store.profile.experience?.trim(), note: store.profile.experience?.trim() || "首店经验未填写" },
     { label: "平台规则", ok: store.platformRules.confirmed, note: store.platformRules.confirmed ? "已确认" : "未确认" },
     { label: "订单损失数据", ok: store.loss.confirmed, note: store.loss.confirmed ? "已确认" : "未确认（默认 0）" },
-    { label: "数据可信度", ok: ev.trust !== "low", note: ev.trust === "high" ? "高" : ev.trust === "medium" ? "中" : "低" },
   ];
   const bad = items.filter((i) => !i.ok).length;
   const status: ReportStatus = bad >= 3 ? "risk" : bad >= 1 ? "attention" : "ready";

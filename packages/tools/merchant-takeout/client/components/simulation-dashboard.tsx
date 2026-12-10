@@ -7,6 +7,7 @@ import {
   calculateSimulation,
   buildPhases,
   getReportReadiness,
+  isSimulationCalculationReady,
 } from "../../lib/calculate";
 import { formatFixed2 } from "../../lib/numbers";
 import SimulationCharts from "./charts/simulation-charts";
@@ -78,7 +79,7 @@ function sumRow(months: { result: ReturnType<typeof import("../../lib/calculate"
 
 export default function SimulationDashboard({ store }: { store: MerchantStore }) {
   const ready = getReportReadiness(store).length === 0;
-  const computable = store.baskets.length > 0 && store.products.length > 0;
+  const computable = isSimulationCalculationReady(store);
 
   const sim = useMemo(
     () => (computable ? calculateSimulation(store, buildPhases(store)) : null),
@@ -90,7 +91,7 @@ export default function SimulationDashboard({ store }: { store: MerchantStore })
   if (!computable) {
     return (
       <div className="brutal bg-card p-4 text-sm text-muted-foreground">
-        完善商品与购物篮后显示经营沙盘
+        商品、购物篮或活动参数待完成，补齐后显示经营沙盘
       </div>
     );
   }

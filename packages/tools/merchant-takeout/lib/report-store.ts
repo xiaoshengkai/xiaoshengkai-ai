@@ -6,6 +6,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import type { MerchantStore, AiReport, StoredAiReport } from "./types";
+import { storedAiReportSchema } from "./schema";
+import { InvalidPersistedDataError, persistedDataIssues } from "./data-error";
+
+export class InvalidReportError extends InvalidPersistedDataError {
+  constructor(error: unknown) { super("Report", persistedDataIssues(error)); }
+}
 
 // ponytail: MERCHANT_TAKEOUT_REPORTS_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/reports
 const DIR = process.env.MERCHANT_TAKEOUT_REPORTS_DIR || path.resolve(process.cwd(), "..", "..", "data", "merchant-takeout", "reports");
@@ -60,12 +66,12 @@ export function reportInputHash(store: MerchantStore): string {
     products: store.products,
     baskets: store.baskets,
     platformRules: store.platformRules,
+    deliveryDemand: store.deliveryDemand,
     activities: store.activities,
     loss: store.loss,
     tax: store.tax,
     sales: store.sales,
     annualForecast: store.annualForecast,
-    fieldEvidence: store.fieldEvidence,
   };
   return fnv1a(JSON.stringify(sortKeys(input)));
 }
@@ -73,7 +79,7 @@ export function reportInputHash(store: MerchantStore): string {
 export function writeReport(storeId: string, report: AiReport, inputHash: string): StoredAiReport {
   if (!isValidId(storeId)) throw new Error("非法的店铺 id");
   ensureDir();
-  const record: StoredAiReport = { storeId, generatedAt: Date.now(), inputHash, report };
+  const record = storedAiReportSchema.parse({ storeId, generatedAt: Date.now(), inputHash, report });
   const p = filePath(storeId);
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, JSON.stringify(record, null, 2));
@@ -86,9 +92,9 @@ export function readReport(storeId: string): StoredAiReport | null {
   const p = filePath(storeId);
   if (!existsSync(p)) return null;
   try {
-    return JSON.parse(readFileSync(p, "utf-8")) as StoredAiReport;
-  } catch {
-    return null;
+    return storedAiReportSchema.parse(JSON.parse(readFileSync(p, "utf-8")));
+  } catch (error) {
+    throw new InvalidReportError(error);
   }
 }
 

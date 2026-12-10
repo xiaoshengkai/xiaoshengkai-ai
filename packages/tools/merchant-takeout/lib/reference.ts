@@ -7,12 +7,9 @@
 import type {
   MerchantStore,
   EvidenceTarget,
-  FieldEvidence,
   ReferenceRange,
   CityTier,
-  EvidenceSource,
   StoreLocation,
-  MonthIndex,
 } from "./types";
 
 const CITY_COEF: Record<CityTier, number> = {
@@ -93,9 +90,6 @@ export function resolveReference(store: MerchantStore, target: EvidenceTarget): 
   if (target === "platform:commissionRate") {
     return range(5, 6.6, 8, "%", "淘宝闪购技术服务费（2026 新合同普遍 6.6%，保底 1.49 元/单），优先采用联网规则", store);
   }
-  if (target === "platform:merchantDeliveryFee") {
-    return range(0, 2, 5, "元/单", "商家承担配送费兜底，优先采用联网规则", store);
-  }
   if (target.startsWith("location:")) {
     const loc = selectedLocation(store);
     extra.area = area;
@@ -126,10 +120,10 @@ function salesMonth(target: EvidenceTarget): number | null {
 }
 
 function setStaffSalary(store: MerchantStore, id: string, value: number): MerchantStore {
-  const base = store.staffing.base.map((m) => (m.id === id ? { ...m, monthlySalary: value } : m));
+  const base = store.staffing.base.map((m) => (m.id === id ? { ...m, monthlySalary: value, salaryConfirmed: true } : m));
   const tiers = store.staffing.tiers.map((t) => ({
     ...t,
-    members: t.members.map((m) => (m.id === id ? { ...m, monthlySalary: value } : m)),
+    members: t.members.map((m) => (m.id === id ? { ...m, monthlySalary: value, salaryConfirmed: true } : m)),
   }));
   return { ...store, staffing: { base, tiers } };
 }
@@ -148,9 +142,6 @@ export function setBusinessValue(store: MerchantStore, target: EvidenceTarget, v
   if (target === "platform:commissionRate") {
     return { ...store, platformRules: { ...store.platformRules, commissionRate: value } };
   }
-  if (target === "platform:merchantDeliveryFee") {
-    return { ...store, platformRules: { ...store.platformRules, merchantDeliveryFee: value } };
-  }
   const locId = locationId(target, "location");
   if (locId) {
     return {
@@ -167,7 +158,7 @@ export function setBusinessValue(store: MerchantStore, target: EvidenceTarget, v
     const exists = store.sales.some((s) => s.monthIndex === month);
     const sales = exists
       ? store.sales.map((s) => (s.monthIndex === month ? { ...s, [field]: value } : s))
-      : [...store.sales, { monthIndex: month, naturalOrders: 0, promotionBudget: 0, promotionOrders: 0, [field]: value }];
+      : [...store.sales, { monthIndex: month, calendarMonth: null, naturalOrders: 0, promotionBudget: 0, promotionOrders: 0, activities: null, naturalOrdersReference: null, [field]: value }];
     return { ...store, sales };
   }
   return store;
@@ -179,7 +170,6 @@ export function getBusinessValue(store: MerchantStore, target: EvidenceTarget): 
   if (target === "costs:oneTime:renovation") return store.costs.oneTime.renovation;
   if (target === "costs:oneTime:equipment") return store.costs.oneTime.equipment;
   if (target === "platform:commissionRate") return store.platformRules.commissionRate ?? null;
-  if (target === "platform:merchantDeliveryFee") return store.platformRules.merchantDeliveryFee ?? null;
   const locId = locationId(target, "location");
   if (locId) return store.locations.find((l) => l.id === locId)?.costs?.annualRent ?? null;
   const staffId = locationId(target, "staff");
@@ -218,164 +208,9 @@ export function computeAppliedValue(store: MerchantStore, target: EvidenceTarget
   return r2(v); // 设备 / 工资 / 配送费 / 获客成本
 }
 
-function withEvidence(store: MerchantStore, target: EvidenceTarget, evidence: FieldEvidence): MerchantStore {
-  return { ...store, fieldEvidence: { ...(store.fieldEvidence ?? {}), [target]: evidence } };
-}
-
-/** 记录证据（合并进 fieldEvidence），不自动写业务值 */
-export function recordEvidence(store: MerchantStore, target: EvidenceTarget, evidence: FieldEvidence): MerchantStore {
-  return withEvidence(store, target, evidence);
-}
-
-/** 批量确认证据：保留业务值不变，来源改为 user、状态 confirmed（用于「确认 AI 预测 / 确认按 0 测算」） */
-export function confirmEvidenceTargets(store: MerchantStore, targets: EvidenceTarget[]): MerchantStore {
-  let next = store;
-  for (const t of targets) {
-    const value = getBusinessValue(next, t);
-    next = withEvidence(next, t, {
-      source: "user",
-      status: "confirmed",
-      appliedValue: value ?? undefined,
-      confirmedAt: Date.now(),
-    });
-  }
-  return next;
-}
-
-/** 用户手工输入：写业务值 + source=user + confirmed */
-export function updateByUser(store: MerchantStore, target: EvidenceTarget, value: number): MerchantStore {
-  const next = setBusinessValue(store, target, value);
-  return withEvidence(next, target, { source: "user", status: "confirmed", appliedValue: value, confirmedAt: Date.now() });
-}
-
-/** 采用参考值：写业务值（指定档位换算）+ source + confirmed；上下文不足返回 null */
-export function applyReference(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, source: EvidenceSource = "preset", band: ReferenceBand = "mid"): MerchantStore | null {
+/** 采用参考值：直接写业务值；上下文不足返回 null。 */
+export function applyReference(store: MerchantStore, target: EvidenceTarget, ref: ReferenceRange, _source = "preset", band: ReferenceBand = "mid"): MerchantStore | null {
   const value = computeAppliedValue(store, target, ref, band);
   if (value === null) return null;
-  const next = setBusinessValue(store, target, value);
-  return withEvidence(next, target, {
-    source,
-    status: "confirmed",
-    appliedValue: value,
-    confirmedAt: Date.now(),
-    reference: ref,
-  });
-}
-
-/** 证据是否因上下文（城市/品类/面积/地址）变化而过期；用户实填（无 reference）永不过期 */
-export function isEvidenceStale(store: MerchantStore, target: EvidenceTarget, evidence: FieldEvidence): boolean {
-  const ref = evidence.reference;
-  if (!ref) return false;
-  if (ref.cityTier !== inferCityTier(store.profile.city || "")) return true;
-  if (ref.category !== (store.profile.category || "")) return true;
-  if (ref.locationId) {
-    const loc = store.locations.find((l) => l.id === ref.locationId);
-    if (!loc) return true;
-    if ((ref.area ?? 0) !== (loc.costs?.area ?? 0)) return true;
-  }
-  return false;
-}
-
-/** 枚举当前真实存在的证据目标（实体级动态展开，用于过滤孤儿证据与汇总） */
-export function getActiveEvidenceTargets(store: MerchantStore): EvidenceTarget[] {
-  const targets: EvidenceTarget[] = [
-    "costs:monthlyFixed:utilities",
-    "costs:oneTime:renovation",
-    "costs:oneTime:equipment",
-    "platform:commissionRate",
-  ];
-  // 商家配送费仅固定价模式才有"单值证据"意义；距离阶梯模式由合同/规则整体确认，不再要求逐单复核
-  if (!store.platformRules.deliveryPricing || store.platformRules.deliveryPricing.mode === "fixed") {
-    targets.push("platform:merchantDeliveryFee");
-  }
-  for (const l of store.locations) targets.push(`location:${l.id}:annualRent`);
-  for (const m of store.staffing.base) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);
-  for (const t of store.staffing.tiers) for (const m of t.members) if (m.id) targets.push(`staff:${m.id}:monthlySalary`);
-  for (const s of store.sales) {
-    const m = s.monthIndex;
-    if (m >= 1 && m <= 12) {
-      const mi = m as MonthIndex;
-      targets.push(`sales:${mi}:naturalOrders`, `sales:${mi}:promotionBudget`);
-      if ((s.promotionOrders || 0) > 0) targets.push(`sales:${mi}:promotionCostPerOrder`);
-    }
-  }
-  return targets;
-}
-
-export interface EvidenceSummary {
-  total: number;
-  user: number;
-  preset: number;
-  web: number;
-  ai: number;
-  unmarked: number;
-  stale: number;
-  trust: "high" | "medium" | "low";
-  reviewTargets: EvidenceTarget[];
-}
-
-/** 数据可信度摘要：低=有未标记/过期；中=已确认但实填+联网<70%；高=无未标记/过期且实填+联网≥70% */
-export function getEvidenceSummary(store: MerchantStore): EvidenceSummary {
-  const active = getActiveEvidenceTargets(store);
-  const evidence = store.fieldEvidence ?? {};
-  const summary: EvidenceSummary = {
-    total: active.length,
-    user: 0,
-    preset: 0,
-    web: 0,
-    ai: 0,
-    unmarked: 0,
-    stale: 0,
-    trust: "low",
-    reviewTargets: [],
-  };
-
-  for (const t of active) {
-    const ev = evidence[t];
-    if (!ev || ev.status !== "confirmed") {
-      summary.unmarked += 1;
-      summary.reviewTargets.push(t);
-      continue;
-    }
-    if (ev.source === "user") summary.user += 1;
-    else if (ev.source === "preset") summary.preset += 1;
-    else if (ev.source === "web") summary.web += 1;
-    else summary.ai += 1;
-
-    if (isEvidenceStale(store, t, ev)) {
-      summary.stale += 1;
-      summary.reviewTargets.push(t);
-      continue;
-    }
-    if (ev.source !== "user") summary.reviewTargets.push(t);
-  }
-
-  const verifiedRatio = summary.total > 0 ? (summary.user + summary.web) / summary.total : 0;
-  if (summary.unmarked > 0 || summary.stale > 0) summary.trust = "low";
-  else if (verifiedRatio >= 0.7) summary.trust = "high";
-  else summary.trust = "medium";
-
-  return summary;
-}
-
-/** AI 采用年度方案后，为各月销量/推广/获客成本写入 ai 证据 */
-export function applySalesAiEvidence(store: MerchantStore): MerchantStore {
-  let next = store;
-  for (const s of store.sales) {
-    const m = s.monthIndex;
-    if (m < 1 || m > 12) continue;
-    next = withEvidence(next, `sales:${m as MonthIndex}:naturalOrders`, {
-      source: "ai", status: "confirmed", appliedValue: s.naturalOrders, confirmedAt: Date.now(),
-    });
-    next = withEvidence(next, `sales:${m as MonthIndex}:promotionBudget`, {
-      source: "ai", status: "confirmed", appliedValue: s.promotionBudget, confirmedAt: Date.now(),
-    });
-    if ((s.promotionOrders || 0) > 0) {
-      next = withEvidence(next, `sales:${m as MonthIndex}:promotionCostPerOrder`, {
-        source: "ai", status: "confirmed",
-        appliedValue: r2((s.promotionBudget || 0) / s.promotionOrders), confirmedAt: Date.now(),
-      });
-    }
-  }
-  return next;
+  return setBusinessValue(store, target, value);
 }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { Loader2, Wand2, Check, RotateCcw } from "lucide-react";
-import type { MerchantStore, BusinessHour, AnnualSalesForecast } from "../../lib/types";
+import type { MerchantStore, BusinessHour, AnnualForecastDraft } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { merchantErrorMessage, useMerchantApi } from "./api";
 import AnnualForecastChart from "./charts/annual-forecast-chart";
@@ -25,7 +25,7 @@ export default function AnnualForecastPanel({
   const api = useMerchantApi();
   const [predicting, setPredicting] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [forecast, setForecast] = useState<AnnualSalesForecast | null>(store.annualForecast ?? null);
+  const [forecast, setForecast] = useState<AnnualForecastDraft | null>(null);
 
   const openMonth = store.profile.openMonth ?? "";
   const businessHours = store.profile.businessHours ?? [];

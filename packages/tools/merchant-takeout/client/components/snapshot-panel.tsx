@@ -8,6 +8,7 @@ import type { MerchantStore, StoreSnapshot } from "../../lib/types";
 import { BASE } from "../../../client/base";
 import { useToolsUi } from "../../../client/ui";
 import { merchantErrorMessage, useMerchantApi } from "./api";
+import { buildCreateSnapshotRequest } from "../snapshot-request";
 
 const fmtDate = (ts: number) =>
   new Date(ts).toLocaleString("zh-CN", { hour12: false });
@@ -49,7 +50,7 @@ export default function SnapshotPanel({ store }: { store: MerchantStore }) {
       const res = await api(`${BASE}/api/tools/merchant-takeout/snapshots`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storeId: store.id, label, input: store }),
+        body: JSON.stringify(buildCreateSnapshotRequest(store, label)),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {

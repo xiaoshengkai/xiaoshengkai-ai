@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { BASE } from "../../../client/base";
 import type { CommissionBase, PlatformRules, PriceCharge, DeliveryDistanceTier } from "../../lib/types";
 import { applyRuleSearchResult } from "../../lib/client-state";
+import type { RuleReference } from "../../lib/rule-search";
 import { COMMISSION_BASE_LABELS, describeRuleSource, PLATFORM_LABELS, deliveryBaseFeeForCity, isShaoxing, SHAOXING_CONTRACT } from "../../lib/platform";
 import { roundMoney } from "../../lib/numbers";
 import { merchantErrorMessage, useMerchantApi } from "./api";
@@ -55,13 +56,14 @@ interface PlatformRulesEditorProps {
 
 export default function PlatformRulesEditor({ rules, onChange, city }: PlatformRulesEditorProps) {
   const [fetching, setFetching] = useState(false);
+  const [deliverySuggestion, setDeliverySuggestion] = useState<RuleReference | null>(null);
   const uid = useId();
   const api = useMerchantApi();
   const { store, updateStore } = useReference();
   const patch = (p: Partial<PlatformRules>) => onChange({ ...rules, ...p });
   const patchBase = (p: Partial<CommissionBase>) =>
     onChange({ ...rules, commissionBase: { ...rules.commissionBase, ...p } });
-  const pricing = rules.deliveryPricing ?? { mode: "fixed" as const, feePerOrder: rules.merchantDeliveryFee ?? 0 };
+  const pricing = rules.deliveryPricing ?? { mode: "fixed" as const, feePerOrder: 0 };
 
   const fetchReferences = async () => {
     setFetching(true);
@@ -81,6 +83,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         return;
       }
       updateStore((current) => applyRuleSearchResult(current, data.patch));
+      setDeliverySuggestion((data.references as RuleReference[]).find((reference) => reference.field === "merchantDeliveryFee" && reference.value !== null) ?? null);
       toast("已填充 AI 参考规则，请核对商家后台");
     } catch (e) {
       const message = merchantErrorMessage(e, "联网检索失败，请稍后重试");
@@ -107,6 +110,12 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         <span className="font-bold text-foreground">{PLATFORM_LABELS[rules.platform] ?? rules.platform}</span>
       </div>
 
+      {rules.deliveryPricing?.mode === "distance" && deliverySuggestion && (
+        <div className="text-xs text-muted-foreground">
+          配送费参考：{deliverySuggestion.value} 元/单，仅作建议，保留当前距离阶梯。
+          <a href={deliverySuggestion.sourceUrl} target="_blank" rel="noreferrer" className="underline ml-1">查看来源</a>
+        </div>
+      )}
       {/* 绍兴合同模板：仅匹配绍兴时显示，不静默覆盖已有数据 */}
       {isShaoxing(city ?? "") && (
         <div className="brutal bg-lime-soft p-3 text-xs flex items-start gap-2">
@@ -120,10 +129,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
           <button
             type="button"
             onClick={() => {
-              // 应用模板：同时清理旧固定配送费证据（多段距离模式不再需要单值复核）
-              const fe = { ...(store.fieldEvidence ?? {}) };
-              delete fe["platform:merchantDeliveryFee"];
-              updateStore({ ...store, platformRules: { ...rules, ...SHAOXING_CONTRACT }, fieldEvidence: fe });
+              updateStore({ ...store, platformRules: { ...rules, ...SHAOXING_CONTRACT } });
             }}
             className="brutal-btn px-2 py-1 text-[11px] font-bold bg-blue text-white shrink-0"
           >
@@ -155,7 +161,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => patch({ deliveryPricing: { mode: "fixed", feePerOrder: rules.merchantDeliveryFee ?? 0 } })}
+            onClick={() => patch({ deliveryPricing: { mode: "fixed", feePerOrder: pricing.mode === "fixed" ? pricing.feePerOrder : 0 } })}
             className={`brutal-btn px-3 py-1.5 text-xs font-bold ${pricing.mode === "fixed" ? "bg-blue text-white" : "bg-card text-muted-foreground"}`}
           >
             固定每单
@@ -183,7 +189,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
         {pricing.mode === "fixed" ? (
           <div>
             <label htmlFor={`${uid}-deliveryFixed`} className="text-xs text-muted-foreground block mb-1">商家承担配送费（元/单）</label>
-            <NumInput id={`${uid}-deliveryFixed`} value={pricing.feePerOrder} onChange={(v) => patch({ deliveryPricing: { mode: "fixed", feePerOrder: v }, merchantDeliveryFee: v })} suffix="元" money />
+            <NumInput id={`${uid}-deliveryFixed`} value={pricing.feePerOrder} onChange={(v) => patch({ deliveryPricing: { mode: "fixed", feePerOrder: v } })} suffix="元" money />
           </div>
         ) : (
           <div className="space-y-2">
@@ -249,7 +255,7 @@ export default function PlatformRulesEditor({ rules, onChange, city }: PlatformR
           <span>价格收费（按活动前原价阶梯加价）</span>
           <button
             type="button"
-            onClick={() => patch({ priceCharge: rules.priceCharge ? undefined : VERSION_A_PRICE_CHARGE })}
+            onClick={() => patch({ priceCharge: rules.priceCharge ? null : VERSION_A_PRICE_CHARGE })}
             className={`brutal-btn px-2 py-1 text-[11px] font-bold ${rules.priceCharge ? "bg-lime text-white" : "bg-card text-muted-foreground"}`}
           >
             {rules.priceCharge ? "已启用" : "启用"}

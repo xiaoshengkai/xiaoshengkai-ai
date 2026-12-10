@@ -9,17 +9,29 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readStore, writeStore, StoreConflictError } from "../lib/store";
 import { predictAnnualForecast, applyAnnualForecast, calendarMonths, parseAnnualForecast } from "../lib/annual-forecast";
-import { applySalesAiEvidence } from "../lib/reference";
 import { isMixComplete } from "../lib/audience";
 import { forecastConfigMatchesStore } from "../lib/forecast-utils";
 import type { GetWorkflowModel } from "../lib/model";
 import type { AnnualForecastConfig } from "../lib/types";
+import { z } from "zod";
+import { annualForecastDraftSchema } from "../lib/schema";
+import { parseJsonRequest, persistedDataErrorResponse } from "./request";
 
-function parseConfig(body: Record<string, unknown>): AnnualForecastConfig | null {
-  const cfg = (body?.config ?? {}) as Record<string, unknown>;
-  const openMonth = String(cfg.openMonth ?? "");
-  const audience = (cfg.audience ?? {}) as AnnualForecastConfig["audience"];
-  const businessHours = (cfg.businessHours ?? []) as AnnualForecastConfig["businessHours"];
+const configSchema = z.strictObject({
+  openMonth: z.string(),
+  audience: z.strictObject({
+    students: z.number().finite(), workers: z.number().finite(), residents: z.number().finite(),
+    shoppers: z.number().finite(), other: z.number().finite(), confirmed: z.boolean(),
+  }),
+  businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"])),
+});
+const requestSchema = z.union([
+  z.strictObject({ storeId: z.string().uuid(), config: configSchema }),
+  z.strictObject({ storeId: z.string().uuid(), apply: z.literal(true), forecast: annualForecastDraftSchema }),
+]);
+
+function parseConfig(cfg: AnnualForecastConfig): AnnualForecastConfig | null {
+  const { openMonth, audience, businessHours } = cfg;
   if (!openMonth || calendarMonths(openMonth).length !== 12) return null;
   const sum = (audience?.students ?? 0) + (audience?.workers ?? 0) + (audience?.residents ?? 0) + (audience?.shoppers ?? 0) + (audience?.other ?? 0);
   if (Math.abs(sum - 100) > 1e-6) return null;
@@ -30,8 +42,9 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
   return {
     POST: async (req: NextRequest) => {
       try {
-        const body = await req.json().catch(() => ({}));
-        const storeId = String(body?.storeId || "");
+        const body = await parseJsonRequest(req, requestSchema);
+        if (body instanceof NextResponse) return body;
+        const storeId = body.storeId;
         const store = readStore(storeId);
         if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
         const audience = store.profile.audience;
@@ -39,8 +52,8 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           return NextResponse.json({ ok: false, error: "请先确认合计 100% 的客群构成并选择营业时段" }, { status: 400 });
         }
 
-        if (body?.apply === true) {
-          const forecast = parseAnnualForecast(body?.forecast);
+        if ("apply" in body) {
+          const forecast = parseAnnualForecast(body.forecast);
           if (!forecast) {
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
@@ -53,12 +66,12 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           if (forecast.months.some((month) => store.profile.promotionBudgetCap > 0 && month.promotionBudget > store.profile.promotionBudgetCap)) {
             return NextResponse.json({ ok: false, error: "推广预算超过店铺上限" }, { status: 400 });
           }
-          const applied = applySalesAiEvidence(applyAnnualForecast(store, forecast));
+          const applied = applyAnnualForecast(store, forecast);
           const written = writeStore(applied, forecast.sourceUpdatedAt);
           return NextResponse.json({ ok: true, forecast, store: written });
         }
 
-        const config = parseConfig(body);
+        const config = parseConfig(body.config);
         if (!config) {
           return NextResponse.json({ ok: false, error: "缺少开业月或客群构成不完整" }, { status: 400 });
         }
@@ -68,6 +81,8 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
         const forecast = await predictAnnualForecast(store, config, getWorkflowModel);
         return NextResponse.json({ ok: true, forecast });
       } catch (error) {
+        const dataError = persistedDataErrorResponse(error);
+        if (dataError) return dataError;
         if (error instanceof StoreConflictError) {
           return NextResponse.json({ ok: false, error: error.message }, { status: 409 });
         }

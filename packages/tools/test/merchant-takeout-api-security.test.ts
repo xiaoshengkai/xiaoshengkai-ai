@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,12 +9,19 @@ import { NextRequest } from "next/server";
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-stores-"));
 process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-snapshots-"));
 process.env.MERCHANT_TAKEOUT_REPORTS_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-reports-"));
+process.env.MERCHANT_TAKEOUT_ADVISOR_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-advisor-"));
 
 const { createStore, readStore, writeStore } = await import("../merchant-takeout/lib/store");
 const { buildAnnualMonths } = await import("../merchant-takeout/lib/annual-forecast");
 const { merchantTakeoutHandlers } = await import("../merchant-takeout/server/route");
 const { merchantSnapshotsHandlers } = await import("../merchant-takeout/server/snapshots");
 const { createSalesPredictionHandlers } = await import("../merchant-takeout/server/sales-prediction");
+const { createPlatformRulesHandlers } = await import("../merchant-takeout/server/platform-rules");
+const { createReportHandlers } = await import("../merchant-takeout/server/report");
+const { createMenuProposalHandlers } = await import("../merchant-takeout/server/menu-proposal");
+const { createBasketPreferenceHandlers } = await import("../merchant-takeout/server/basket-preference");
+const { createNpcChatHandlers } = await import("../merchant-takeout/server/npc-chat");
+const { createAdvisorHandlers } = await import("../merchant-takeout/server/advisor");
 
 const salesHandlers = createSalesPredictionHandlers((() => { throw new Error("不应调用模型"); }) as never);
 
@@ -22,6 +29,7 @@ test.after(() => {
   rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true });
   rmSync(process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR!, { recursive: true, force: true });
   rmSync(process.env.MERCHANT_TAKEOUT_REPORTS_DIR!, { recursive: true, force: true });
+  rmSync(process.env.MERCHANT_TAKEOUT_ADVISOR_DIR!, { recursive: true, force: true });
 });
 
 function jsonRequest(url: string, method: string, body: unknown): NextRequest {
@@ -40,14 +48,20 @@ test("PUT 非法 JSON、损坏顶层结构和非有限数值返回 400", async (
   }));
   assert.equal(malformed.status, 400);
 
-  const damaged = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", { updatedAt: store.updatedAt, profile: null }));
+  const damaged = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", { ...store, profile: null }));
   assert.equal(damaged.status, 400);
+  assert.ok(Array.isArray((await damaged.json()).details));
 
-  const nonFinite = await merchantTakeoutHandlers.PUT(new NextRequest(url, {
-    method: "PUT", headers: { "content-type": "application/json" },
-    body: `{"updatedAt":${store.updatedAt},"profile":{"availableCapital":1e400}}`,
-  }));
-  assert.equal(nonFinite.status, 400);
+  for (const body of [
+    { ...store, baskets: null },
+    { ...store, profile: [] },
+    { ...store, id: randomUUID() },
+  ]) {
+    const response = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", body));
+    const payload = await response.json();
+    assert.equal(response.status, 400);
+    assert.ok(Array.isArray(payload.details));
+  }
 });
 
 test("PUT 用 updatedAt 乐观锁并返回实际持久化对象", async () => {
@@ -55,11 +69,13 @@ test("PUT 用 updatedAt 乐观锁并返回实际持久化对象", async () => {
   const url = `http://localhost/api/tools/merchant-takeout?id=${store.id}`;
   const first = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", {
     ...store,
+    createdAt: 0,
     profile: { ...store.profile, name: "新名字" },
   }));
   const firstBody = await first.json();
   assert.equal(first.status, 200);
   assert.ok(firstBody.store.updatedAt > store.updatedAt);
+  assert.equal(firstBody.store.createdAt, store.createdAt);
   assert.deepEqual(firstBody.store, readStore(store.id));
 
   const stale = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", store));
@@ -82,39 +98,18 @@ test("POST 一次接收完整 profile/platformRules 并返回完整店铺", asyn
   assert.ok(body.store.costs.oneTime);
 });
 
-test("PUT 支持部分顶层更新，但拒绝损坏完整店铺结构", async () => {
-  const store = createStore("部分更新店");
+test("PUT 要求完整 v5 body", async () => {
+  const store = createStore("完整更新店");
   const url = `http://localhost/api/tools/merchant-takeout?id=${store.id}`;
 
   const partial = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", {
     updatedAt: store.updatedAt,
     status: "preparing",
   }));
-  const partialBody = await partial.json();
-  assert.equal(partial.status, 200);
-  assert.equal(partialBody.store.status, "preparing");
-  assert.equal(partialBody.store.profile.name, "部分更新店");
-
-  for (const invalid of [
-    { profile: {} },
-    { costs: {} },
-    { status: "broken" },
-    { profile: { ...partialBody.store.profile, availableCapital: -1 } },
-    { tax: { ...partialBody.store.tax, rate: 1.1 } },
-    { platformRules: { ...partialBody.store.platformRules, merchantDeliveryFee: -1 } },
-    { platformRules: { ...partialBody.store.platformRules, deliveryDistanceMix: { within1Km: 101, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: true } } },
-    { platformRules: { ...partialBody.store.platformRules, commissionRate: Number.NaN } },
-    { annualForecast: {} },
-  ]) {
-    const response = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", {
-      updatedAt: partialBody.store.updatedAt,
-      ...invalid,
-    }));
-    assert.equal(response.status, 400, JSON.stringify(invalid));
-  }
+  assert.equal(partial.status, 400);
 });
 
-test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async () => {
+test("PUT 校验并保存 v5 deliveryDemand 与 sceneProgress", async () => {
   const store = createStore("可选字段店");
   const basketId = "basket-1";
   const url = `http://localhost/api/tools/merchant-takeout?id=${store.id}`;
@@ -122,29 +117,30 @@ test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async
     deliveryDemand: {
       locationId: "loc-1", radiusKm: 4, preferencesConfirmed: false,
       destinations: [{
-        id: "d1", name: "小区", kind: "residents", address: "地址", lng: 120, lat: 30,
-        enabled: true, sizeMode: "class", sizeClass: "medium",
+        id: "d1", amapId: null, name: "小区", kind: "residents", address: "地址", lng: 120, lat: 30,
+        enabled: true, sizeMode: "class", exactSize: null, sizeClass: "medium",
+        routeDistanceKm: 1, routeDurationMin: null, routeFetchedAt: 1,
         routeStatus: "failed", routeErrorKind: "rate-limit", routeError: "CUQPS_HAS_EXCEEDED_THE_LIMIT",
-        routePath: [{ lng: 120.1, lat: 30.1 }], childPois: [{ name: "一期", lng: 120.1, lat: 30.1 }],
+        routePath: null, routeDistanceSource: "base-fallback",
+        childPois: [{ name: "一期", lng: 120.1, lat: 30.1 }],
       }],
       basketPreferences: { residents: { [basketId]: 1 } },
-    },
-    fieldEvidence: {
-      "costs:monthlyFixed:utilities": { source: "user", status: "confirmed", appliedValue: 100 },
+      analyzedAt: null,
+      distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },
     },
     sceneProgress: {
-      version: 1, cat: { name: "咪咪", affinity: 10 },
-      plants: { hall: { level: 1, waterCount: 2 }, kitchen: { level: 0, waterCount: 0 } },
+      version: 1, cat: { name: "咪咪", affinity: 10, lastFedAt: null },
+      plants: { hall: { level: 1, waterCount: 2, lastWateredAt: null }, kitchen: { level: 0, waterCount: 0, lastWateredAt: null } },
     },
   };
   const valid = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", {
-    updatedAt: store.updatedAt,
+    ...store,
     locations: [{
       id: "loc-1", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
-      poi: [], competitors: "", selected: true, competitorList: [], costs: {
+      poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: {
         annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
         agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
-        gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+        gasPrice: 0, gasUsage: 0, area: 1, floor: "", pickupConvenience: "", conditions: "",
       },
     }],
     baskets: [{ id: basketId, name: "居民篮", items: [], orderShare: 100 }],
@@ -153,16 +149,13 @@ test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async
   const validBody = await valid.json();
   assert.equal(valid.status, 200);
   assert.deepEqual(validBody.store.deliveryDemand, optional.deliveryDemand);
-  assert.deepEqual(validBody.store.fieldEvidence, optional.fieldEvidence);
   assert.deepEqual(validBody.store.sceneProgress, optional.sceneProgress);
 
   const invalidCases = [
     { deliveryDemand: [] },
     { deliveryDemand: { ...optional.deliveryDemand, destinations: [{ ...optional.deliveryDemand.destinations[0], lng: "120" }] } },
     { deliveryDemand: { ...optional.deliveryDemand, destinations: [{ ...optional.deliveryDemand.destinations[0], routeErrorKind: "other" }] } },
-    { fieldEvidence: [] },
-    { fieldEvidence: { "costs:monthlyFixed:utilities": { source: "guess", status: "confirmed" } } },
-    { fieldEvidence: { "unsupported:key": { source: "user", status: "confirmed" } } },
+    { fieldEvidence: {} },
     { sceneProgress: [] },
     { sceneProgress: { ...optional.sceneProgress, cat: { affinity: "10" } } },
     { sceneProgress: { ...optional.sceneProgress, cat: { affinity: 101 } } },
@@ -177,7 +170,7 @@ test("PUT 校验并保存 deliveryDemand、fieldEvidence、sceneProgress", async
   const statuses = [];
   for (const invalid of invalidCases) {
     const response = await merchantTakeoutHandlers.PUT(jsonRequest(url, "PUT", {
-      updatedAt: readStore(store.id)!.updatedAt,
+      ...readStore(store.id)!,
       ...invalid,
     }));
     statuses.push(response.status);
@@ -207,19 +200,20 @@ test("PUT 拒绝已确认但缺失购物篮偏好或五类偏好不完整", asyn
   }
 });
 
-test("PUT 删除购物篮时清理旧偏好后仍可保存", async () => {
+test("PUT 保存客户端已清理购物篮偏好的完整店铺", async () => {
   const store = createStore("删除购物篮店");
   store.locations = [{
     id: "loc-1", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
-    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+    poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: {
       annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
       agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
-      gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
+      gasPrice: 0, gasUsage: 0, area: 1, floor: "", pickupConvenience: "", conditions: "",
     },
   }];
   store.baskets = [{ id: "remove", name: "待删", items: [], orderShare: 100 }];
   store.deliveryDemand = {
-    locationId: "loc-1", radiusKm: 4, destinations: [], preferencesConfirmed: true,
+    locationId: "loc-1", radiusKm: 4, destinations: [], preferencesConfirmed: true, analyzedAt: null,
+    distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },
     basketPreferences: Object.fromEntries(
       ["students", "residents", "workers", "shoppers", "other"].map((bucket) => [bucket, { remove: 1 }]),
     ),
@@ -228,12 +222,12 @@ test("PUT 删除购物篮时清理旧偏好后仍可保存", async () => {
   const response = await merchantTakeoutHandlers.PUT(jsonRequest(
     `http://localhost/api/tools/merchant-takeout?id=${saved.id}`,
     "PUT",
-    { updatedAt: saved.updatedAt, baskets: [] },
+    { ...saved, baskets: [], deliveryDemand: { ...saved.deliveryDemand!, basketPreferences: null, preferencesConfirmed: false } },
   ));
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.deepEqual(body.store.deliveryDemand.basketPreferences, {});
+  assert.equal(body.store.deliveryDemand.basketPreferences, null);
   assert.equal(body.store.deliveryDemand.preferencesConfirmed, false);
 });
 
@@ -241,7 +235,7 @@ test("PUT 拒绝 deliveryDemand 绑定非当前选址", async () => {
   const store = createStore("选址绑定店");
   store.locations = [{
     id: "current", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
-    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+    poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: {
       annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
       agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
       gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
@@ -255,7 +249,7 @@ test("PUT 拒绝 deliveryDemand 绑定非当前选址", async () => {
   assert.equal(response.status, 400);
 });
 
-test("PUT 拒绝提交或合并后无 deliveryDemand 的 deliveryDistanceMix", async () => {
+test("PUT 拒绝旧 platformRules.deliveryDistanceMix", async () => {
   const mix = {
     within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
   };
@@ -266,14 +260,6 @@ test("PUT 拒绝提交或合并后无 deliveryDemand 的 deliveryDistanceMix", a
   }));
   assert.equal(directResponse.status, 400);
 
-  const merged = createStore("合并孤立 mix");
-  merged.platformRules.deliveryDistanceMix = mix;
-  writeStore(merged);
-  const mergedResponse = await merchantTakeoutHandlers.PUT(jsonRequest(`http://localhost/api/tools/merchant-takeout?id=${merged.id}`, "PUT", {
-    updatedAt: readStore(merged.id)!.updatedAt,
-    status: "preparing",
-  }));
-  assert.equal(mergedResponse.status, 400);
 });
 
 test("PUT 拒绝重复营业时段和非完整年度 sales", async () => {
@@ -320,7 +306,7 @@ test("PUT 拒绝年度预测配置中的重复营业时段", async () => {
   assert.equal(response.status, 400);
 });
 
-test("PUT 兼容缺 sourceUpdatedAt 的旧年度预测并补 0", async () => {
+test("PUT 拒绝未采用的旧年度预测", async () => {
   const store = createStore("旧预测写入店");
   const config = {
     openMonth: "2027-01",
@@ -336,8 +322,7 @@ test("PUT 兼容缺 sourceUpdatedAt 的旧年度预测并补 0", async () => {
     "PUT",
     { ...store, annualForecast: forecast },
   ));
-  assert.equal(response.status, 200);
-  assert.equal(readStore(store.id)?.annualForecast?.sourceUpdatedAt, 0);
+  assert.equal(response.status, 400);
 });
 
 test("PUT 要求已确认客群合计在前端同等容差内为 100", async () => {
@@ -471,7 +456,7 @@ test("年度预测 generate/apply 都要求当前店铺客群已确认、合计 
   const validAudience = { students: 20, workers: 30, residents: 30, shoppers: 10, other: 10, confirmed: true };
   const invalidProfiles = [
     { audience: { ...validAudience, confirmed: false }, businessHours: ["lunch" as const] },
-    { audience: { ...validAudience, other: 9 }, businessHours: ["lunch" as const] },
+    { audience: { ...validAudience, other: 9, confirmed: false }, businessHours: ["lunch" as const] },
     { audience: validAudience, businessHours: [] },
   ];
 
@@ -500,19 +485,13 @@ test("年度预测 generate/apply 都要求当前店铺客群已确认、合计 
 test("快照 POST 只使用服务端店铺，缺店 404；DELETE 缺快照 404", async () => {
   const store = createStore("服务端店名");
   const url = "http://localhost/api/tools/merchant-takeout/snapshots";
-  const created = await merchantSnapshotsHandlers.POST(jsonRequest(url, "POST", {
-    storeId: store.id,
-    label: "可信快照",
-    input: { ...store, profile: { ...store.profile, name: "伪造店名" } },
-    scenarios: [{ monthlyNetProfit: 999999 }],
-  }));
+  const created = await merchantSnapshotsHandlers.POST(jsonRequest(url, "POST", { storeId: store.id, label: "可信快照" }));
   const body = await created.json();
   assert.equal(created.status, 200);
   assert.equal(body.snapshot.input.profile.name, "服务端店名");
-  assert.notDeepEqual(body.snapshot.scenarios, [{ monthlyNetProfit: 999999 }]);
 
   const missingStore = await merchantSnapshotsHandlers.POST(jsonRequest(url, "POST", {
-    storeId: randomUUID(), input: store,
+    storeId: randomUUID(),
   }));
   assert.equal(missingStore.status, 404);
 
@@ -520,4 +499,58 @@ test("快照 POST 只使用服务端店铺，缺店 404；DELETE 缺快照 404",
     new NextRequest(`${url}?id=${randomUUID()}`, { method: "DELETE" }),
   );
   assert.equal(missingDelete.status, 404);
+});
+
+test("所有 merchant-takeout POST handler 对未知字段稳定返回 400 details", async () => {
+  const store = createStore("严格请求店");
+  const noModel = (() => { throw new Error("未知字段不应调用模型"); }) as never;
+  const cases: Array<[string, (req: NextRequest) => Promise<Response>, unknown]> = [
+    ["route", merchantTakeoutHandlers.POST, { name: "新店", extra: true }],
+    ["snapshots", merchantSnapshotsHandlers.POST, { storeId: store.id, extra: true }],
+    ["sales-prediction", createSalesPredictionHandlers(noModel).POST, { storeId: store.id, extra: true }],
+    ["platform-rules", createPlatformRulesHandlers(noModel).POST, { city: "杭州", extra: true }],
+    ["report", createReportHandlers(noModel).POST, { storeId: store.id, extra: true }],
+    ["menu-proposal", createMenuProposalHandlers(noModel).POST, { storeId: store.id, extra: true }],
+    ["basket-preference", createBasketPreferenceHandlers(noModel).POST, { storeId: store.id, extra: true }],
+    ["npc-chat", createNpcChatHandlers(noModel).POST, {
+      storeId: store.id, npc: { audience: "students" }, messages: [{ role: "user", content: "你好" }], nearby: [], extra: true,
+    }],
+    ["advisor", createAdvisorHandlers(noModel).POST, { storeId: store.id, message: "看看", extra: true }],
+  ];
+
+  for (const [name, handler, requestBody] of cases) {
+    const response = await handler(jsonRequest(`http://localhost/${name}`, "POST", requestBody));
+    const payload = await response.json();
+    assert.equal(response.status, 400, name);
+    assert.ok(Array.isArray(payload.details), name);
+  }
+});
+
+test("店铺、快照、报告、助手坏盘稳定返回脱敏 500", async () => {
+  const noModel = (() => { throw new Error("坏盘不应调用模型"); }) as never;
+  const corruptStoreId = randomUUID();
+  writeFileSync(path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${corruptStoreId}.json`), JSON.stringify({ secret: "不得泄露" }));
+
+  const store = createStore("坏盘关联店");
+  const snapshotId = randomUUID();
+  writeFileSync(path.join(process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR!, `${snapshotId}.json`), JSON.stringify({ secret: "不得泄露" }));
+  writeFileSync(path.join(process.env.MERCHANT_TAKEOUT_REPORTS_DIR!, `${store.id}.json`), JSON.stringify({ secret: "不得泄露" }));
+  writeFileSync(path.join(process.env.MERCHANT_TAKEOUT_ADVISOR_DIR!, `${store.id}.json`), JSON.stringify({ secret: "不得泄露" }));
+
+  const cases: Array<[string, Promise<Response>]> = [
+    ["store", merchantTakeoutHandlers.GET(new NextRequest(`http://localhost/api/tools/merchant-takeout?id=${corruptStoreId}`))],
+    ["snapshot", merchantSnapshotsHandlers.GET(new NextRequest(`http://localhost/api/tools/merchant-takeout/snapshots?id=${snapshotId}`))],
+    ["report", createReportHandlers(noModel).GET(new NextRequest(`http://localhost/api/tools/merchant-takeout/report?storeId=${store.id}`))],
+    ["advisor", createAdvisorHandlers(noModel).GET(new NextRequest(`http://localhost/api/tools/merchant-takeout/advisor?storeId=${store.id}`))],
+    ["AI", createMenuProposalHandlers(noModel).POST(jsonRequest("http://localhost/api/tools/merchant-takeout/menu-proposal", "POST", { storeId: corruptStoreId }))],
+  ];
+  for (const [name, pending] of cases) {
+    const response = await pending;
+    const payload = await response.json();
+    assert.equal(response.status, 500, name);
+    assert.equal(payload.ok, false, name);
+    assert.equal(payload.error, "店铺数据损坏", name);
+    assert.ok(Array.isArray(payload.details) && payload.details.length > 0, name);
+    assert.equal(JSON.stringify(payload).includes("不得泄露"), false, name);
+  }
 });

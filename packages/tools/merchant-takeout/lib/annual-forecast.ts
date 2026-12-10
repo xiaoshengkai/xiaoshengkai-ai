@@ -11,10 +11,12 @@ import type { GetWorkflowModel } from "./model";
 import type {
   MerchantStore,
   AnnualSalesForecast,
+  AnnualForecastDraft,
   AnnualForecastMonth,
   AnnualForecastConfig,
   MonthIndex,
 } from "./types";
+import { annualForecastDraftSchema } from "./schema";
 import { baseOrderRange, computeConfidence, clampPromotionBudget, competitorMedian, averageTicket } from "./predict-sales";
 import { rampFactor, audienceFactor, categoryFactor, hoursFactor, seasonTags } from "./seasonality";
 import { basketPriceAcceptance } from "./market-menu";
@@ -102,7 +104,7 @@ function clampCorrection(v: unknown): number {
   return Math.min(1.2, Math.max(0.8, n));
 }
 
-const monthSchema = z.object({
+const monthSchema = z.strictObject({
   monthIndex: z.number().int().min(1).max(12),
   correction: z.number().finite().optional(),
   promotionBudget: z.number().finite().optional(),
@@ -110,15 +112,15 @@ const monthSchema = z.object({
   note: z.string().optional(),
 });
 
-const annualJsonSchema = z.object({
-  months: z.array(z.unknown()).optional(),
+const annualJsonSchema = z.strictObject({
+  months: z.array(monthSchema).optional(),
   basis: z.array(z.unknown()).optional(),
   sources: z.array(z.unknown()).optional(),
   assumptions: z.array(z.unknown()).optional(),
   missing: z.array(z.unknown()).optional(),
 });
 
-const forecastMonthSchema = z.object({
+const forecastMonthSchema = z.strictObject({
   monthIndex: z.number().int().min(1).max(12),
   calendarMonth: z.string(),
   conservative: z.number().finite().nonnegative(),
@@ -133,29 +135,9 @@ const forecastMonthSchema = z.object({
   reasons: z.array(z.string()),
 }).refine((m) => m.conservative <= m.baseline && m.baseline <= m.optimistic);
 
-const forecastSchema = z.object({
-  id: z.string(),
-  createdAt: z.number().finite(),
-  sourceUpdatedAt: z.number().finite().default(0),
-  config: z.object({
-    openMonth: z.string(),
-    audience: z.object({
-      students: z.number().finite(), workers: z.number().finite(), residents: z.number().finite(),
-      shoppers: z.number().finite(), other: z.number().finite(), confirmed: z.boolean(),
-    }),
-    businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"]))
-      .refine((hours) => new Set(hours).size === hours.length),
-  }),
-  months: z.array(forecastMonthSchema).length(12),
-  confidence: z.enum(["low", "medium", "high"]),
-  basis: z.array(z.string()), sources: z.array(z.string()), assumptions: z.array(z.string()), missing: z.array(z.string()),
-}).passthrough().refine((f) =>
-  f.months.every((m, i) => m.monthIndex === i + 1 && m.calendarMonth === calendarMonths(f.config.openMonth)[i]),
-);
-
-export function parseAnnualForecast(value: unknown): AnnualSalesForecast | null {
-  const parsed = forecastSchema.safeParse(value);
-  return parsed.success ? parsed.data as AnnualSalesForecast : null;
+export function parseAnnualForecast(value: unknown): AnnualForecastDraft | null {
+  const parsed = annualForecastDraftSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 function stringArray(v: unknown): string[] {
@@ -185,15 +167,12 @@ export function parseAnnualJson(
     const cap = store.profile.promotionBudgetCap;
 
     const byMonth = new Map<number, { correction: number; budget: number; orders: number }>();
-    for (const raw of parsed.months ?? []) {
-      if (!raw || typeof raw !== "object") continue;
-      const m = monthSchema.safeParse(raw);
-      if (!m.success) continue;
-      const budget = clampPromotionBudget(m.data.promotionBudget ?? 0, cap);
+    for (const month of parsed.months ?? []) {
+      const budget = clampPromotionBudget(month.promotionBudget ?? 0, cap);
       // ponytail: 预算为 0 时新增订单必须为 0，避免 AI 凭空造出零成本订单
-      const orders = budget > 0 ? Math.max(0, Math.round(m.data.promotionOrders ?? 0)) : 0;
-      byMonth.set(m.data.monthIndex, {
-        correction: clampCorrection(m.data.correction ?? 1),
+      const orders = budget > 0 ? Math.max(0, Math.round(month.promotionOrders ?? 0)) : 0;
+      byMonth.set(month.monthIndex, {
+        correction: clampCorrection(month.correction ?? 1),
         budget,
         orders,
       });
@@ -265,9 +244,9 @@ export async function predictAnnualForecast(
   store: MerchantStore,
   config: AnnualForecastConfig,
   getWorkflowModel?: GetWorkflowModel,
-): Promise<AnnualSalesForecast> {
+): Promise<AnnualForecastDraft> {
   const det = buildAnnualMonths(store, config);
-  const wrap = (months: AnnualForecastMonth[], extra: Partial<AnnualSalesForecast> = {}): AnnualSalesForecast => {
+  const wrap = (months: AnnualForecastMonth[], extra: Partial<AnnualForecastDraft> = {}): AnnualForecastDraft => {
     const conf = computeConfidence(store, (extra.sources?.length ?? 0) > 0);
     return {
       id: randomUUID(),
@@ -317,7 +296,7 @@ export async function predictAnnualForecast(
 }
 
 /** 采用年度预测：写 12 个月基准到 store.sales（预算 0 时强制新增订单为 0） */
-export function applyAnnualForecast(store: MerchantStore, forecast: AnnualSalesForecast): MerchantStore {
+export function applyAnnualForecast(store: MerchantStore, forecast: AnnualForecastDraft): MerchantStore {
   const valid = parseAnnualForecast(forecast);
   if (!valid) throw new Error("预测数据无效");
   const months = valid.months.map((m) => ({ ...m, promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0 }));
@@ -327,6 +306,19 @@ export function applyAnnualForecast(store: MerchantStore, forecast: AnnualSalesF
     naturalOrders: m.baseline,
     promotionBudget: m.promotionBudget,
     promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0,
+    activities: null,
+    naturalOrdersReference: null,
   }));
-  return { ...store, sales, annualForecast: { ...valid, months, appliedAt: Date.now() } };
+  const { sourceUpdatedAt: _, ...persisted } = valid;
+  return {
+    ...store,
+    sales,
+    annualForecast: {
+      ...persisted,
+      months,
+      appliedAt: Date.now(),
+      score: persisted.score ?? null,
+      suggestions: persisted.suggestions ?? null,
+    },
+  };
 }

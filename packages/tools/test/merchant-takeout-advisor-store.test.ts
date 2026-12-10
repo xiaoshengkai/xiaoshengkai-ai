@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -62,4 +62,12 @@ test("deleteAdvisor：删除后 read 返回 null；重复删除返回 false", ()
   assert.equal(readAdvisor(STORE_ID), null);
   assert.equal(deleteAdvisor(STORE_ID), false);
   assert.equal(deleteAdvisor("not-a-uuid"), false);
+});
+
+test("readAdvisor 拒绝坏磁盘记录", () => {
+  writeFileSync(
+    path.join(process.env.MERCHANT_TAKEOUT_ADVISOR_DIR!, `${STORE_ID}.json`),
+    JSON.stringify({ storeId: STORE_ID, messages: [], createdAt: 1, updatedAt: 1, extra: true }),
+  );
+  assert.throws(() => readAdvisor(STORE_ID));
 });

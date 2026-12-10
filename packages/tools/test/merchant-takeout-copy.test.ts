@@ -27,6 +27,7 @@ function makeSource(): MerchantStore {
     lat: 30.2,
     deliveryRadius: 3,
     poi: ["学校 A"],
+    poiStats: null,
     competitors: "500m 内一家同品类店",
     competitorList: [],
     selected: true,
@@ -69,18 +70,18 @@ function makeSource(): MerchantStore {
       monthlyFixed: { ...s.costs.monthlyFixed, rent: 8000, utilities: 1000 },
     },
     staffing: {
-      base: [{ id: "staff-1", role: "老板", count: 1, monthlySalary: 8000 }],
+      base: [{ id: "staff-1", role: "老板", count: 1, monthlySalary: 8000, salaryConfirmed: true }],
       tiers: [],
     },
     materials: [{ id: "mat-1", name: "鸡肉", kind: "ingredient", unit: "克", unitCost: 0.02, lossRate: 0.05 }],
     products: [
       {
         id: "prod-1",
-        type: "single",
         name: "炸鸡",
         price: 20,
         packagingFee: 1,
         recipe: [{ materialId: "mat-1", quantity: 200 }],
+        optionGroups: [],
       },
     ],
     baskets: [{ id: "basket-1", name: "一单", items: [{ productId: "prod-1", quantity: 1 }], orderShare: 100 }],
@@ -89,15 +90,10 @@ function makeSource(): MerchantStore {
       list: [{ id: "act-1", type: "fullReduction", threshold: 20, reduction: 5, merchantShare: 1 }],
       stackOrder: ["act-1"],
     },
-    sales: [{ monthIndex: 1, naturalOrders: 100, promotionBudget: 0, promotionOrders: 0 }],
+    sales: [],
     loss: { orderLossRate: 0.01, lossAmountPerOrder: 5, confirmed: true },
-    tax: { rate: 0.03, base: "preTaxProfit", confirmed: true },
+    tax: { rate: 0.03, base: "preTaxProfit", customBase: null, confirmed: true },
     gameProgress: { completedLevels: [1, 2, 3, 4, 5] },
-    fieldEvidence: {
-      "staff:staff-1:monthlySalary": { source: "user", status: "confirmed", appliedValue: 8000 },
-      "location:loc-1:annualRent": { source: "user", status: "confirmed", appliedValue: 96000 },
-      "sales:1:naturalOrders": { source: "ai", status: "confirmed", appliedValue: 100 },
-    },
   });
 }
 
@@ -133,14 +129,9 @@ test("copyStore：复制 1/3/4/5 关，重置 2/6 关与身份", () => {
   assert.equal(copy.profile.audience?.confirmed, false);
   assert.equal(copy.profile.businessHours?.length, 0);
   assert.equal(copy.sales.length, 0);
-  assert.equal(copy.annualForecast, undefined);
+  assert.equal(copy.annualForecast, null);
   assert.equal(copy.loss.confirmed, false);
   assert.equal(copy.tax.confirmed, false);
-
-  // 证据：人员保留，选址/销量删除
-  assert.ok(copy.fieldEvidence?.["staff:staff-1:monthlySalary"]);
-  assert.equal(copy.fieldEvidence?.["location:loc-1:annualRent"], undefined);
-  assert.equal(copy.fieldEvidence?.["sales:1:naturalOrders"], undefined);
 
   // 通关进度：源店有效通关 [1,2,3,4,5]，复制后仅 1/3/4/5
   assert.deepEqual(copy.gameProgress?.completedLevels, [1, 3, 4, 5]);

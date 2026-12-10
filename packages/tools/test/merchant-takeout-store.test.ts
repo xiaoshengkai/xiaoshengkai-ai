@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -10,7 +10,8 @@ process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-tak
 const { createStore, readStore, writeStore, listStores, deleteStore, StoreConflictError } = await import(
   "../merchant-takeout/lib/store"
 );
-const { buildAnnualMonths } = await import("../merchant-takeout/lib/annual-forecast");
+const { buildAnnualMonths, applyAnnualForecast } = await import("../merchant-takeout/lib/annual-forecast");
+const { merchantStoreV5Schema, annualForecastDraftSchema } = await import("../merchant-takeout/lib/schema");
 
 test.after(() => {
   rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true });
@@ -24,6 +25,8 @@ test("create → read 往返一致，默认 status=simulation", () => {
   assert.equal(read.profile.name, "我的小店");
   assert.equal(read.status, "simulation");
   assert.equal(read.createdAt, s.createdAt);
+  const persisted = JSON.parse(readFileSync(path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`), "utf8"));
+  assert.doesNotThrow(() => merchantStoreV5Schema.parse(persisted));
 });
 
 test("write 保留 createdAt、刷新 updatedAt", () => {
@@ -91,69 +94,58 @@ test("路径穿越被拒绝", () => {
   assert.equal(deleteStore(traversal), false);
 });
 
-test("normalizeStore 为缺 ID 人员补稳定 ID 且幂等", () => {
-  const s = createStore("人员店");
-  const legacy = {
-    ...s,
-    dataVersion: 1,
-    staffing: {
-      base: [{ role: "老板", count: 1, monthlySalary: 8000 }],
-      tiers: [{ minMonthlyOrders: 1000, members: [{ role: "打包", count: 1, monthlySalary: 5000 }] }],
-    },
-  };
+test("readStore 拒绝旧结构且不在线迁移或改写", () => {
+  const s = createStore("旧店");
+  const legacy = { ...s, schemaVersion: 4, dataVersion: 4 };
   const p = path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`);
   writeFileSync(p, JSON.stringify(legacy));
-
-  const first = readStore(s.id)!;
-  const bossId = first.staffing.base[0].id;
-  const tierId = first.staffing.tiers[0].members[0].id;
-  assert.ok(bossId, "基础人员应有 id");
-  assert.ok(tierId, "阶梯人员应有 id");
-  assert.equal(first.dataVersion, 4);
-  const persisted = readFileSync(p, "utf8");
-  assert.equal(JSON.parse(persisted).staffing.base[0].id, bossId, "readStore 应回写迁移结果");
-
-  const second = readStore(s.id)!;
-  assert.equal(second.staffing.base[0].id, bossId, "重读后 id 稳定");
-  assert.equal(second.staffing.tiers[0].members[0].id, tierId);
-  assert.equal(readFileSync(p, "utf8"), persisted, "已规范化数据不应重复写盘");
+  const before = readFileSync(p, "utf8");
+  const beforeMtime = statSync(p).mtimeMs;
+  assert.throws(
+    () => readStore(s.id),
+    (error: unknown) => error instanceof Error
+      && error.message.includes(s.id)
+      && Array.isArray((error as Error & { issues?: unknown[] }).issues),
+  );
+  assert.equal(readFileSync(p, "utf8"), before);
+  assert.equal(statSync(p).mtimeMs, beforeMtime);
 });
 
-test("listStores 回写迁移且已规范化列表不重复写盘", () => {
-  const s = createStore("列表迁移店");
-  const p = path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`);
-  writeFileSync(p, JSON.stringify({
-    ...s,
-    dataVersion: 1,
-    staffing: { base: [{ role: "老板", count: 1, monthlySalary: 8000 }], tiers: [] },
-  }));
-
-  const first = listStores().find((store) => store.id === s.id)!;
-  const persisted = readFileSync(p, "utf8");
-  assert.ok(first.staffing.base[0].id);
-  assert.equal(JSON.parse(persisted).dataVersion, 4);
-
-  listStores();
-  assert.equal(readFileSync(p, "utf8"), persisted);
+test("writeStore 拒绝带未知字段的非 HTTP 店铺对象", () => {
+  const store = createStore("非 HTTP 边界店");
+  assert.throws(() => writeStore({ ...store, legacy: true } as any));
 });
 
-test("normalizeStore 保留缺 sourceUpdatedAt 的旧年度预测并标记为必然过期", () => {
-  const s = createStore("旧预测店");
-  const p = path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`);
+test("writeStore 持久化真实非空 v5 数据并可重新 parse", () => {
+  const s = createStore("完整店");
   const config = {
     openMonth: "2027-01",
     audience: { students: 20, workers: 20, residents: 20, shoppers: 20, other: 20, confirmed: true },
     businessHours: ["lunch" as const],
   };
-  writeFileSync(p, JSON.stringify({
+  const withRelations: any = {
     ...s,
-    annualForecast: {
-      id: "legacy", createdAt: Date.now(), config, months: buildAnnualMonths(s, config),
-      confidence: "low", basis: [], sources: [], assumptions: [], missing: [],
+    locations: [{
+      id: "location-1", name: "地址", address: "路 1 号", lng: 120, lat: 30, deliveryRadius: 3,
+      poi: [], poiStats: null, competitors: "", competitorList: [], selected: true,
+      costs: { annualRent: 0, rentPaymentMonths: 1, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0, agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0, gasPrice: 0, gasUsage: 0, area: 1, floor: "1", pickupConvenience: "", conditions: "" },
+    }],
+    materials: [{ id: "material-1", name: "米", kind: "ingredient", unit: "克", unitCost: 0.01, lossRate: 0 }],
+    products: [{ id: "product-1", name: "米饭", price: 2, packagingFee: 0, recipe: [{ materialId: "material-1", quantity: 100 }], optionGroups: [] }],
+    baskets: [{ id: "basket-1", name: "单品", items: [{ productId: "product-1", quantity: 1 }], orderShare: 100 }],
+    deliveryDemand: {
+      locationId: "location-1", radiusKm: 3, destinations: [], basketPreferences: null,
+      preferencesConfirmed: false, analyzedAt: null,
+      distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },
     },
-  }));
-
-  assert.equal(readStore(s.id)?.annualForecast?.id, "legacy");
-  assert.equal(readStore(s.id)?.annualForecast?.sourceUpdatedAt, 0);
-  assert.equal(JSON.parse(readFileSync(p, "utf8")).annualForecast.sourceUpdatedAt, 0);
+  };
+  const draft = annualForecastDraftSchema.parse({
+    id: "forecast", createdAt: 1, sourceUpdatedAt: s.updatedAt, config,
+    months: buildAnnualMonths(withRelations, config), confidence: "low",
+    basis: [], sources: [], assumptions: [], missing: [], score: null, suggestions: null,
+  });
+  const saved = writeStore(applyAnnualForecast(withRelations, draft));
+  const persisted = JSON.parse(readFileSync(path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`), "utf8"));
+  assert.deepEqual(merchantStoreV5Schema.parse(persisted), saved);
+  assert.equal("sourceUpdatedAt" in persisted.annualForecast, false);
 });

@@ -31,7 +31,7 @@ function makeStore(): MerchantStore {
     platform: "taobao-flash",
     commissionRate: 0.1,
     fixedServiceFee: 0,
-    merchantDeliveryFee: 0,
+    deliveryPricing: { mode: "fixed", feePerOrder: 0 },
     customerDeliveryFee: 0,
     commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
     discountBeforeCommission: false,
@@ -71,7 +71,7 @@ test("无活动基础订单手算一致", () => {
     platform: "taobao-flash",
     commissionRate: 0.05,
     fixedServiceFee: 1,
-    merchantDeliveryFee: 2,
+    deliveryPricing: { mode: "fixed", feePerOrder: 2 },
     customerDeliveryFee: 3,
     commissionBase: { includeProduct: true, includePackagingFee: false, includeDeliveryFee: false },
     discountBeforeCommission: false,
@@ -97,7 +97,7 @@ test("默认配送费路径也应用封顶比例", () => {
   const store = makeStore();
   store.products = [simpleProduct(store, "p1", "饭", 10, 0, 0, 0, 0)];
   store.baskets = [{ id: "b1", name: "b", items: [{ productId: "p1", quantity: 1 }], orderShare: 100 }];
-  store.platformRules = { ...store.platformRules, merchantDeliveryFee: 10, deliveryFeeCapRate: 0.5 };
+  store.platformRules = { ...store.platformRules, deliveryPricing: { mode: "fixed", feePerOrder: 10 }, deliveryFeeCapRate: 0.5 };
 
   const r = calculateBasket(store.baskets[0], store.products, store.materials, store.platformRules, store.activities);
 

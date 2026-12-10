@@ -24,6 +24,17 @@ interface LocationEditorProps {
   city?: string;
 }
 
+export function createLocationDraft(
+  partial: Pick<StoreLocation, "name" | "address" | "lng" | "lat">,
+  selected: boolean,
+  id = (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+): StoreLocation {
+  return {
+    id, ...partial, deliveryRadius: 3, poi: [], poiStats: null, competitors: "", competitorList: [],
+    selected, costs: defaultLocationCosts(),
+  };
+}
+
 export default function LocationEditor({ locations, onChange, city }: LocationEditorProps) {
   const [amap, setAmap] = useState<any>(null);
   const uid = useId();
@@ -67,19 +78,7 @@ export default function LocationEditor({ locations, onChange, city }: LocationEd
     lat: number;
   }) => {
     const isFirst = locationsRef.current.length === 0;
-    const loc: StoreLocation = {
-      id: (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
-      name: partial.name,
-      address: partial.address,
-      lng: partial.lng,
-      lat: partial.lat,
-      deliveryRadius: 3,
-      poi: [],
-      competitors: "",
-      competitorList: [],
-      selected: isFirst,
-      costs: defaultLocationCosts(),
-    };
+    const loc = createLocationDraft(partial, isFirst);
     onChange([loc, ...locationsRef.current]);
     setCurrentId(loc.id);
   };

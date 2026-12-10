@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from "next/server";
+import type { z } from "zod";
+import { InvalidPersistedDataError } from "../lib/data-error";
+
+export function persistedDataErrorResponse(error: unknown): NextResponse | null {
+  return error instanceof InvalidPersistedDataError
+    ? NextResponse.json({ ok: false, error: "店铺数据损坏", details: error.issues }, { status: 500 })
+    : null;
+}
+
+export function withPersistedDataErrors<T extends unknown[]>(handler: (...args: T) => Response | Promise<Response>) {
+  return async (...args: T): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (error) {
+      const response = persistedDataErrorResponse(error);
+      if (response) return response;
+      throw error;
+    }
+  };
+}
+
+export async function parseJsonRequest<T extends z.ZodType>(req: NextRequest, schema: T): Promise<z.infer<T> | NextResponse> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "JSON 格式无效", details: [] }, { status: 400 });
+  }
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? parsed.data
+    : NextResponse.json({ ok: false, error: "请求数据无效", details: parsed.error.issues }, { status: 400 });
+}

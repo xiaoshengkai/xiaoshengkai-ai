@@ -67,5 +67,6 @@ test("选档固定点：优惠后实付降入低档自动钳到低档上限", ()
 test("新店默认不带超级吃货卡", () => {
   const store = createEmptyStore("新店");
   assert.deepEqual(store.activities, { list: [], stackOrder: [] });
-  assert.equal(store.dataVersion, 4);
+  assert.equal(store.schemaVersion, 5);
+  assert.equal("dataVersion" in store, false);
 });

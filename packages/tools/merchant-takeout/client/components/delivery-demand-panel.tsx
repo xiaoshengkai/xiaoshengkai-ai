@@ -8,6 +8,7 @@ import { loadAMap } from "./amap-loader";
 import {
   selectDemandDestinations,
   allocateAudienceDestinations,
+  applyDeliveryAnalysis,
   deriveDistanceMix,
   demandCoverage,
   classifyDemandPoi,
@@ -25,6 +26,7 @@ import {
   createAmapRequestQueue,
   routeAnalysisPhase,
   searchDemandPoiPages,
+  patchDemandDestination,
   type AmapAttempt,
   type DestinationAllocation,
 } from "../../lib/delivery-demand";
@@ -82,7 +84,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
   const [searching, setSearching] = useState(false);
   const [routing, setRouting] = useState(false);
   const [routeProgress, setRouteProgress] = useState({ done: 0, total: 0 });
-  const [derivedMix, setDerivedMix] = useState(store.platformRules.deliveryDistanceMix ?? null);
+  const [derivedMix, setDerivedMix] = useState(demand?.distanceMix ?? null);
   const [allocations, setAllocations] = useState<DestinationAllocation[]>([]);
   const [analysisSignature, setAnalysisSignature] = useState<string | null>(null);
   const [poiSearchIncomplete, setPoiSearchIncomplete] = useState<PoiSearchIncomplete | null>(null);
@@ -141,7 +143,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
 
   const patchDest = (id: string, p: Partial<DemandDestination>) => {
     invalidateAnalysis();
-    setDestinations((prev) => prev.map((d) => (d.id === id ? { ...d, ...p } : d)));
+    setDestinations((prev) => prev.map((d) => (d.id === id ? patchDemandDestination(d, p) : d)));
   };
 
   const removeDest = (id: string) => {
@@ -156,13 +158,24 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       ...prev,
       {
         id: uid(),
+        amapId: null,
         name: "",
         kind: "residents",
         address: "",
         ...manualDestinationLocation(location),
         enabled: true,
         sizeMode: "default",
+        exactSize: null,
+        sizeClass: null,
+        routeDistanceKm: null,
+        routeDurationMin: null,
+        routeFetchedAt: null,
         routeStatus: "pending",
+        routeErrorKind: null,
+        routeError: null,
+        routePath: null,
+        routeDistanceSource: null,
+        childPois: null,
       },
     ]);
   };
@@ -241,7 +254,17 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
               lat,
               enabled: true,
               sizeMode: "default",
+              exactSize: null,
+              sizeClass: null,
+              routeDistanceKm: null,
+              routeDurationMin: null,
+              routeFetchedAt: null,
               routeStatus: "pending",
+              routeErrorKind: null,
+              routeError: null,
+              routePath: null,
+              routeDistanceSource: null,
+              childPois: null,
             });
           }
       }
@@ -332,7 +355,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
 
       // 推导距离分布（使用实际目的地分配，不再传空数组）
       setDestinations(updated);
-      const fallback = store.platformRules.deliveryDistanceMix;
+      const fallback = demand?.distanceMix;
       const defaultAudience = { students: 0, workers: 0, residents: 0, shoppers: 0, other: 100, confirmed: true };
       const allocs = allocateAudienceDestinations(
         audience ?? defaultAudience,
@@ -343,7 +366,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       setDerivedMix(mix);
       setAllocations(allocs);
       const summary = routeResult.summary;
-      const completion = routeAnalysisPhase(summary, poiSearchIncomplete !== null);
+      const completion = routeAnalysisPhase(summary, poiSearchIncomplete !== null, updated);
       setAnalysisSignature(completion.confirmable ? createDeliveryAnalysisSignature(location, radiusKm, updated, audience) : null);
       setPhase(completion.phase);
       toast(poiSearchIncomplete
@@ -370,21 +393,7 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
       invalidateAnalysis();
       return;
     }
-    const newStore: MerchantStore = {
-      ...store,
-      deliveryDemand: {
-        locationId: location.id,
-        radiusKm,
-        destinations,
-        preferencesConfirmed: demand?.preferencesConfirmed ?? false,
-        basketPreferences: demand?.basketPreferences,
-        analyzedAt: Date.now(),
-      },
-      platformRules: {
-        ...store.platformRules,
-        deliveryDistanceMix: { ...derivedMix, confirmed: true },
-      },
-    };
+    const newStore = applyDeliveryAnalysis(store, location.id, radiusKm, destinations, { ...derivedMix, confirmed: true });
     onChange(newStore);
     toast("🟢 配送覆盖模型已确认");
   }, [location, radiusKm, derivedMix, analysisSignature, destinations, audience, demand, store, onChange, invalidateAnalysis, poiSearchIncomplete]);
@@ -566,11 +575,13 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                     placeholder="经度"
                     onChange={(lng) => patchDest(d.id, {
                       lng,
-                      routeDistanceKm: undefined,
-                      routeDurationMin: undefined,
-                      routeFetchedAt: undefined,
-                      routePath: undefined,
-                      routeDistanceSource: undefined,
+                      routeDistanceKm: null,
+                      routeDurationMin: null,
+                      routeFetchedAt: null,
+                      routeErrorKind: null,
+                      routeError: null,
+                      routePath: null,
+                      routeDistanceSource: null,
                       routeStatus: "pending",
                     })}
                   />
@@ -584,11 +595,13 @@ export default function DeliveryDemandPanel({ store, onChange }: DeliveryDemandP
                     placeholder="纬度"
                     onChange={(lat) => patchDest(d.id, {
                       lat,
-                      routeDistanceKm: undefined,
-                      routeDurationMin: undefined,
-                      routeFetchedAt: undefined,
-                      routePath: undefined,
-                      routeDistanceSource: undefined,
+                      routeDistanceKm: null,
+                      routeDurationMin: null,
+                      routeFetchedAt: null,
+                      routeErrorKind: null,
+                      routeError: null,
+                      routePath: null,
+                      routeDistanceSource: null,
                       routeStatus: "pending",
                     })}
                   />

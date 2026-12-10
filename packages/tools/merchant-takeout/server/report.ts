@@ -4,6 +4,10 @@ import { getReportReadiness } from "../lib/calculate";
 import { generateReport } from "../lib/report";
 import { writeReport, readReport, reportInputHash, type StoredAiReport } from "../lib/report-store";
 import type { GetWorkflowModel } from "../lib/model";
+import { z } from "zod";
+import { parseJsonRequest, withPersistedDataErrors } from "./request";
+
+const requestSchema = z.strictObject({ storeId: z.string().uuid() });
 
 /**
  * GET  /api/tools/merchant-takeout/report?storeId=<id>  读取最新报告
@@ -11,7 +15,7 @@ import type { GetWorkflowModel } from "../lib/model";
  * 资料不完整时不调模型；模型失败时优雅降级且不删除旧报告。
  */
 export function createReportHandlers(getWorkflowModel: GetWorkflowModel) {
-  return {
+  const handlers = {
     GET: async (req: NextRequest) => {
       const storeId = req.nextUrl.searchParams.get("storeId") || "";
       const store = readStore(storeId);
@@ -25,8 +29,9 @@ export function createReportHandlers(getWorkflowModel: GetWorkflowModel) {
     },
 
     POST: async (req: NextRequest) => {
-      const body = await req.json().catch(() => ({}));
-      const storeId = String(body?.storeId || "");
+      const body = await parseJsonRequest(req, requestSchema);
+      if (body instanceof NextResponse) return body;
+      const storeId = body.storeId;
       const store = readStore(storeId);
       if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
 
@@ -50,4 +55,5 @@ export function createReportHandlers(getWorkflowModel: GetWorkflowModel) {
       }
     },
   };
+  return { GET: withPersistedDataErrors(handlers.GET), POST: withPersistedDataErrors(handlers.POST) };
 }

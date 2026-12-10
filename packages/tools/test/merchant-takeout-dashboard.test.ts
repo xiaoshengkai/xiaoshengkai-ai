@@ -72,7 +72,7 @@ test("年度损益无活动基线同时清除销量月份活动", () => {
   );
 });
 
-test("parseReportJson 补全 5 维度并截断行动到 3 条", () => {
+test("parseReportJson 缺维度时拒绝，不自动补 ready", () => {
   const json = JSON.stringify({
     feasibility: "较可行",
     headline: "整体可行",
@@ -85,11 +85,14 @@ test("parseReportJson 补全 5 维度并截断行动到 3 条", () => {
     ],
   });
   const r = parseReportJson(json);
-  assert.ok(r);
-  assert.equal(r.dimensions.length, 5);
-  assert.equal(r.topActions.length, 3);
-  assert.equal(r.topActions[0].priority, 1);
-  assert.equal(r.topActions[0].action, "a");
+  assert.equal(r, null);
+});
+
+test("parseReportJson 拒绝 AI 输出未知字段", () => {
+  const dimensions = ["capital", "profitability", "demand", "unitEconomics", "execution"].map((id) => ({
+    id, status: "ready", headline: id, explanation: "ok", evidence: [], extra: true,
+  }));
+  assert.equal(parseReportJson(JSON.stringify({ feasibility: "较可行", headline: "ok", dimensions, topActions: [] })), null);
 });
 
 test("parseReportJson 非法 JSON 返回 null", () => {

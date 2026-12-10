@@ -29,12 +29,47 @@ import {
   routeAnalysisPhase,
 } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
+import { demandDestinationSchema } from "../merchant-takeout/lib/schema";
 
 const CENTER = { lng: 120.5, lat: 30.0 };
 
 function dest(over: Partial<DemandDestination> = {}): DemandDestination {
-  return {
+  const routeStatus = over.routeStatus ?? (typeof over.routeDistanceKm === "number" ? "ready" : null);
+  const route = routeStatus === "ready"
+    ? {
+        routeDistanceKm: over.routeDistanceKm ?? 1,
+        routeDurationMin: over.routeDurationMin ?? 1,
+        routeFetchedAt: over.routeFetchedAt ?? 1,
+        routeStatus,
+        routeErrorKind: null,
+        routeError: null,
+        routePath: over.routePath ?? [CENTER, { lng: over.lng ?? CENTER.lng + 0.01, lat: over.lat ?? CENTER.lat + 0.01 }],
+        routeDistanceSource: "riding" as const,
+      }
+    : routeStatus === "failed"
+      ? {
+          routeDistanceKm: over.routeDistanceKm ?? 1,
+          routeDurationMin: null,
+          routeFetchedAt: over.routeFetchedAt ?? 1,
+          routeStatus,
+          routeErrorKind: over.routeErrorKind ?? "no-route",
+          routeError: over.routeError ?? "no route",
+          routePath: null,
+          routeDistanceSource: over.routeDistanceSource === "base-fallback" ? "base-fallback" as const : "straight-estimate" as const,
+        }
+      : {
+          routeDistanceKm: null,
+          routeDurationMin: null,
+          routeFetchedAt: null,
+          routeStatus,
+          routeErrorKind: null,
+          routeError: null,
+          routePath: null,
+          routeDistanceSource: null,
+        };
+  return demandDestinationSchema.parse({
     id: `d-${Math.random().toString(36).slice(2, 8)}`,
+    amapId: null,
     name: "测试目的地",
     kind: "residents",
     address: "",
@@ -42,8 +77,13 @@ function dest(over: Partial<DemandDestination> = {}): DemandDestination {
     lat: 30.0,
     enabled: true,
     sizeMode: "default",
+    exactSize: null,
+    sizeClass: null,
+    ...route,
+    childPois: null,
     ...over,
-  };
+    ...route,
+  });
 }
 
 const AUDIENCE: AudienceMix = {
@@ -70,9 +110,11 @@ test("高德 complete 但真实路径不足两点时降级为直线估算", () =
 
   assert.equal(result.routeStatus, "failed");
   assert.equal(result.routeDistanceSource, "straight-estimate");
-  assert.ok(result.routeDistanceKm > 0);
-  assert.equal(result.routeDurationMin, undefined);
-  assert.equal(result.routePath, undefined);
+  assert.ok(result.routeDistanceKm !== null && result.routeDistanceKm > 0);
+  assert.equal(result.routeDurationMin, null);
+  assert.equal(result.routePath, null);
+  assert.equal(result.routeErrorKind, "no-route");
+  assert.equal(typeof result.routeError, "string");
 });
 
 test("高德真实路径至少两点时才标记 ready/riding", () => {
@@ -83,6 +125,8 @@ test("高德真实路径至少两点时才标记 ready/riding", () => {
   assert.equal(result.routeStatus, "ready");
   assert.equal(result.routeDistanceSource, "riding");
   assert.equal(result.routePath, path);
+  assert.equal(result.routeErrorKind, null);
+  assert.equal(result.routeError, null);
 });
 
 test("dedupeDemandDestinations：同名去重 + 有规模优先", () => {
@@ -138,7 +182,6 @@ test("destinationSizeWeight：精确 > 大中小 > 默认", () => {
   assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "large" })), SIZE_CLASS_WEIGHTS.large);
   assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "small" })), SIZE_CLASS_WEIGHTS.small);
   assert.equal(destinationSizeWeight(dest({ sizeMode: "default" })), 3);
-  assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "legacy" as never })), 3);
 });
 
 test("applyDestinationSizeSelection：精确选项写入 exact 模式", () => {
@@ -146,13 +189,13 @@ test("applyDestinationSizeSelection：精确选项写入 exact 模式", () => {
   assert.deepEqual(applyDestinationSizeSelection(original, "exact"), {
     ...original,
     sizeMode: "exact",
-    sizeClass: undefined,
+    sizeClass: null,
   });
   assert.deepEqual(applyDestinationSizeSelection(original, "small"), {
     ...original,
     sizeMode: "class",
     sizeClass: "small",
-    exactSize: undefined,
+    exactSize: null,
   });
 });
 
@@ -297,14 +340,12 @@ test("createDeliveryAnalysisSignature：地址坐标或半径变化会改变签�
 
 test("invalidateDeliveryModel：清除持久化旧需求与已确认距离分布", () => {
   const store = createEmptyStore("旧分析");
-  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
-  store.platformRules.deliveryDistanceMix = {
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: {
     within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
-  };
+  } };
 
   const invalidated = invalidateDeliveryModel(store);
-  assert.equal(invalidated.deliveryDemand, undefined);
-  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
+  assert.equal(invalidated.deliveryDemand, null);
   assert.equal(invalidateDeliveryModel(invalidated), invalidated, "无旧分析时保持对象身份，避免 effect 循环");
 });
 
@@ -312,7 +353,7 @@ test("currentDeliveryDistanceMix：仅消费绑定当前选址 demand 的 mix", 
   const store = createEmptyStore("配送距离");
   store.locations = [{
     id: "current", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
-    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+    poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: {
       annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
       agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
       gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
@@ -321,13 +362,11 @@ test("currentDeliveryDistanceMix：仅消费绑定当前选址 demand 的 mix", 
   const mix: DeliveryDistanceMix = {
     within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 100, beyond4Km: 0, confirmed: true,
   };
-  store.platformRules.deliveryDistanceMix = mix;
-
-  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: mix };
   assert.equal(currentDeliveryDistanceMix(store), undefined);
   store.deliveryDemand.locationId = "current";
   assert.equal(currentDeliveryDistanceMix(store), mix);
-  delete store.deliveryDemand;
+  store.deliveryDemand = null;
   assert.equal(currentDeliveryDistanceMix(store), undefined);
 });
 
@@ -335,30 +374,17 @@ test("invalidateMismatchedDeliveryModel：首次加载明确错配时清除 dema
   const store = createEmptyStore("首次加载");
   store.locations = [{
     id: "current", name: "当前店", address: "", lng: 120, lat: 30, deliveryRadius: 4,
-    poi: [], competitors: "", selected: true, competitorList: [], costs: {
+    poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: {
       annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
       agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
       gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
     },
   }];
-  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], preferencesConfirmed: false };
-  store.platformRules.deliveryDistanceMix = {
+  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: {
     within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
-  };
+  } };
   const invalidated = invalidateMismatchedDeliveryModel(store);
-  assert.equal(invalidated.deliveryDemand, undefined);
-  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
-  assert.equal(invalidateMismatchedDeliveryModel(invalidated), invalidated, "清理后保持身份，避免 effect 循环");
-});
-
-test("invalidateMismatchedDeliveryModel：首次加载清除无 demand 的孤立 mix", () => {
-  const store = createEmptyStore("孤立距离分布");
-  store.platformRules.deliveryDistanceMix = {
-    within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
-  };
-
-  const invalidated = invalidateMismatchedDeliveryModel(store);
-  assert.equal(invalidated.platformRules.deliveryDistanceMix, undefined);
+  assert.equal(invalidated.deliveryDemand, null);
   assert.equal(invalidateMismatchedDeliveryModel(invalidated), invalidated, "清理后保持身份，避免 effect 循环");
 });
 
@@ -366,16 +392,15 @@ test("invalidateChangedDeliveryModel：选址事实或客群变化清除旧模�
   const previous = createEmptyStore("输入变化");
   previous.locations = [{
     id: "loc", name: "旧名", address: "旧址", lng: 120, lat: 30, deliveryRadius: 4,
-    poi: [], competitors: "", selected: true, competitorList: [], costs: previous.locations[0]?.costs ?? {
+    poi: [], poiStats: null, competitors: "", selected: true, competitorList: [], costs: previous.locations[0]?.costs ?? {
       annualRent: 0, rentPaymentMonths: 12, deposit: 0, depositRefundable: true, transferFee: 0, propertyFee: 0,
       agencyFee: 0, renovation: 0, waterPrice: 0, waterUsage: 0, electricityPrice: 0, electricityUsage: 0,
       gasPrice: 0, gasUsage: 0, area: 0, floor: "", pickupConvenience: "", conditions: "",
     },
   }];
-  previous.deliveryDemand = { locationId: "loc", radiusKm: 4, destinations: [], preferencesConfirmed: false };
-  previous.platformRules.deliveryDistanceMix = {
+  previous.deliveryDemand = { locationId: "loc", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: {
     within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true,
-  };
+  } };
 
   for (const next of [
     { ...previous, locations: previous.locations.map((location) => ({ ...location, name: "新名" })) },
@@ -385,17 +410,13 @@ test("invalidateChangedDeliveryModel：选址事实或客群变化清除旧模�
     { ...previous, locations: previous.locations.map((location) => ({ ...location, lat: 31 })) },
     { ...previous, profile: { ...previous.profile, audience: { ...previous.profile.audience!, students: 1 } } },
   ]) {
-    assert.equal(invalidateChangedDeliveryModel(previous, next).deliveryDemand, undefined);
+    assert.equal(invalidateChangedDeliveryModel(previous, next).deliveryDemand, null);
   }
   assert.equal(invalidateChangedDeliveryModel(previous, { ...previous, profile: { ...previous.profile, name: "无关变化" } }).deliveryDemand, previous.deliveryDemand);
 });
 
-test("manualDestinationLocation：手动目的地使用店铺坐标且标记基础回退", () => {
-  assert.deepEqual(manualDestinationLocation(CENTER), {
-    lng: CENTER.lng,
-    lat: CENTER.lat,
-    routeDistanceSource: "base-fallback",
-  });
+test("manualDestinationLocation：手动目的地使用店铺坐标，pending 不预填结果来源", () => {
+  assert.deepEqual(manualDestinationLocation(CENTER), CENTER);
 });
 
 test("isCurrentGeneration：旧异步请求不能写入新一代状态", () => {
@@ -676,7 +697,7 @@ test("路线只补算未 ready 项，暂停后剩余保持 pending", async () =>
     createAmapRequestQueue(fakeTime()),
     async (destination) => {
       calls++;
-      if (destination.id === "failed") return { ok: true, value: { distance: 2, duration: 12, path: [CENTER, destination] } };
+      if (destination.id === "failed") return { ok: true, value: { distance: 2, duration: 12, path: [CENTER, { lng: destination.lng, lat: destination.lat }] } };
       return { ok: false, kind: "auth", evidence: { status: "error", info: "INVALID_USER_KEY" } };
     },
     123,
@@ -684,7 +705,7 @@ test("路线只补算未 ready 项，暂停后剩余保持 pending", async () =>
   assert.equal(calls, 2, "ready 不调用，auth 暂停后不再请求剩余项");
   assert.equal(result.destinations[0], ready, "可复用 ready 项保持原对象");
   assert.equal(result.destinations[1].routeStatus, "ready");
-  assert.equal(result.destinations[1].routeErrorKind, undefined);
+  assert.equal(result.destinations[1].routeErrorKind, null);
   assert.equal(result.destinations[2].routeStatus, "failed");
   assert.equal(result.destinations[2].routeErrorKind, "auth");
   assert.equal(result.destinations[3].routeStatus, "pending");

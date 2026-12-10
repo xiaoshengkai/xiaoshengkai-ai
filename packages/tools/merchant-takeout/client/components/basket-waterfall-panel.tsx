@@ -3,8 +3,7 @@
 import { useMemo, useState } from "react";
 import type { MerchantStore } from "../../lib/types";
 import { buildBasketWaterfall } from "../../lib/chart-data";
-import { calculateBasket, calculateSimulation, buildPhases } from "../../lib/calculate";
-import { hasCompleteMenu } from "../../lib/materials";
+import { calculateBasket, calculateSimulation, buildPhases, isBasketCalculationReady, isSimulationCalculationReady } from "../../lib/calculate";
 import { formatMoney } from "../../lib/numbers";
 import BasketWaterfallChart from "./charts/basket-waterfall-chart";
 import ChartFrame from "./charts/chart-frame";
@@ -26,11 +25,11 @@ export default function BasketWaterfallPanel({ store }: { store: MerchantStore }
       : "";
   const [basketId, setBasketId] = useState(defaultId);
 
-  const menuReady = hasCompleteMenu(store);
+  const menuReady = isBasketCalculationReady(store);
 
   /** 单笔净利润估算的月度负担来源：配置了销量时取中间月（人工+固定+订单损失+税费 的单均） */
   const burdenPerOrder = useMemo(() => {
-    if (store.sales.length === 0) return null;
+    if (store.sales.length === 0 || !isSimulationCalculationReady(store)) return null;
     try {
       const sim = calculateSimulation(store, buildPhases(store));
       const mid = sim.months[Math.floor(sim.months.length / 2)];
@@ -92,7 +91,7 @@ export default function BasketWaterfallPanel({ store }: { store: MerchantStore }
         description="看顾客付的钱最后剩多少"
         ariaLabel="单笔订单利润瀑布图"
         empty
-        emptyText="请先补齐所有菜单配方，再查看单笔利润"
+        emptyText="菜单配方或活动参数待完成，请先补齐再查看单笔利润"
       />
     );
   }

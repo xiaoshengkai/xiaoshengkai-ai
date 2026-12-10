@@ -49,7 +49,7 @@ export const SHAOXING_CONTRACT: Partial<PlatformRules> = {
     { startHour: 0, endHour: 3, fee: 1.0, orderShare: 0 },
     { startHour: 3, endHour: 6, fee: 1.5, orderShare: 0 },
   ] as TimeChargeBand[],
-  priceCharge: undefined, // 绍兴合同无价格收费
+  priceCharge: null, // 绍兴合同无价格收费
   confirmed: false, // 重置为未确认，需重新勾选核对
 };
 
@@ -66,7 +66,7 @@ export const COMMISSION_BASE_LABELS: Record<keyof CommissionBase, string> = {
 };
 
 /** 把规则来源元数据渲染成一行人类可读摘要，空字段自动省略 */
-export function describeRuleSource(source: RuleSource): string {
+export function describeRuleSource(source: PlatformRules["source"]): string {
   const parts: string[] = [];
   if (source.sourceUrl) parts.push(`来源：${source.sourceUrl}`);
   if (source.publishedAt) parts.push(`发布时间：${source.publishedAt}`);

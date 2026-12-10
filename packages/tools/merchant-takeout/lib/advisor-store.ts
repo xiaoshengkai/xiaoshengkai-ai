@@ -7,6 +7,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { advisorConversationSchema } from "./schema";
+import { InvalidPersistedDataError, persistedDataIssues } from "./data-error";
+
+export class InvalidAdvisorError extends InvalidPersistedDataError {
+  constructor(error: unknown) { super("Advisor", persistedDataIssues(error)); }
+}
 
 export interface AdvisorMessage {
   id: string;
@@ -45,12 +51,13 @@ function filePath(storeId: string) {
 
 function writeAdvisor(conv: StoreAdvisorConversation): StoreAdvisorConversation {
   if (!isValidId(conv.storeId)) throw new Error("非法的店铺 id");
+  const record = advisorConversationSchema.parse(conv);
   ensureDir();
   const p = filePath(conv.storeId);
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(conv, null, 2));
+  writeFileSync(tmp, JSON.stringify(record, null, 2));
   renameSync(tmp, p);
-  return conv;
+  return record;
 }
 
 export function readAdvisor(storeId: string): StoreAdvisorConversation | null {
@@ -58,11 +65,9 @@ export function readAdvisor(storeId: string): StoreAdvisorConversation | null {
   const p = filePath(storeId);
   if (!existsSync(p)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(p, "utf-8")) as StoreAdvisorConversation;
-    if (!Array.isArray(parsed.messages)) return null;
-    return parsed;
-  } catch {
-    return null;
+    return advisorConversationSchema.parse(JSON.parse(readFileSync(p, "utf-8")));
+  } catch (error) {
+    throw new InvalidAdvisorError(error);
   }
 }
 

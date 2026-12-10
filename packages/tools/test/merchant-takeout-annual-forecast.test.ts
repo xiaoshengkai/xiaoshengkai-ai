@@ -81,6 +81,14 @@ test("parseAnnualJson 校正系数钳制在 ±20%，预算截到上限", () => {
   assert.ok(m.promotionBudget <= 3000, "预算应截到上限");
 });
 
+test("parseAnnualJson 拒绝 AI 输出未知字段", () => {
+  const store = makeStore();
+  assert.equal(parseAnnualJson(JSON.stringify({
+    months: [{ monthIndex: 1, correction: 1, extra: true }],
+    basis: [], sources: [], assumptions: [], missing: [],
+  }), store, config()), null);
+});
+
 test("applyAnnualForecast 写 12 个月到 store.sales 并标 appliedAt", () => {
   const store = makeStore();
   const det = buildAnnualMonths(store, config());

@@ -108,7 +108,7 @@ function makeWangStore(): MerchantStore {
     fixedServiceFee: 0,
     customerDeliveryFee: 0,
     deliveryPricing: { mode: "fixed", feePerOrder: 3 },
-    nightOrderShare: 0.2,
+    timeChargeBands: [{ startHour: 21, endHour: 24, fee: 0.5, orderShare: 0.2 }],
     commissionBase: { includeProduct: true, includePackagingFee: true, includeDeliveryFee: false },
     discountBeforeCommission: false,
     confirmed: true,

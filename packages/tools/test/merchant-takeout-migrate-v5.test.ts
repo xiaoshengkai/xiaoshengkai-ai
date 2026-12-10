@@ -342,7 +342,7 @@ test("moves matching distance mix into delivery demand and rejects orphaned or d
   old.baskets = [{ id: "b1", name: "篮", items: [], orderShare: 100 }];
   old.deliveryDemand = { locationId: "loc", radiusKm: 3, destinations: [], basketPreferences: { workers: { b1: 1 } }, preferencesConfirmed: false };
   const migrated = migrateStoreToV5(old, "store.json").store;
-  assert.deepEqual(migrated.deliveryDemand?.distanceMix, old.platformRules.deliveryDistanceMix);
+  assert.deepEqual(migrated.deliveryDemand?.distanceMix, { ...old.platformRules.deliveryDistanceMix, confirmed: false });
 
   const orphan: any = legacyStore();
   orphan.platformRules.deliveryDistanceMix = old.platformRules.deliveryDistanceMix;
@@ -469,9 +469,10 @@ test("incomplete legacy ready and failed routes become pending with every change
     const expected = { ...destination, routeStatus: "pending", ...Object.fromEntries(ROUTE_RESULTS.map((field) => [field, null])) };
     delete expected.idx;
     assert.deepEqual(output, expected);
-    assert.deepEqual(result.store.deliveryDemand, { ...raw.deliveryDemand, destinations: [expected] });
+    assert.deepEqual(result.store.deliveryDemand?.destinations, [expected]);
+    assert.equal(result.store.deliveryDemand?.distanceMix.confirmed, false);
     const changed = [...new Set([...Object.keys(destination), ...Object.keys(expected)])].filter((field) => !Object.hasOwn(destination, field) || !Object.hasOwn(expected, field) || JSON.stringify(destination[field]) !== JSON.stringify(expected[field]));
-    assert.deepEqual(result.corrections, changed.map((field) => ({ sourcePath: "routes.json", storeId: raw.id, field: `deliveryDemand.destinations.0.${field}`, old: destination[field] ?? null, new: expected[field] ?? null })));
+    assert.deepEqual(result.corrections.filter(c => c.field.startsWith("deliveryDemand.destinations.")), changed.map((field) => ({ sourcePath: "routes.json", storeId: raw.id, field: `deliveryDemand.destinations.0.${field}`, old: destination[field] ?? null, new: expected[field] ?? null })));
     assert.ok(result.removedFields.includes("deliveryDemand.destinations.0.idx"));
     assert.deepEqual(raw, before);
     assert.deepEqual(migrateStoreToV5(result.store, "routes.json").corrections, []);
@@ -487,7 +488,7 @@ test("route idx is removed only for nonnegative integers and never silently disc
   const raw = routeStore();
   raw.deliveryDemand.destinations[0].idx = 4;
   const result = migrateStoreToV5(raw, "routes.json");
-  assert.deepEqual(result.corrections, [{ sourcePath: "routes.json", storeId: raw.id, field: "deliveryDemand.destinations.0.idx", old: 4, new: null }]);
+  assert.deepEqual(result.corrections.filter(c => c.field.startsWith("deliveryDemand.destinations.")), [{ sourcePath: "routes.json", storeId: raw.id, field: "deliveryDemand.destinations.0.idx", old: 4, new: null }]);
   assert.equal(result.store.loss.orderLossRate, raw.loss.orderLossRate);
   const current = result.store;
   assert.deepEqual(migrateStoreToV5(current, "routes.json"), { store: current, sourceVersion: 5, removedFields: [], corrections: [] });
@@ -520,8 +521,9 @@ test("complete legal v5 ready and failed routes remain unchanged even in a legac
     const raw = routeStore();
     if (status === "failed") Object.assign(raw.deliveryDemand.destinations[0], { routeStatus: "failed", routeDurationMin: null, routePath: null, routeDistanceSource: "base-fallback", routeErrorKind: "timeout", routeError: "超时" });
     const result = migrateStoreToV5(raw, "routes.json");
-    assert.deepEqual(result.store.deliveryDemand, raw.deliveryDemand);
-    assert.deepEqual(result.corrections, []);
+    assert.deepEqual(result.store.deliveryDemand?.destinations, raw.deliveryDemand.destinations);
+    assert.equal(result.store.deliveryDemand?.distanceMix.confirmed, false);
+    assert.ok(result.corrections.some(c => c.field === "deliveryDemand.modelVersion"));
     assert.deepEqual(migrateStoreToV5(result.store, "routes.json").store, result.store);
   }
 });

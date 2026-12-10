@@ -12,7 +12,7 @@ const money = formatMoney;
 export default function ProfitDistributionCard({ store }: { store: MerchantStore }) {
   const dist = useMemo(() => calculateProfitDistribution(store), [store]);
   const demand = currentDeliveryDemand(store);
-  const coverage = useMemo(() => (demand ? demandCoverage(demand.destinations) : null), [demand]);
+  const coverage = useMemo(() => (demand ? demandCoverage(demand.destinations, demand.subjects) : null), [demand]);
 
   if (!dist) return null;
   if (!demand) return null;
@@ -65,7 +65,7 @@ export default function ProfitDistributionCard({ store }: { store: MerchantStore
           目的地 {demand.destinations.filter((d) => d.enabled).length} 个 ·
           路线覆盖 {Math.round(coverage.routeCoverage * 100)}% ·
           规模覆盖 {Math.round(coverage.scaleCoverage * 100)}% ·
-          可信度 {coverage.confidence === "high" ? "高" : coverage.confidence === "medium" ? "中" : "低"}
+          {coverage.warnings.length ? "资料不足，见覆盖提示" : "资料已填写（非统计置信度）"}
           {coverage.warnings.length > 0 && ` · ${coverage.warnings.join("；")}`}
         </div>
       )}

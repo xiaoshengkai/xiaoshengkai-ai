@@ -61,6 +61,20 @@ const optionGroupSchema = z.strictObject({
 });
 
 const pointSchema = z.strictObject({ lng: finite.min(-180).max(180), lat: finite.min(-90).max(90) });
+export const demandSubjectSchema = z.strictObject({
+  id, name: z.string(), kind: z.enum(["students", "residents", "workers", "shoppers"]),
+  destinationIds: z.array(id).min(1), representativeDestinationId: id,
+  scale: z.strictObject({ mode: z.enum(["default", "class", "exact"]),
+    sizeClass: nullable(z.enum(["small", "medium", "large"])), value: nullable(nonnegative),
+    unit: z.enum(["households", "people", "class"]), basis: z.enum(["default", "estimated", "verified"]),
+  }),
+}).superRefine((s, ctx) => {
+  if (!s.destinationIds.includes(s.representativeDestinationId) || new Set(s.destinationIds).size !== s.destinationIds.length)
+    ctx.addIssue({ code: "custom", message: "代表点必须为成员，成员不能重复" });
+  const unit = s.kind === "residents" ? "households" : s.kind === "shoppers" ? "class" : "people";
+  if (s.scale.unit !== unit || (s.kind === "shoppers" && s.scale.mode === "exact")) ctx.addIssue({ code: "custom", message: "主体规模单位无效" });
+  if (s.scale.mode === "class" && s.scale.sizeClass === null) ctx.addIssue({ code: "custom", message: "规模档必填" });
+});
 const destinationBase = {
   id,
   amapId: nullable(z.string()),
@@ -328,6 +342,8 @@ export const merchantStoreV5Schema = z.strictObject({
     plants: z.strictObject({ hall: plantSchema, kitchen: plantSchema }),
   }),
   deliveryDemand: nullable(z.strictObject({
+    modelVersion: z.literal(2),
+    subjects: z.array(demandSubjectSchema),
     locationId: id,
     radiusKm: positive,
     destinations: z.array(demandDestinationSchema),
@@ -404,8 +420,18 @@ export const merchantStoreV5Schema = z.strictObject({
   if (!unique(demand.destinations, (value) => value.id)) {
     ctx.addIssue({ code: "custom", path: ["deliveryDemand", "destinations"], message: "目的地 id 必须唯一" });
   }
-  if (demand.distanceMix.confirmed && demand.destinations.some((destination) => destination.enabled && destination.sizeMode === "exact" && !(destination.exactSize !== null && destination.exactSize > 0))) {
-    ctx.addIssue({ code: "custom", path: ["deliveryDemand", "destinations"], message: "确认分析时精确规模必须大于 0" });
+  const members = demand.subjects.flatMap(s => s.destinationIds);
+  if (demand.distanceMix.confirmed && demand.subjects.some(s =>
+    !demand.destinations.some(d => d.id === s.representativeDestinationId && d.enabled)
+    && demand.destinations.some(d => s.destinationIds.includes(d.id) && d.enabled))) {
+    ctx.addIssue({ code: "custom", path: ["deliveryDemand", "subjects"], message: "启用主体的代表点必须启用" });
+  }
+  if (!unique(demand.subjects, s => s.id) || members.length !== demand.destinations.length || new Set(members).size !== members.length
+    || demand.subjects.some(s => s.destinationIds.some(member => !demand.destinations.some(d => d.id === member && d.kind === s.kind)))) {
+    ctx.addIssue({ code: "custom", path: ["deliveryDemand", "subjects"], message: "每个目的地必须恰属于一个同类主体" });
+  }
+  if (demand.distanceMix.confirmed && demand.subjects.some(s => s.scale.mode === "exact" && !(s.scale.value !== null && s.scale.value > 0))) {
+    ctx.addIssue({ code: "custom", path: ["deliveryDemand", "subjects"], message: "确认分析时精确规模必须大于 0" });
   }
   const preferences = demand.basketPreferences;
   const buckets = ["students", "residents", "workers", "shoppers", "other"] as const;

@@ -11,7 +11,7 @@ type MigrationCorrection = {
   sourcePath: string;
   storeId: string;
 } & ({ field: "loss.orderLossRate"; from: number; to: number }
-  | { field: `deliveryDemand.destinations.${number}.${string}`; old: unknown; new: unknown });
+  | { field: `deliveryDemand.destinations.${number}.${string}` | "deliveryDemand.modelVersion" | "deliveryDemand.analyzedAt" | "deliveryDemand.distanceMix.confirmed"; old: unknown; new: unknown });
 
 export interface MigrationManifest {
   total: number;
@@ -30,6 +30,7 @@ export interface MigrationManifest {
 export type AtomicExchange = (left: string, right: string) => void;
 
 export interface MigrationOptions {
+  scope?: "v5" | "demand-v2";
   timestamp?: string;
   atomicExchange?: AtomicExchange;
   afterCopy?: (root: string, staging: string) => void;
@@ -42,6 +43,34 @@ export interface MigratedStore {
   sourceVersion: number;
   removedFields: string[];
   corrections: MigrationCorrection[];
+}
+
+/** Demand-only projection: never run the historical route/field normalization. */
+export function migrateDemandToV2(input: unknown, sourcePath: string): MigratedStore {
+  const current = merchantStoreV5Schema.safeParse(input);
+  if (current.success) return { store: current.data, sourceVersion: 5, removedFields: [], corrections: [] };
+  const raw = structuredClone(input) as Json;
+  if (!raw || raw.schemaVersion !== 5 || !raw.deliveryDemand || "modelVersion" in raw.deliveryDemand || "subjects" in raw.deliveryDemand) {
+    throw new Error(`${sourcePath}: demand-v2 requires strict v5 legacy demand`);
+  }
+  const d = raw.deliveryDemand;
+  // Validate fields that projection resets, before replacing their original values.
+  merchantStoreV5Schema.shape.deliveryDemand.unwrap().omit({ modelVersion: true, subjects: true }).parse(d);
+  if (d.destinations?.some((p: Json) => p.kind === "shoppers" && p.sizeMode === "exact")) throw new Error(`${sourcePath}: shoppers exact cannot be migrated losslessly`);
+  // All original fields remain in place for strict target validation; invalid route facts abort.
+  const store = merchantStoreV5Schema.parse({ ...raw, deliveryDemand: {
+    ...d, modelVersion: 2,
+    subjects: d.destinations.map((p: Json) => ({ id: `subject:${p.id}`, name: p.name, kind: p.kind,
+      destinationIds: [p.id], representativeDestinationId: p.id,
+      scale: { mode: p.sizeMode, sizeClass: p.sizeClass, value: p.exactSize,
+        unit: p.kind === "residents" ? "households" : p.kind === "shoppers" ? "class" : "people", basis: p.sizeMode === "default" ? "default" : "estimated" } })),
+    analyzedAt: null, distanceMix: { ...d.distanceMix, confirmed: false },
+  } });
+  return { store, sourceVersion: 5, removedFields: [], corrections: [
+    { sourcePath, storeId: store.id, field: "deliveryDemand.modelVersion", old: null, new: 2 },
+    { sourcePath, storeId: store.id, field: "deliveryDemand.analyzedAt", old: d.analyzedAt, new: null },
+    { sourcePath, storeId: store.id, field: "deliveryDemand.distanceMix.confirmed", old: d.distanceMix.confirmed, new: false },
+  ] };
 }
 
 const DEFAULT_DISTANCE_MIX = {
@@ -151,6 +180,8 @@ export function migrateStoreToV5(input: unknown, sourcePath: string): MigratedSt
   const raw = structuredClone(input) as Json;
   const strict = merchantStoreV5Schema.safeParse(raw);
   if (strict.success) return { store: strict.data, sourceVersion: 5, removedFields: [], corrections: [] };
+  if (raw.deliveryDemand?.modelVersion !== undefined && raw.deliveryDemand.modelVersion !== 2) throw new Error(`${sourcePath}: unsupported demand modelVersion`);
+  if (raw.deliveryDemand?.modelVersion !== 2 && raw.deliveryDemand?.destinations?.some((d: Json) => d.kind === "shoppers" && d.sizeMode === "exact")) throw new Error(`${sourcePath}: shoppers exact cannot be migrated losslessly; choose a relative class offline`);
   for (const key of Object.keys(raw)) {
     if (!(key in merchantStoreV5Schema.shape) && !["dataVersion", "fieldEvidence", "scenarios"].includes(key)) throw new Error(`${sourcePath}: unknown field ${key}`);
   }
@@ -306,6 +337,13 @@ export function migrateStoreToV5(input: unknown, sourcePath: string): MigratedSt
     } : { version: 1, cat: { name: null, affinity: 0, lastFedAt: null }, plants: { hall: { level: 0, waterCount: 0, lastWateredAt: null }, kitchen: { level: 0, waterCount: 0, lastWateredAt: null } } },
     deliveryDemand: raw.deliveryDemand ? {
       ...raw.deliveryDemand,
+      modelVersion: 2,
+      subjects: raw.deliveryDemand.modelVersion === 2 ? raw.deliveryDemand.subjects : raw.deliveryDemand.destinations.map((d: Json) => ({
+        id: `subject:${d.id}`, name: d.name, kind: d.kind, destinationIds: [d.id], representativeDestinationId: d.id,
+        scale: { mode: d.kind === "shoppers" && d.sizeMode === "exact" ? "default" : d.sizeMode,
+          sizeClass: nullable(d.sizeClass), value: d.kind === "shoppers" ? null : nullable(d.exactSize),
+          unit: d.kind === "residents" ? "households" : d.kind === "shoppers" ? "class" : "people", basis: d.sizeMode === "default" ? "default" : "estimated" },
+      })),
       destinations: (raw.deliveryDemand.destinations ?? []).map((destination: Json, index: number) => {
         const output = normalizeRoute(destination);
         for (const field of new Set([...Object.keys(destination), ...Object.keys(output)])) {
@@ -316,13 +354,20 @@ export function migrateStoreToV5(input: unknown, sourcePath: string): MigratedSt
         return output;
       }),
       basketPreferences: nullable(raw.deliveryDemand.basketPreferences),
-      analyzedAt: nullable(raw.deliveryDemand.analyzedAt),
-      distanceMix: normalizeDistanceMix(legacyMix ?? raw.deliveryDemand.distanceMix ?? DEFAULT_DISTANCE_MIX),
+      analyzedAt: raw.deliveryDemand.modelVersion === 2 ? nullable(raw.deliveryDemand.analyzedAt) : null,
+      distanceMix: { ...normalizeDistanceMix(legacyMix ?? raw.deliveryDemand.distanceMix ?? DEFAULT_DISTANCE_MIX), ...(raw.deliveryDemand.modelVersion === 2 ? {} : { confirmed: false }) },
     } : null,
   };
   try {
     assertSourceNumbers(raw, candidate, sourcePath);
-    const store = merchantStoreV5Schema.parse(candidate);
+  const store = merchantStoreV5Schema.parse(candidate);
+    if (raw.deliveryDemand && raw.deliveryDemand.modelVersion !== 2) {
+      for (const [field, old, value] of [
+        ["deliveryDemand.modelVersion", raw.deliveryDemand.modelVersion ?? null, 2],
+        ["deliveryDemand.analyzedAt", raw.deliveryDemand.analyzedAt ?? null, null],
+        ["deliveryDemand.distanceMix.confirmed", raw.deliveryDemand.distanceMix?.confirmed ?? null, false],
+      ] as const) corrections.push({ sourcePath, storeId: raw.id, field, old, new: value });
+    }
     return { store, sourceVersion, removedFields: countRemoved(raw, store), corrections };
   } catch (error) {
     throw new Error(`${sourcePath}: ${error instanceof Error ? error.message : String(error)}`);
@@ -403,14 +448,15 @@ function recursiveFileCount(dir: string): number {
   return walk(dir).filter((entry) => !entry.endsWith("/")).length;
 }
 
-function inspect(root: string, write: boolean): MigrationManifest {
+function inspect(root: string, write: boolean, scope: MigrationOptions["scope"] = "v5"): MigrationManifest {
   const manifest: MigrationManifest = { total: 0, changed: 0, sourceVersions: {}, removedFields: {}, corrections: [], reportsInvalidated: 0, errors: [], backupPath: null };
   const processStore = (file: string, snapshot: boolean) => {
     manifest.total += 1;
     try {
       const text = readFileSync(file, "utf8");
       const record = JSON.parse(text);
-      const migrated = migrateStoreToV5(snapshot ? record.input : record, path.relative(root, file));
+      const migrate = scope === "demand-v2" ? migrateDemandToV2 : migrateStoreToV5;
+      const migrated = migrate(snapshot ? record.input : record, path.relative(root, file));
       manifest.sourceVersions[String(migrated.sourceVersion)] = (manifest.sourceVersions[String(migrated.sourceVersion)] ?? 0) + 1;
       for (const field of migrated.removedFields) manifest.removedFields[field] = (manifest.removedFields[field] ?? 0) + 1;
       const output = snapshot ? storeSnapshotSchema.parse({ ...record, input: migrated.store }) : migrated.store;
@@ -435,10 +481,10 @@ function inspect(root: string, write: boolean): MigrationManifest {
   return manifest;
 }
 
-export function checkMerchantTakeoutMigration(root: string): MigrationManifest {
+export function checkMerchantTakeoutMigration(root: string, options: Pick<MigrationOptions, "scope"> = {}): MigrationManifest {
   if (!existsSync(root)) throw new Error(`merchant-takeout directory not found: ${root}`);
   walk(root);
-  return inspect(root, false);
+  return inspect(root, false, options.scope);
 }
 
 const PYTHON_EXCHANGE = `import ctypes, os, sys
@@ -620,7 +666,7 @@ export function applyMerchantTakeoutMigration(root: string, options: MigrationOp
       if (pending.operation !== "apply") throw recoveryError(pending, "unfinished rollback; run recovery first");
       return completeTransaction(pending, options) as MigrationManifest;
     }
-    const checked = checkMerchantTakeoutMigration(root);
+    const checked = checkMerchantTakeoutMigration(root, options);
     if (checked.errors.length) throw new Error(checked.errors.join("\n"));
     if (checked.changed === 0 && checked.reportsInvalidated === 0) return checked;
     const exchange = options.atomicExchange ?? atomicExchange;
@@ -636,13 +682,13 @@ export function applyMerchantTakeoutMigration(root: string, options: MigrationOp
     if (directoryHash(root) !== sourceHash) throw new Error("source changed during copy");
     if (directoryHash(staging) !== sourceHash) throw new Error("copy does not match source manifest");
     options.beforeStagingValidation?.(staging);
-    const manifest = inspect(staging, true);
+    const manifest = inspect(staging, true, options.scope);
     if (manifest.errors.length) throw new Error(manifest.errors.join("\n"));
     const reports = path.join(staging, "reports");
     manifest.reportsInvalidated = recursiveFileCount(reports);
     rmSync(reports, { recursive: true, force: true });
     mkdirSync(reports, { recursive: true });
-    const strict = inspect(staging, false);
+    const strict = inspect(staging, false, options.scope);
     if (strict.errors.length || strict.changed !== 0) throw new Error(`strict validation failed: ${strict.errors.join("\n")}`);
     manifest.backupPath = backup;
     manifest.rootName = path.basename(root);

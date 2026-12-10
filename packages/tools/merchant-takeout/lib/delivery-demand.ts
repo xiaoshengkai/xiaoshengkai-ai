@@ -12,9 +12,69 @@ import type {
   DemandDestinationKind,
   DeliveryDistanceMix,
   DeliveryDemandModel,
+  DemandSubject,
   MerchantStore,
 } from "./types";
-import { demandDestinationSchema } from "./schema";
+import { demandDestinationSchema, demandSubjectSchema } from "./schema";
+
+export function createDemandSubjects(destinations: DemandDestination[], existingIds: string[] = []): DemandSubject[] {
+  const used = new Set(existingIds);
+  return destinations.map(d => {
+    const base = `subject:${d.id}`;
+    let id = base;
+    for (let suffix = 1; used.has(id); suffix++) id = `${base}:${suffix}`;
+    used.add(id);
+    return { id, name: d.name, kind: d.kind, destinationIds: [d.id], representativeDestinationId: d.id,
+      scale: { mode: "default", sizeClass: null, value: null, unit: d.kind === "residents" ? "households" : d.kind === "shoppers" ? "class" : "people", basis: "default" } };
+  });
+}
+
+export function activeDemandSubjects(destinations: DemandDestination[], subjects: DemandSubject[]) {
+  return subjects.flatMap(subject => {
+    const destination = destinations.find(d => d.id === subject.representativeDestinationId);
+    return destination?.enabled ? [{ subject, destination }] : [];
+  });
+}
+
+export function hasDisabledDemandRepresentative(destinations: DemandDestination[], subjects: DemandSubject[]): boolean {
+  const active = activeDemandSubjects(destinations, subjects);
+  return subjects.some(s => !active.some(a => a.subject.id === s.id) && destinations.some(d => d.enabled && s.destinationIds.includes(d.id)));
+}
+
+export function setDemandDestinationEnabled(model: DeliveryDemandModel, id: string, enabled: boolean): DeliveryDemandModel {
+  const destinations = model.destinations.map(d => d.id === id ? { ...d, enabled } : d);
+  const subjects = model.subjects.map(s => {
+    if (destinations.some(d => d.id === s.representativeDestinationId && d.enabled)) return s;
+    const replacement = destinations.find(d => s.destinationIds.includes(d.id) && d.enabled);
+    return replacement ? { ...s, representativeDestinationId: replacement.id } : s;
+  });
+  return invalidateSubjectAnalysis({ ...model, destinations, subjects });
+}
+
+function invalidateSubjectAnalysis(model: DeliveryDemandModel): DeliveryDemandModel {
+  return { ...model, analyzedAt: null, distanceMix: { ...model.distanceMix, confirmed: false } };
+}
+
+export function updateDemandSubject(model: DeliveryDemandModel, id: string, patch: Partial<DemandSubject>): DeliveryDemandModel {
+  const original = model.subjects.find(s => s.id === id);
+  if (!original || (patch.destinationIds && JSON.stringify(patch.destinationIds) !== JSON.stringify(original.destinationIds)) || (patch.kind && patch.kind !== original.kind) || (patch.id && patch.id !== id)) throw new Error("主体成员与类型只能通过归组操作修改");
+  const subjects = model.subjects.map(s => s.id === id ? demandSubjectSchema.parse({ ...s, ...patch }) : s);
+  return invalidateSubjectAnalysis({ ...model, subjects });
+}
+
+export function groupDemandSubjects(model: DeliveryDemandModel, ids: string[]): DeliveryDemandModel {
+  const selected = model.subjects.filter(s => ids.includes(s.id));
+  if (selected.length < 2 || selected.length !== new Set(ids).size || selected.some(s => s.kind !== selected[0].kind)) throw new Error("只能合并同类主体");
+  const first = selected[0];
+  const grouped = { ...first, destinationIds: selected.flatMap(s => s.destinationIds) };
+  return invalidateSubjectAnalysis({ ...model, subjects: model.subjects.flatMap(s => s.id === first.id ? [grouped] : ids.includes(s.id) ? [] : [s]) });
+}
+
+export function ungroupDemandSubject(model: DeliveryDemandModel, id: string): DeliveryDemandModel {
+  const subject = model.subjects.find(s => s.id === id);
+  if (!subject) throw new Error("主体不存在");
+  return invalidateSubjectAnalysis({ ...model, subjects: model.subjects.flatMap(s => s.id === id ? createDemandSubjects(model.destinations.filter(d => s.destinationIds.includes(d.id)), model.subjects.map(s => s.id)) : [s]) });
+}
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -306,10 +366,7 @@ export function dedupeDemandDestinations(center: { lng: number; lat: number }, d
     const existing = seen[existingIndex];
 
     if (existing) {
-      const hasSize = (x: DemandDestination) => x.sizeMode !== "default";
-      let shouldReplace = false;
-      if (hasSize(d) && !hasSize(existing.dest)) shouldReplace = true;
-      else if (hasSize(d) === hasSize(existing.dest) && poiDistanceM(center, d) < poiDistanceM(center, existing.dest)) shouldReplace = true;
+      const shouldReplace = poiDistanceM(center, d) < poiDistanceM(center, existing.dest);
       if (shouldReplace) seen[existingIndex] = { dest: d, index: existing.index };
       continue;
     }
@@ -328,40 +385,27 @@ export function selectDemandDestinations(
   center: { lng: number; lat: number },
   destinations: DemandDestination[],
 ): DemandDestination[] {
-  const deduped = dedupeDemandDestinations(center, destinations);
-  const byKind = new Map<DemandDestinationKind, DemandDestination[]>();
+  return destinations;
+}
 
-  for (const d of deduped) {
-    const list = byKind.get(d.kind);
-    if (list) list.push(d);
-    else byKind.set(d.kind, [d]);
+export function suggestDemandSubjectGroups(destinations: DemandDestination[], subjects: DemandSubject[]): string[][] {
+  const result: string[][] = [];
+  for (let i = 0; i < subjects.length; i++) {
+    const a = subjects[i];
+    const pointA = destinations.find(d => d.id === a.representativeDestinationId);
+    for (const b of subjects.slice(i + 1)) {
+      const pointB = destinations.find(d => d.id === b.representativeDestinationId);
+      if (a.kind === b.kind && normalizeName(a.name).length >= 2 && normalizeName(a.name) === normalizeName(b.name)
+        && pointA && pointB && poiDistanceM(pointA, pointB) <= 300) result.push([a.id, b.id]);
+    }
   }
-
-  // 同类内排序：有规模 > 距离近
-  const hasSize = (d: DemandDestination) => d.sizeMode !== "default";
-  for (const list of byKind.values()) {
-    list.sort((a, b) => {
-      if (hasSize(a) !== hasSize(b)) return hasSize(a) ? -1 : 1;
-      return poiDistanceM(center, a) - poiDistanceM(center, b);
-    });
-  }
-
-  // 选取：按上限截取
-  const selected: DemandDestination[] = [];
-  for (const [kind, list] of byKind) {
-    selected.push(...list.slice(0, DEMAND_KIND_LIMITS[kind]));
-  }
-
-  return selected;
+  return result;
 }
 
 /** 目的地规模权重：精确值 > 大中小 > 默认中等 */
-export function destinationSizeWeight(d: DemandDestination): number {
-  if (d.sizeMode === "exact" && Number.isFinite(d.exactSize) && (d.exactSize ?? 0) > 0) {
-    return d.exactSize!;
-  }
-  if (d.sizeMode === "class" && d.sizeClass) {
-    return SIZE_CLASS_WEIGHTS[d.sizeClass] ?? DEFAULT_SIZE_WEIGHT;
+export function destinationSizeWeight(subject: DemandSubject): number {
+  if (subject.scale.mode === "class" && subject.scale.sizeClass) {
+    return SIZE_CLASS_WEIGHTS[subject.scale.sizeClass];
   }
   return DEFAULT_SIZE_WEIGHT;
 }
@@ -386,11 +430,13 @@ export function createDeliveryAnalysisSignature(
   radiusKm: number,
   destinations: DemandDestination[],
   audience: AudienceMix | undefined,
+  subjects: DemandSubject[] = [],
 ): string {
   return JSON.stringify([
     location ? [location.id, location.name, location.address, location.lng, location.lat] : null,
     radiusKm,
-    destinations.map((d) => [d.id, d.name, d.kind, d.address, d.lng, d.lat, d.enabled, d.sizeMode, d.exactSize, d.sizeClass]),
+    subjects,
+    destinations.map((d) => [d.id, d.name, d.kind, d.address, d.lng, d.lat, d.enabled]),
     audience ? [audience.students, audience.residents, audience.workers, audience.shoppers, audience.other, audience.confirmed] : null,
   ]);
 }
@@ -400,7 +446,7 @@ export function invalidateDeliveryModel(store: MerchantStore): MerchantStore {
   return store.deliveryDemand === null ? store : { ...store, deliveryDemand: null };
 }
 
-function deliveryInputs(store: MerchantStore): string {
+export function deliveryInputs(store: MerchantStore): string {
   const location = store.locations.find((candidate) => candidate.selected);
   const audience = store.profile.audience;
   return JSON.stringify([
@@ -410,14 +456,17 @@ function deliveryInputs(store: MerchantStore): string {
 }
 
 export function invalidateChangedDeliveryModel(previous: MerchantStore, next: MerchantStore): MerchantStore {
-  return deliveryInputs(previous) === deliveryInputs(next) ? next : invalidateDeliveryModel(next);
+  if (deliveryInputs(previous) !== deliveryInputs(next)) return invalidateDeliveryModel(next);
+  const facts = (store: MerchantStore) => JSON.stringify(store.deliveryDemand && [store.deliveryDemand.subjects, store.deliveryDemand.destinations, store.deliveryDemand.radiusKm]);
+  return previous.deliveryDemand && next.deliveryDemand && facts(previous) !== facts(next)
+    ? { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) } : next;
 }
 
 /** 只返回属于当前选址的配送模型。 */
 export function currentDeliveryDemand(store: MerchantStore): NonNullable<MerchantStore["deliveryDemand"]> | undefined {
   const locationId = store.locations.find((location) => location.selected)?.id;
   const demand = store.deliveryDemand;
-  return demand && demand.locationId === locationId ? demand : undefined;
+  return demand && demand.modelVersion === 2 && demand.locationId === locationId ? demand : undefined;
 }
 
 /** 仅返回绑定当前选址配送模型的距离分布。 */
@@ -432,19 +481,29 @@ export function applyDeliveryAnalysis(
   destinations: DemandDestination[],
   distanceMix: DeliveryDistanceMix,
   analyzedAt = Date.now(),
+  subjects: DemandSubject[] = store.deliveryDemand?.subjects ?? [],
 ): MerchantStore {
-  if (destinations.some((destination) => destination.enabled && destination.sizeMode === "exact" && !(destination.exactSize !== null && destination.exactSize > 0))) {
+  if (subjects.some(s => s.scale.mode === "exact" && !(s.scale.value !== null && s.scale.value > 0))) {
     throw new Error("确认分析时精确规模必须大于 0");
   }
+  if (distanceMix.confirmed && hasDisabledDemandRepresentative(destinations, subjects)) throw new Error("启用主体的代表点必须启用");
   const previous = store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : null;
+  const location = store.locations.find(l => l.id === locationId);
+  const audience = store.profile.audience;
+  if (distanceMix.confirmed && (!location || !audience?.confirmed)) throw new Error("确认分析需要选址和已确认客群");
+  const derived = distanceMix.confirmed && location && audience
+    ? { ...deriveDistanceMix(audience, allocateAudienceDestinations(audience, destinations, location, subjects), location, previous?.distanceMix), confirmed: true }
+    : distanceMix;
   return {
     ...store,
     deliveryDemand: {
+      modelVersion: 2,
+      subjects,
       locationId, radiusKm, destinations,
       basketPreferences: previous?.basketPreferences ?? null,
       preferencesConfirmed: previous?.preferencesConfirmed ?? false,
       analyzedAt,
-      distanceMix,
+      distanceMix: derived,
     },
   };
 }
@@ -658,9 +717,10 @@ export function routeAnalysisPhase(
   summary: { pending: number; pauseReason?: AmapErrorKind; failed?: number },
   poiSearchIncomplete = false,
   destinations: DemandDestination[] = [],
+  subjects: DemandSubject[] = [],
 ): { phase: "editing" | "done"; confirmable: boolean } {
-  const sizesComplete = destinations.every((destination) => !destination.enabled || destination.sizeMode !== "exact" || (destination.exactSize !== null && destination.exactSize > 0));
-  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0 && sizesComplete;
+  const sizesComplete = subjects.every(s => s.scale.mode !== "exact" || (s.scale.value !== null && s.scale.value > 0));
+  const confirmable = !poiSearchIncomplete && !summary.pauseReason && summary.pending === 0 && sizesComplete && !hasDisabledDemandRepresentative(destinations, subjects);
   return { phase: confirmable ? "done" : "editing", confirmable };
 }
 
@@ -675,19 +735,21 @@ export function allocateAudienceDestinations(
   audience: AudienceMix,
   destinations: DemandDestination[],
   center?: { lng: number; lat: number },
+  subjects: DemandSubject[] = [],
 ): DestinationAllocation[] {
-  const enabled = destinations.filter((d) => d.enabled);
+  const enabled = activeDemandSubjects(destinations, subjects);
   const kinds: DemandDestinationKind[] = ["students", "residents", "workers", "shoppers"];
   const result: DestinationAllocation[] = [];
   const origin = center ?? { lng: 0, lat: 0 };
 
   for (const kind of kinds) {
-    const group = enabled.filter((d) => d.kind === kind);
+    const group = enabled.filter((d) => d.subject.kind === kind);
     if (group.length === 0) continue;
 
     // 计算权重（路线失败→直线×1.25，不再按 0km）
-    const weights = group.map((d) => {
-      const size = destinationSizeWeight(d);
+    const allExact = group.every(({ subject: s }) => s.scale.mode === "exact" && s.scale.value !== null && s.scale.value > 0 && s.scale.unit === group[0].subject.scale.unit);
+    const weights = group.map(({ destination: d, subject: s }) => {
+      const size = allExact ? s.scale.value! : s.scale.mode === "class" && s.scale.sizeClass ? SIZE_CLASS_WEIGHTS[s.scale.sizeClass] : DEFAULT_SIZE_WEIGHT;
       const km = effectiveDistanceKm(origin, d);
       return size * destinationDistanceWeight(km);
     });
@@ -699,7 +761,7 @@ export function allocateAudienceDestinations(
     const totalShares = proportionalShares(weights, audienceShare);
     for (let i = 0; i < group.length; i++) {
       result.push({
-        destination: group[i],
+        destination: group[i].destination,
         withinGroupShare: withinShares[i],
         totalOrderShare: totalShares[i],
       });
@@ -712,7 +774,7 @@ export function allocateAudienceDestinations(
 /**
  * 自动推导五档距离分布：
  * - 四类已定位客群按目的地订单权重累计。
- * - "other"：有已确认分布按原比例；否则全部进 2~2.5km 基础档。
+ * - "other" 和无目的地客群统一进入 2.5km 基础档，不回灌已确认分布。
  * - 路线失败目的地：与分配/利润一致，按直线距离 × 1.25 入档。
  * - 合计严格 100%；confirmed=false 待用户确认。
  */
@@ -720,7 +782,7 @@ export function deriveDistanceMix(
   audience: AudienceMix,
   allocations: DestinationAllocation[],
   center: { lng: number; lat: number },
-  fallbackMix: DeliveryDistanceMix | undefined,
+  _fallbackMix: DeliveryDistanceMix | undefined,
 ): DeliveryDistanceMix {
   const mix = { within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0 };
 
@@ -738,26 +800,12 @@ export function deriveDistanceMix(
   }
 
   // "other" 客群
-  const otherShare = Math.max(0, audience.other ?? 0) / 100;
-  if (otherShare > 0) {
-    if (fallbackMix && fallbackMix.confirmed) {
-      const fb = fallbackMix;
-      const fbTotal = fb.within1Km + fb.within2Km + fb.within2_5Km + fb.from2_5To4Km + fb.beyond4Km;
-      if (fbTotal > 0) {
-        mix.within1Km += (fb.within1Km / fbTotal) * otherShare;
-        mix.within2Km += (fb.within2Km / fbTotal) * otherShare;
-        mix.within2_5Km += (fb.within2_5Km / fbTotal) * otherShare;
-        mix.from2_5To4Km += (fb.from2_5To4Km / fbTotal) * otherShare;
-        mix.beyond4Km += (fb.beyond4Km / fbTotal) * otherShare;
-      } else {
-        mix.within2_5Km += otherShare;
-      }
-    } else {
-      mix.within2_5Km += otherShare;
-    }
+  for (const kind of ["students", "residents", "workers", "shoppers"] as const) {
+    if (!allocations.some(a => a.destination.kind === kind)) mix.within2_5Km += Math.max(0, audience[kind]) / 100;
   }
+  mix.within2_5Km += Math.max(0, audience.other ?? 0) / 100;
 
-  // 归一化到 100（余数归最大项）
+  // 最大余数法保留整数客群份额，避免多个 .5 舍入挤掉基础档。
   const total = Object.values(mix).reduce((s, n) => s + n, 0);
   if (total <= 0) {
     return { ...mix, within2_5Km: 100, confirmed: false };
@@ -766,11 +814,11 @@ export function deriveDistanceMix(
   let acc = 0;
   const keys: (keyof Omit<DeliveryDistanceMix, "confirmed">)[] = ["within1Km", "within2Km", "within2_5Km", "from2_5To4Km", "beyond4Km"];
   for (const k of keys) {
-    scaled[k] = Math.round((mix[k] / total) * 100);
+    scaled[k] = Math.floor((mix[k] / total) * 100);
     acc += scaled[k];
   }
-  const largest = keys.reduce((a, b) => (scaled[a] >= scaled[b] ? a : b));
-  scaled[largest] += 100 - acc;
+  const remainders = [...keys].sort((a, b) => ((mix[b] / total) * 100 - scaled[b]) - ((mix[a] / total) * 100 - scaled[a]));
+  for (let i = 0; i < 100 - acc; i++) scaled[remainders[i]]++;
 
   return scaled;
 }
@@ -778,29 +826,46 @@ export function deriveDistanceMix(
 export interface DemandCoverage {
   routeCoverage: number;
   scaleCoverage: number;
-  confidence: "low" | "medium" | "high";
+  basisCounts: Record<DemandSubject["scale"]["basis"], number>;
   warnings: string[];
 }
 
 /** 计算覆盖率与整体可信度 */
-export function demandCoverage(destinations: DemandDestination[]): DemandCoverage {
-  const enabled = destinations.filter((d) => d.enabled);
-  if (enabled.length === 0) {
-    return { routeCoverage: 0, scaleCoverage: 0, confidence: "low", warnings: ["没有启用的目的地"] };
-  }
-
+export function demandCoverage(destinations: DemandDestination[], subjects: DemandSubject[] = []): DemandCoverage {
+  const representatives = activeDemandSubjects(destinations, subjects);
+  const enabled = representatives.map(a => a.destination);
+  const active = representatives.map(a => a.subject);
+  const basisCounts = { default: 0, estimated: 0, verified: 0 };
+  active.forEach(s => basisCounts[s.scale.basis]++);
   const routeReady = enabled.filter((d) => d.routeStatus === "ready").length;
-  const hasScale = enabled.filter((d) => d.sizeMode !== "default").length;
-  const routeCoverage = routeReady / enabled.length;
-  const scaleCoverage = hasScale / enabled.length;
-
+  const hasScale = active.filter(s => s.scale.mode === "class" || (s.scale.mode === "exact" && (s.scale.value ?? 0) > 0)).length;
+  const routeCoverage = enabled.length ? routeReady / enabled.length : 0;
+  const scaleCoverage = active.length ? hasScale / active.length : 0;
   const warnings: string[] = [];
+  if (hasDisabledDemandRepresentative(destinations, subjects)) warnings.push("主体有启用成员但代表点已禁用，请选择启用代表点");
+  if (!active.length) warnings.push("没有启用的需求主体，资料不足，无法判断");
   if (routeCoverage < 1) warnings.push(`${enabled.length - routeReady} 个目的地骑行路线未获取`);
-  if (scaleCoverage < 1) warnings.push(`${enabled.length - hasScale} 个目的地未填规模（按中等估算）`);
+  if (scaleCoverage < 1) warnings.push(`${active.length - hasScale} 个主体未填有效规模（按中等相对档位）`);
+  return { routeCoverage: r2(routeCoverage), scaleCoverage: r2(scaleCoverage), basisCounts, warnings };
+}
 
-  let confidence: DemandCoverage["confidence"] = "low";
-  if (routeCoverage >= 0.9 && scaleCoverage >= 0.7) confidence = "high";
-  else if (routeCoverage >= 0.7 && scaleCoverage >= 0.4) confidence = "medium";
-
-  return { routeCoverage: r2(routeCoverage), scaleCoverage: r2(scaleCoverage), confidence, warnings };
+export function buildDemandSupport(audience: AudienceMix, destinations: DemandDestination[], subjects: DemandSubject[], center: { lng: number; lat: number }, monthlyOrders: number) {
+  const allocations = allocateAudienceDestinations(audience, destinations, center, subjects);
+  const rows = allocations.map(a => ({ subject: subjects.find(s => s.representativeDestinationId === a.destination.id)!,
+    orders: monthlyOrders * a.totalOrderShare, share: a.totalOrderShare, distanceKm: effectiveDistanceKm(center, a.destination) }))
+    .sort((a, b) => b.share - a.share);
+  const audiences = (["students", "residents", "workers", "shoppers", "other"] as const).map(kind => {
+    const group = rows.filter(r => r.subject.kind === kind);
+    const allExact = group.length > 0 && group.every(r => r.subject.scale.mode === "exact" && (r.subject.scale.value ?? 0) > 0 && r.subject.scale.unit === group[0].subject.scale.unit);
+    const orders = monthlyOrders * audience[kind] / 100;
+    return { kind, orders, unit: group[0]?.subject.scale.unit ?? null,
+      ordersPerUnit: allExact ? orders / group.reduce((sum, r) => sum + r.subject.scale.value!, 0) : null };
+  });
+  const warnings = demandCoverage(destinations, subjects).warnings;
+  const missing = audiences.filter(a => a.orders > 0 && !rows.some(r => r.subject.kind === a.kind));
+  missing.forEach(a => warnings.push(`${a.kind} 缺少需求主体，无法判断地理支撑`));
+  if (rows.filter(r => r.subject.kind === "students" && r.share > 0).length === 1) warnings.push("单校依赖：学生订单集中于一个主体");
+  if (!monthlyOrders) warnings.push("没有月订单数据，无法判断需求支撑");
+  return { audiences, subjects: rows, concentration: rows[0]?.share ?? null,
+    farShare: missing.length || !rows.length ? null : rows.reduce((sum, r) => sum + (r.distanceKm > 4 ? r.share : 0), 0), warnings };
 }

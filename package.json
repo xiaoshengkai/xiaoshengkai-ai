@@ -26,7 +26,8 @@
     "test:beike-houses": "node --test packages/tasks/tasks/beike-houses/test.js",
     "typecheck": "npm exec -w packages/ai-chat tsc -- --noEmit --incremental false",
     "test:vibe-video": "node packages/workflows/templates/vibe-video/test.js",
-    "migrate:merchant-takeout": "tsx packages/tools/scripts/migrate-merchant-takeout.ts"
+    "migrate:merchant-takeout": "tsx packages/tools/scripts/migrate-merchant-takeout.ts",
+    "migrate:merchant-demand-v2": "tsx packages/tools/scripts/migrate-merchant-demand-v2.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.110",

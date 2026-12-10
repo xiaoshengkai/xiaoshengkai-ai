@@ -1,4 +1,4 @@
-import type { DemandDestinationKind } from "./types";
+import type { DemandDestinationKind, DemandDestination } from "./types";
 import type { DestinationAllocation } from "./delivery-demand";
 import { effectiveDistanceKm } from "./delivery-demand";
 
@@ -8,6 +8,12 @@ type RenderMap = {
   resize(): void;
   destroy(): void;
 };
+
+/** 固定占比尺度，避免切换筛选后同一目的地大小漂移。 */
+export function deliveryMarkerSize(share: number): number {
+  const value = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
+  return Math.round(12 + 32 * Math.sqrt(value));
+}
 
 /** 生命周期只管理渲染就绪与资源回收；覆盖物仍由组件创建。 */
 export function mountDeliveryMap<M extends RenderMap>(options: {
@@ -89,8 +95,24 @@ export interface DeliveryStaticRow {
 export function buildDeliveryMapRoutes(
   origin: { lng: number; lat: number },
   allocations: DestinationAllocation[],
+  destinations: DemandDestination[] = [],
 ): DeliveryMapRoute[] {
-  return allocations.map(({ destination, totalOrderShare }) => {
+  const rows = [...allocations, ...destinations.filter(d => !allocations.some(a => a.destination.id === d.id)).map(destination => ({ destination, totalOrderShare: 0, withinGroupShare: 0 }))];
+  const pointKey = (point: { name: string; lng: number; lat: number }) => JSON.stringify([point.name, point.lng, point.lat]);
+  const seen = new Set(rows.map(row => pointKey(row.destination)));
+  for (const { destination } of [...rows]) {
+    destination.childPois?.forEach((child, index) => {
+      const key = pointKey(child);
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push({ destination: {
+      ...destination, ...child, id: `${destination.id}:child:${index}`, childPois: null,
+      routeStatus: null, routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null,
+      routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null,
+    }, totalOrderShare: 0, withinGroupShare: 0 });
+    });
+  }
+  return rows.map(({ destination, totalOrderShare }) => {
     const realPath = destination.routePath?.filter((point) => Number.isFinite(point.lng) && Number.isFinite(point.lat));
     const estimated = destination.routeStatus !== "ready"
       || destination.routeDistanceSource !== "riding"

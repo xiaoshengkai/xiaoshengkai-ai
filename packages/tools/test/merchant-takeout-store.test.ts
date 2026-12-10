@@ -134,6 +134,7 @@ test("writeStore 持久化真实非空 v5 数据并可重新 parse", () => {
     products: [{ id: "product-1", name: "米饭", price: 2, packagingFee: 0, recipe: [{ materialId: "material-1", quantity: 100 }], optionGroups: [] }],
     baskets: [{ id: "basket-1", name: "单品", items: [{ productId: "product-1", quantity: 1 }], orderShare: 100 }],
     deliveryDemand: {
+      modelVersion: 2, subjects: [],
       locationId: "location-1", radiusKm: 3, destinations: [], basketPreferences: null,
       preferencesConfirmed: false, analyzedAt: null,
       distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },

@@ -73,7 +73,16 @@ export async function PUT(req: NextRequest) {
   const existing = readStore(id);
   if (!existing) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
   const expectedUpdatedAt = parsedBody.data.updatedAt;
-  const candidate = merchantStoreV5Schema.safeParse({ ...parsedBody.data, createdAt: existing.createdAt });
+  const next = { ...parsedBody.data, createdAt: existing.createdAt };
+  if (next.deliveryDemand?.distanceMix.confirmed) {
+    const { applyDeliveryAnalysis } = await import("../lib/delivery-demand");
+    try {
+      const d = next.deliveryDemand;
+      const derived = applyDeliveryAnalysis(next, d.locationId, d.radiusKm, d.destinations, d.distanceMix, d.analyzedAt ?? Date.now(), d.subjects).deliveryDemand!.distanceMix;
+      if (JSON.stringify(derived) !== JSON.stringify(d.distanceMix)) return invalidStore([{ path: ["deliveryDemand", "distanceMix"], message: "确认前必须按当前主体重新推导距离分布" }]);
+    } catch { return invalidStore([{ path: ["deliveryDemand"], message: "确认分析需要已确认客群与有效主体规模" }]); }
+  }
+  const candidate = merchantStoreV5Schema.safeParse(next);
   if (!candidate.success) return invalidStore(candidate.error.issues);
   try {
     return NextResponse.json({ ok: true, store: writeStore(candidate.data, expectedUpdatedAt) });

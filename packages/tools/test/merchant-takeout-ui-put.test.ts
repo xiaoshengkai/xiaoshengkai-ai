@@ -10,6 +10,8 @@ import StaffEditor from "../merchant-takeout/client/components/staff-editor";
 import ProductEditor, { emptyProduct } from "../merchant-takeout/client/components/product-editor";
 import BasketEditor from "../merchant-takeout/client/components/basket-editor";
 import ActivityEditor from "../merchant-takeout/client/components/activity-editor";
+import DemandSubjectEditor from "../merchant-takeout/client/components/demand-subject-editor";
+import { createDemandSubjects, applyDeliveryAnalysis, updateDemandSubject, groupDemandSubjects, ungroupDemandSubject } from "../merchant-takeout/lib/delivery-demand";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { SHAOXING_CONTRACT } from "../merchant-takeout/lib/platform";
 import { applyReferencesToRules, referencesToRulesPatch, type RuleReference } from "../merchant-takeout/lib/rule-search";
@@ -19,6 +21,21 @@ const { writeStore } = await import("../merchant-takeout/lib/store");
 const { PUT, GET } = await import("../merchant-takeout/server/route");
 test.after(() => rmSync(process.env.MERCHANT_TAKEOUT_DIR!, { recursive: true, force: true }));
 
+let finishSearch: (() => void) | undefined;
+const fakeWindow = { setTimeout, clearTimeout, AMap: {
+  PlaceSearch: class { searchNearBy(_query: string, _center: unknown, _radius: number, callback: Function) {
+    if (!finishSearch) finishSearch = () => callback("complete", { poiList: { count: 1, pois: [{ id: "fake-poi", name: "测试大学", type: "大学", location: { lng: 120.01, lat: 30 } }] } });
+    else callback("complete", { poiList: { count: 0, pois: [] } });
+  } },
+  Geocoder: class {}, Riding: class { search(_from: unknown, _to: unknown, callback: Function) {
+    callback("complete", { routes: [{ distance: 1500, time: 600, rides: [{ path: [{ lng: 120, lat: 30 }, { lng: 120.01, lat: 30 }] }] }] });
+  } }, Marker: class { moveAlong() {} },
+} };
+Object.assign(globalThis, { window: fakeWindow, document: {} });
+const { default: DeliveryDemandPanel } = await import("../merchant-takeout/client/components/delivery-demand-panel");
+const { createLocationDraft } = await import("../merchant-takeout/client/components/location-editor");
+test.after(() => { Reflect.deleteProperty(globalThis, "window"); Reflect.deleteProperty(globalThis, "document"); });
+
 // Exercise the real JSX event producers without a DOM; only React hooks/router are hosted here.
 function editor(render: () => React.ReactNode) {
   const state: any[] = [];
@@ -27,7 +44,8 @@ function editor(render: () => React.ReactNode) {
     const previous = internals.H;
     let index = 0;
     internals.H = {
-      useState(initial: any) { const i = index++; if (!(i in state)) state[i] = initial; return [state[i], (value: any) => { state[i] = typeof value === "function" ? value(state[i]) : value; }]; },
+      useState(initial: any) { const i = index++; if (!(i in state)) state[i] = typeof initial === "function" ? initial() : initial; return [state[i], (value: any) => { state[i] = typeof value === "function" ? value(state[i]) : value; }]; },
+      useRef(initial: any) { const i = index++; return state[i] ??= { current: initial }; }, useEffect() {},
       useId: () => "test-id", useContext: () => ({ replace() {}, updateStore() {} }), useCallback: (fn: any) => fn,
     };
     try { return render(); } finally { internals.H = previous; }
@@ -68,6 +86,145 @@ test("real platform toggle enables then disables priceCharge through PUT and GET
   store = await save(store);
   assert.equal(store.platformRules.priceCharge, null);
 });
+
+test("confirmed residents50/other50 survives real PUT and edit+rederive+confirm in one PUT", async () => {
+  let store = writeStore(createEmptyStore("confirm"));
+  store.locations = [createLocationDraft({ name: "店", address: "", lng: 120, lat: 30 }, true, "l")];
+  store.profile.audience = { students: 0, residents: 50, workers: 0, shoppers: 0, other: 50, confirmed: true };
+  const destinations = ["a", "b"].map((id, i) => ({ id, amapId: null, name: id, kind: "residents" as const, address: "", lng: 120.01, lat: 30, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null, childPois: null,
+    routeStatus: "ready" as const, routeDistanceKm: i ? 5 : 1, routeDurationMin: 10, routeFetchedAt: 1, routeErrorKind: null, routeError: null, routePath: [{ lng: 120, lat: 30 }, { lng: 120.01, lat: 30 }], routeDistanceSource: "riding" as const }));
+  const subjects = createDemandSubjects(destinations);
+  const mix = { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: true };
+  store = applyDeliveryAnalysis(store, "l", 4, destinations, mix, 1, subjects);
+  store = await save(store);
+  assert.equal(store.deliveryDemand!.distanceMix.confirmed, true);
+  assert.equal(store.deliveryDemand!.distanceMix.within2_5Km, 50);
+  for (const coalesced of [true, false]) {
+    store.deliveryDemand = updateDemandSubject(store.deliveryDemand!, subjects[0].id, { scale: { mode: "class", sizeClass: coalesced ? "large" : "small", value: null, unit: "households", basis: "estimated" } });
+    if (!coalesced) store = await save(store);
+    const d = store.deliveryDemand!;
+    store = applyDeliveryAnalysis(store, "l", 4, d.destinations, mix, 2, d.subjects);
+    store = await save(store);
+    assert.equal(store.deliveryDemand!.distanceMix.confirmed, true);
+    assert.equal(store.deliveryDemand!.analyzedAt, 2);
+  }
+});
+
+test("subject editor sorts weights from selected origin and disables disabled representatives", () => {
+  const origin = { lng: 120, lat: 30 };
+  const destinations = ["far", "near"].map((id, i) => ({ id, amapId: null, name: id, kind: "residents" as const, address: "", lng: 119 + i, lat: 30, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null, childPois: null,
+    routeStatus: null, routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null }));
+  const subjects = createDemandSubjects(destinations);
+  let model: NonNullable<ReturnType<typeof createEmptyStore>["deliveryDemand"]> = { modelVersion: 2 as const, subjects, destinations, locationId: "l", radiusKm: 4, basketPreferences: null, preferencesConfirmed: false, analyzedAt: null,
+    distanceMix: { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: false } };
+  const render = editor(() => DemandSubjectEditor({ model, origin, onChange: next => { model = next; } }));
+  nodes(render()).find(n => n.props?.["aria-label"] === "主体筛选").props.onChange({ target: { value: "weight" } });
+  assert.equal(nodes(render()).filter(n => n.props?.["aria-label"] === "主体名称")[0].props.value, "near");
+  model.destinations[1].enabled = false;
+  const option = nodes(render()).find(n => n.type === "option" && n.props.value === "near");
+  assert.equal(option.props.disabled, true);
+});
+
+test("subject editor scale drafts, basis, group, representative and ungroup PUT every step", async () => {
+  let store = writeStore(createEmptyStore("主体"));
+  store.locations = [createLocationDraft({ name: "店", address: "", lng: 120, lat: 30 }, true, "l")];
+  const destinations = ["a", "b"].map(id => ({ id, amapId: null, name: id, kind: "residents" as const, address: "", lng: 120, lat: 30, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null, childPois: null,
+    routeStatus: null, routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null }));
+  store.deliveryDemand = { modelVersion: 2, subjects: createDemandSubjects(destinations), destinations, locationId: "l", radiusKm: 4, basketPreferences: null, preferencesConfirmed: false, analyzedAt: null,
+    distanceMix: { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: false } };
+  store = await save(store);
+  const render = editor(() => DemandSubjectEditor({ model: store.deliveryDemand!, origin: store.locations[0], onChange: model => { store = { ...store, deliveryDemand: model }; } }));
+  const change = (label: string, value: string) => nodes(render()).find(n => n.props?.["aria-label"] === label).props.onChange({ target: { value } });
+  change("主体规模模式", "exact"); store = await save(store);
+  for (const value of ["0", "100", ""]) { change("主体规模数值", value); store = await save(store); }
+  change("主体资料依据", "verified"); store = await save(store);
+  for (const name of ["a", "b"]) { nodes(render()).find(n => n.props?.["aria-label"] === `选择主体 ${name}`).props.onChange({ target: { checked: true } }); }
+  click(render, "合并所选同类主体"); store = await save(store);
+  change("主体代表点", "b"); store = await save(store);
+  assert.equal(store.deliveryDemand!.subjects[0].representativeDestinationId, "b");
+  const forged = structuredClone(store);
+  forged.profile.audience = { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true };
+  forged.deliveryDemand!.subjects[0].scale = { mode: "class", sizeClass: "medium", value: null, unit: "households", basis: "estimated" };
+  forged.deliveryDemand!.distanceMix = { within1Km: 100, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: true };
+  const rejected = await PUT(new NextRequest(`http://localhost/api/tools/merchant-takeout?id=${store.id}`, { method: "PUT", body: JSON.stringify(forged) }));
+  assert.equal(rejected.status, 400, "cannot confirm without current audience-derived mix");
+  click(render, "拆组"); store = await save(store);
+  assert.equal(store.deliveryDemand!.subjects.length, 2);
+  assert.equal(store.deliveryDemand!.destinations.length, 2);
+});
+
+function deliveryStore() {
+  const store = createEmptyStore("测试配送");
+  store.locations = [createLocationDraft({ name: "测试店", address: "", lng: 120, lat: 30 }, true, "l")];
+  const destinations = ["a", "b", "c"].map(id => ({ id, amapId: null, name: id, kind: "residents" as const, address: "", lng: 120.01, lat: 30, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null, childPois: null,
+    routeStatus: "ready" as const, routeDistanceKm: 1, routeDurationMin: 10, routeFetchedAt: 1, routeErrorKind: null, routeError: null, routePath: [{ lng: 120, lat: 30 }, { lng: 120.01, lat: 30 }], routeDistanceSource: "riding" as const }));
+  store.deliveryDemand = { modelVersion: 2, subjects: createDemandSubjects(destinations), destinations, locationId: "l", radiusKm: 4, basketPreferences: null, preferencesConfirmed: false, analyzedAt: null,
+    distanceMix: { within1Km: 0, within2Km: 0, within2_5Km: 100, from2_5To4Km: 0, beyond4Km: 0, confirmed: false } };
+  return store;
+}
+
+test("merge a,b then change a kind and split retain unique subject IDs through strict PUT", async () => {
+  let store = writeStore(deliveryStore());
+  const model = store.deliveryDemand!;
+  store.deliveryDemand = groupDemandSubjects(model, model.subjects.slice(0, 2).map(s => s.id));
+  store = await save(store);
+  const render = editor(() => DeliveryDemandPanel({ store, onChange: next => { store = typeof next === "function" ? next(store) : next; } }));
+  nodes(render()).find(n => n.props?.["aria-label"] === "目的地类型").props.onChange({ target: { value: "workers" } });
+  assert.equal(new Set(store.deliveryDemand!.subjects.map(s => s.id)).size, 3);
+  store = await save(store);
+  const d = store.deliveryDemand!;
+  // Imported valid IDs need not be derived from their current member POIs.
+  d.subjects = d.subjects.map(s => s.destinationIds.includes("a") ? { ...s, id: "subject:b" } : s.destinationIds.includes("b") ? { ...s, id: "remaining-b" } : s);
+  store.deliveryDemand = groupDemandSubjects(d, ["remaining-b", d.subjects.find(s => s.destinationIds.includes("c"))!.id]);
+  store = await save(store);
+  store.deliveryDemand = ungroupDemandSubject(store.deliveryDemand!, "remaining-b");
+  assert.equal(new Set(store.deliveryDemand.subjects.map(s => s.id)).size, 3);
+  await save(store);
+});
+
+for (const operation of ["draft", "route", "search"] as const) {
+  test(`${operation} completion patches only demand into current version and cost`, async () => {
+    let store = deliveryStore();
+    if (operation === "route") store.deliveryDemand!.destinations[0] = { ...store.deliveryDemand!.destinations[0], routeStatus: "pending", routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null };
+    store.updatedAt = 10;
+    const requested = store;
+    let pending: React.SetStateAction<typeof store> | undefined;
+    const render = editor(() => DeliveryDemandPanel({ store: requested, onChange: next => { pending = next; } }));
+    if (operation === "draft") {
+      nodes(render()).find(n => n.props?.["aria-label"] === "目的地名称").props.onChange({ target: { value: "新名称" } });
+    } else if (operation === "route") {
+      await click(render, "计算骑行路线");
+      assert.ok(nodes(render()).find(n => n.type === DemandSubjectEditor).props.disabled);
+      assert.ok(nodes(render()).find(n => n.props?.["aria-label"] === "目的地类型").props.disabled);
+      for (let i = 0; i < 100 && !pending; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    else {
+      finishSearch = undefined;
+      const search = click(render, "重新搜索");
+      assert.ok(nodes(render()).find(n => n.type === DemandSubjectEditor).props.disabled);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.ok(finishSearch);
+      (finishSearch as () => void)();
+      await search;
+      for (let i = 0; i < 100 && !pending; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.equal(typeof pending, "function", "must enqueue a functional update");
+    const current = { ...store, updatedAt: 20, costs: { ...store.costs, monthlyFixed: { ...store.costs.monthlyFixed, utilities: 321 } } };
+    const result = (pending as (s: typeof store) => typeof store)(current);
+    assert.deepEqual({ ...result, deliveryDemand: current.deliveryDemand }, current);
+    assert.notDeepEqual(result.deliveryDemand, requested.deliveryDemand);
+    for (const changed of [
+      { ...current, locations: current.locations.map(l => ({ ...l, lng: l.lng + 1 })) },
+      { ...current, profile: { ...current.profile, audience: { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true } } },
+    ]) assert.equal((pending as (s: typeof store) => typeof store)(changed), changed, "stale inputs must not write");
+    if (operation !== "draft") {
+      const staleUpdate = pending as (s: typeof store) => typeof store;
+      click(render, "计算骑行路线");
+      assert.equal(staleUpdate(current), current, "a newer operation invalidates queued completion");
+      for (let i = 0; i < 100 && pending === staleUpdate; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    }
+  });
+}
 
 test("real activity type changes save zero full-reduction and red-packet drafts through PUT and GET", async () => {
   let store = writeStore(createEmptyStore("活动草稿"));

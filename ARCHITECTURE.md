@@ -232,6 +232,12 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ## 外卖开店模拟器（merchant-takeout 工具）
 
+### 配送需求 model v2（顶层仍 strict v5）
+
+`schema.ts` 独立约束 `deliveryDemand.modelVersion:2`、主体唯一归属/同类/代表点/单位/确认正值；`delivery-demand.ts` 提供主体 create/group/ungroup/update、保守重复建议、统一主体分配、距离推导与需求支撑纯函数。旧目的地规模字段暂存迁移档案、禁止运行时消费者读取，主体 scale 是唯一真源。
+
+`demand-subject-editor.tsx` 挂第2关搜索结果下，支持归组/拆组/代表点/规模/basis/筛选并逐步保存；`demand-support-panel.tsx` 挂第6关，按现有月订单展示客群/主体/集中度/远距离/强度，不写销量预测。`delivery-map.ts` 保留全 POI 静态点，仅代表点分配订单；利润分布复用主体分配，未确认模型不计算。独立 CLI `scripts/migrate-merchant-demand-v2.ts` 通过 demand-v2 scope 复用 `migrate-v5.ts` 安全事务，使用独立 `migrateDemandToV2` 安全投影将 stores/snapshots.input strict v5 旧需求转换为单 POI 主体，审计撤销分析确认并保留路线/偏好/坐标；不运行历史路线清空转换，目标不合法即中止。模型细则与暂留字段删除计划见 DESIGN 配送需求 v2。
+
 从品类、选址到平台规则的 AI 外卖店数字沙盘。工具卡在 `packages/tools/registry.ts`（name 外卖开店模拟器 / icon store / accent orange）自动出现在 `/tools`；页面 `/tools/merchant-takeout`（列表）+ `/tools/merchant-takeout/[id]`（工作台）实现在 `packages/tools/merchant-takeout/client/`，ai-chat 侧仅薄委托。
 
 - **v5 持久化结构** `packages/tools/merchant-takeout/lib/schema.ts`：strict schema 真源，导出 `merchantStoreV5Schema` / `V5MerchantStore` 与仅供生成/采用传递的 `annualForecastDraftSchema`；`types.ts` 将 `MerchantStore` 及关键子类型直接对齐 schema infer，schema 不反向 import types。draft 拒绝 `appliedAt`，已采用预测必须含 `appliedAt`；schema 负责深层 strict、引用、唯一性、占比、路线状态与顺序跨约束。`defaults.ts#createEmptyStore`、`store.ts` 和主 API 只产出/读写 v5，无在线 normalize。

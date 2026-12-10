@@ -10,6 +10,7 @@ import {
   buildDeliveryStaticRows,
   createReplacingTimer,
   deliveryAnimationCounts,
+  deliveryMarkerSize,
   deliveryAnimationIntervals,
   deliveryAnimationSegmentDuration,
   mountDeliveryMap,
@@ -39,14 +40,16 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
   const [retry, setRetry] = useState(0);
   const location = store.locations.find((item) => item.selected);
   const audience = store.profile.audience;
-  const destinations = currentDeliveryDemand(store)?.destinations ?? [];
+  const demand = currentDeliveryDemand(store);
+  const destinations = demand?.destinations ?? [];
   const routes = useMemo(() => {
     if (!location || !audience) return [];
     return buildDeliveryMapRoutes(
       { lng: location.lng, lat: location.lat },
-      allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat }),
+      allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat }, demand?.subjects),
+      destinations,
     );
-  }, [location, audience, destinations]);
+  }, [location, audience, destinations, demand?.subjects]);
   const mapSignature = location ? buildMapSignature(location, routes) : "";
   const rows = useMemo(() => buildDeliveryStaticRows(routes), [routes]);
 
@@ -93,7 +96,9 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
 
           for (const route of routes) {
             const color = KIND_COLORS[route.destination.kind];
+            const size = deliveryMarkerSize(route.share);
             const path = route.path.map((point) => [point.lng, point.lat]);
+            if (route.share > 0) {
             const line = new AMap.Polyline({
               path,
               strokeColor: color,
@@ -104,12 +109,14 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
             });
             line.setMap(map);
             overlays.push(line);
+            }
 
             const marker = new AMap.Marker({
               position: [route.destination.lng, route.destination.lat],
               title: route.destination.name,
-              content: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #1c1917"></div>`,
-              offset: new AMap.Pixel(-7, -7),
+              content: `<div style="box-sizing:border-box;width:${size}px;height:${size}px;border-radius:50%;background:${color};border:2px solid #1c1917"></div>`,
+              offset: new AMap.Pixel(-size / 2, -size / 2),
+              zIndex: 110 + Math.round(route.share * 100),
             });
             listen(marker, "click", () => { if (!disposed) setSelected(route); });
             marker.setMap(map);
@@ -170,10 +177,10 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
             {KIND_LABELS[kind]}
           </span>
         ))}
-        <span>· 实线 = 真实骑行路线 · 虚线 = 直线估算 · 线宽 = 预计占比</span>
+        <span>· 实线 = 真实骑行路线 · 虚线 = 直线估算 · 点越大、线越粗 = 预计占比越高</span>
       </div>
 
-      <div className="relative brutal bg-muted/10 h-[320px] sm:h-[400px]">
+      <div className="relative brutal bg-muted/10 h-[420px] sm:h-[600px]">
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} className={`absolute inset-0 ${status === "error" ? "hidden" : ""}`} />
         {status === "loading" && (
           <div className="absolute inset-0 grid place-items-center bg-card/80 text-sm font-bold text-foreground">高德地图加载中...</div>

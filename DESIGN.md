@@ -12,8 +12,20 @@
 
 ## merchant-takeout 编辑草稿与完成门禁
 
+### 配送需求独立模型 v2
+
+- 顶层仍 strict v5，非空 deliveryDemand 必须 modelVersion=2 与 subjects[]；每个 POI 恰属一个同类主体，代表点必须成员。归组保留全部地理路线事实；默认搜索不做语义归组或数量截断，明确门/楼栋/期后缀规范化同名且 ≤300m 仅建议，用户确认才合并。
+- subject.scale 唯一真源：居民 households、学生/办公 people、商圈 class（禁止 exact）；basis=default/estimated/verified。null/0 exact 可保存，确认须正数。旧 destination.sizeMode/exactSize/sizeClass 暂留离线迁移档案，所有运行时消费者禁止读取；下一次独立模型迁移删除三字段和旧 size selection API。
+- 同类启用主体全部合法 exact 同单位才使用数值，否则整类用相对 class=1/3/6、default/未采用 exact=3，禁止混算。主体一次权重、代表路线距离；地图/profit/derive 共用分配，其他成员静态点且零份额。缺少定位主体的客群份额回退基础距离，不能放大其他类。
+- active 统一要求代表点 enabled；草稿允许禁用代表，但仍有启用成员时禁止确认。POI 启用切换自动选启用成员为代表，代表下拉禁选禁用点；coverage/support/allocation 共用 active helper。编辑器权重排序使用当前选址原点。
+- other 固定回退 2.5km 基础档，不读取已确认 mix；距离整数百分比使用最大余数法。PUT 按提交的主体/路线/客群重新确定推导验证 confirmed mix，一致即保留，错误返回400，不依赖保存快慢或磁盘旧主体。地图 childPois 按 name+coord 与顶层及其他 child 去重，静态列表复用同一结果。
+- 合并保留首主体规模为待复核草稿，拆组重置规模，避免复制总人口；编辑即 analyzedAt=null、mix.confirmed=false。财务订单分布拒绝未确认模型，旧 demand 运行时 strict 拒绝；确认先 derive，ready 路线复用，也可离线重新推导。
+- 覆盖统计是主体填写率、POI 路线率与 basis 分类，非统计置信度。第六关只拆现有月订单：客群/主体/集中度/>4km/缺资料/单校依赖；全 exact 同单位才展示订单/户或人/月，明确“所需订单强度，非渗透率”，不写 sales/annualForecast。
+- 独立迁移 `npm run migrate:merchant-demand-v2 -- --check|--apply --dir DIR` 要求显式目录，apply 还需 --stopped-confirm；复用 lock/staging/hash/journal/backup/atomic exchange，处理 stores、snapshots.input，报告失效。旧每 POI→单主体，不猜归组，exact/class basis=estimated，default basis=default；保留路线/坐标/偏好/mix 数值，撤销确认并审计。旧 shoppers exact 无法无损表示为 class 时整批中止，要求离线明确档位。apply 需要 Linux renameat2，macOS 可 check；恢复回滚沿用原迁移命令。
+- 独立命令显式使用 demand-v2 scope，仅接受 strict v5 旧 demand 的安全投影（增加 modelVersion/subjects、撤 analyzedAt/confirmed）；不调用 v1-v5 历史路线清空转换，目标路线不合法则整批拒绝、源字节不变。原 v1-v5 授权迁移规则保留。
+
 - 完整 PUT 保留 strict 结构、有限数值范围、唯一性和引用校验；购物篮总占比可暂不为 100，菜单选项组/选项配方可为空、配方数量/selectCount 可为 0 草稿。通关与报告仍要求占比 100 和完整菜单，AI 菜单提案使用同一配方完成度校验（含重复物料拒绝）。
-- 目的地精确规模 null/0 是可保存的编辑态，分析确认须为正数。可关闭平台字段用 null，禁止 undefined 导致完整 PUT 缺字段。
+- 主体精确规模 null/0 是可保存的编辑态，分析确认须为正数。可关闭平台字段用 null，禁止 undefined 导致完整 PUT 缺字段。
 - 离线迁移仅对已知缺失字段补默认，不对已存在的金额/数量/比例作 Number 强制转换或用默认覆盖坏值；明确 nullable 字段保留 null。未知结构和错误类型报错，半迁移 v5 同样执行此约束。
 - 用户批准旧配送路线离线降级：ready 缺 v5 轨迹/来源、failed 信息不完整时改 pending，全部路线结果置 null，保留目的地/规模/偏好/distanceMix，不推测路径；完整合法 v5 路线保持不变。临时 idx 仅允许非负整数并移除，否则报错。所有目的地改动逐字段记入 manifest corrections（结构化 old/new，缺失/删除用 null），原始数据完整保留在 backup；check 只读。
 - 单一配送费搜索引用只作距离计价建议，不把已配置距离阶梯改为固定计价；已有固定模式可更新费用。
@@ -23,7 +35,7 @@
 
 ## merchant-takeout 配送目的地与动画
 
-- 住宅查询使用 `120300`（住宅区含小区/宿舍），办公仍为 `120200`；居民去重后全部保留，无总数上限，学生/办公/商圈默认启用数仍为 20/8/2。路线建议 100 个仅作耗时提示，不截断。
+- 住宅查询使用 `120300`（住宅区含小区/宿舍），办公仍为 `120200`；所有类 POI 全部保留，无总数上限。路线建议 100 个仅作耗时提示，不截断。配送地图移动端 420px、桌面 600px。
 - PlaceSearch 沿用每页 50 条、串行请求起始间隔至少 600ms；已知 count 按 `ceil(count/50)` 查询，未知 count 到短页/no_data 停止。按 POI id（缺失时按数据特征）去重，重复页停止并报告 API 截断；已知 count 未拿齐的提前结束也报告不完整，保留结果但禁止确认全量模型，不通过拆范围等方式绕过 API 硬限制。未知 count 的自然结束仅说明 API 已结束返回，不保证地理数据穷尽。
 - 目的地份额计算不按展示精度舍入，仅校正浮点尾差；地图和利润共用此分配，正权重、正客群份额不因目的地多而归零。每条正占比路线一个动画点和一个可替换 timer，首次立即启动，零占比无动画；重复等待时间为 `30000 - 27000 * sqrt(share/maxShare)` 毫秒，以相对权重连续区分 3–30 秒频率，尊重 reduced-motion。
 

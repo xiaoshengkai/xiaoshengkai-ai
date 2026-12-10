@@ -9,7 +9,8 @@ import {
   selectDemandDestinations,
   destinationSizeWeight,
   destinationDistanceWeight,
-  allocateAudienceDestinations,
+  allocateAudienceDestinations as allocateSubjects,
+  createDemandSubjects,
   deriveDistanceMix,
   demandCoverage,
   applyDestinationSizeSelection,
@@ -31,6 +32,13 @@ import {
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import { demandDestinationSchema } from "../merchant-takeout/lib/schema";
 import * as delivery from "../merchant-takeout/lib/delivery-demand";
+
+// Explicit fixture conversion: runtime never falls back to destination sizes.
+function allocateAudienceDestinations(audience: AudienceMix, destinations: DemandDestination[], center?: { lng: number; lat: number }) {
+  const subjects = createDemandSubjects(destinations).map((s, i) => ({ ...s, scale: { ...s.scale,
+    mode: destinations[i].sizeMode, value: destinations[i].exactSize, sizeClass: destinations[i].sizeClass } }));
+  return allocateSubjects(audience, destinations, center, subjects);
+}
 
 test("住宅查询使用住宅区细类，UI 显示总数、建议数量和 API 截断", () => {
   const source = readFileSync(new URL("../merchant-takeout/client/components/delivery-demand-panel.tsx", import.meta.url), "utf8");
@@ -231,7 +239,7 @@ test("dedupeDemandDestinations：同名去重 + 有规模优先", () => {
   const b = dest({ name: "阳光小区（西门）", amapId: "poi-1", sizeMode: "class", sizeClass: "large" });
   const result = dedupeDemandDestinations(CENTER, [a, b]);
   assert.equal(result.length, 1);
-  assert.equal(result[0].sizeMode, "class", "有规模输入的优先保留");
+  assert.equal(result[0].id, a.id, "旧规模不影响优先级");
 });
 
 test("dedupeDemandDestinations：无 id 时名称+50 米内去重", () => {
@@ -271,17 +279,17 @@ for (const residentCount of [200, 300]) test(`selectDemandDestinations：保留�
   }
   const result = selectDemandDestinations(CENTER, destinations);
   assert.equal(result.filter((d) => d.kind === "residents").length, residentCount);
-  assert.equal(result.filter((d) => d.kind === "students").length, DEMAND_KIND_LIMITS.students);
-  assert.equal(result.filter((d) => d.kind === "workers").length, 8);
-  assert.equal(result.filter((d) => d.kind === "shoppers").length, 2);
-  assert.equal(result.length, residentCount + 30);
+  assert.equal(result.filter((d) => d.kind === "students").length, 25);
+  assert.equal(result.filter((d) => d.kind === "workers").length, 25);
+  assert.equal(result.filter((d) => d.kind === "shoppers").length, 25);
+  assert.equal(result.length, residentCount + 75);
 });
 
-test("destinationSizeWeight：精确 > 大中小 > 默认", () => {
-  assert.equal(destinationSizeWeight(dest({ sizeMode: "exact", exactSize: 5000 })), 5000);
-  assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "large" })), SIZE_CLASS_WEIGHTS.large);
-  assert.equal(destinationSizeWeight(dest({ sizeMode: "class", sizeClass: "small" })), SIZE_CLASS_WEIGHTS.small);
-  assert.equal(destinationSizeWeight(dest({ sizeMode: "default" })), 3);
+test("destinationSizeWeight：主体相对权重不读取目的地规模", () => {
+  const subject = createDemandSubjects([dest()])[0];
+  assert.equal(destinationSizeWeight(subject), 3);
+  assert.equal(destinationSizeWeight({ ...subject, scale: { ...subject.scale, mode: "class", sizeClass: "large" } }), 6);
+  assert.equal(destinationSizeWeight({ ...subject, scale: { ...subject.scale, mode: "class", sizeClass: "small" } }), 1);
 });
 
 test("applyDestinationSizeSelection：精确选项写入 exact 模式", () => {
@@ -385,7 +393,7 @@ test("deriveDistanceMix：按目的地订单权重分配距离档", () => {
   assert.equal(mix.confirmed, false, "待用户确认");
 });
 
-test("deriveDistanceMix：other 客群回退已确认分布", () => {
+test("deriveDistanceMix：other 客群忽略已确认分布并统一基础档", () => {
   const d1 = dest({ name: "大学", kind: "students", routeDistanceKm: 1 });
   const allocs = allocateAudienceDestinations(AUDIENCE_WITH_OTHER, [d1]);
   const fallback: DeliveryDistanceMix = {
@@ -394,8 +402,8 @@ test("deriveDistanceMix：other 客群回退已确认分布", () => {
   const mix = deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, CENTER, fallback);
   const total = mix.within1Km + mix.within2Km + mix.within2_5Km + mix.from2_5To4Km + mix.beyond4Km;
   assert.equal(total, 100);
-  // other 15% 按回退分布分配：within2Km 应包含 15%×30% = 4.5（约 5）
-  assert.ok(mix.within2Km >= 4, `within2Km 应含 other 分配，实际 ${mix.within2Km}`);
+  assert.equal(mix.within2Km, 0);
+  assert.deepEqual(mix, deriveDistanceMix(AUDIENCE_WITH_OTHER, allocs, CENTER, undefined));
 });
 
 test("deriveDistanceMix：other 无确认分布时归基础档", () => {
@@ -411,7 +419,7 @@ test("deriveDistanceMix：路线失败目的地按直线×1.25入档", () => {
   const allocs = allocateAudienceDestinations(AUDIENCE, [d1, d2], CENTER);
   const mix = deriveDistanceMix(AUDIENCE, allocs, CENTER, undefined);
   assert.ok(mix.within2Km > 0, "约 1.8km 的直线估算应进入 1-2km 档");
-  assert.equal(mix.within2_5Km, 0);
+  assert.equal(mix.within2_5Km, 12, "缺少办公/商圈目的地的份额回退基础档");
 });
 
 test("extractRoutePath：按高德 Riding rides 路径提取 LngLat 和普通坐标点", () => {
@@ -475,7 +483,7 @@ test("currentDeliveryDistanceMix：仅消费绑定当前选址 demand 的 mix", 
   const mix: DeliveryDistanceMix = {
     within1Km: 0, within2Km: 0, within2_5Km: 0, from2_5To4Km: 100, beyond4Km: 0, confirmed: true,
   };
-  store.deliveryDemand = { locationId: "old", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: mix };
+  store.deliveryDemand = { modelVersion: 2, subjects: [], locationId: "old", radiusKm: 4, destinations: [], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: mix };
   assert.equal(currentDeliveryDistanceMix(store), undefined);
   store.deliveryDemand.locationId = "current";
   assert.equal(currentDeliveryDistanceMix(store), mix);
@@ -547,7 +555,7 @@ test("demandCoverage：高/中/低可信度", () => {
     dest({ name: "F", routeStatus: "ready", sizeMode: "class", sizeClass: "medium" }),
     dest({ name: "G", routeStatus: "ready", sizeMode: "class", sizeClass: "large" }),
   ];
-  assert.equal(demandCoverage(all).confidence, "high");
+  assert.equal(demandCoverage(all, createDemandSubjects(all)).scaleCoverage, 0);
 
   // 5 个中 4 个 ready（80%）+ 3 个有规模（60%）→ medium
   const medium = [
@@ -557,12 +565,12 @@ test("demandCoverage：高/中/低可信度", () => {
     dest({ name: "D", routeStatus: "ready", sizeMode: "default" }),
     dest({ name: "E", routeStatus: "failed", sizeMode: "default" }),
   ];
-  assert.equal(demandCoverage(medium).confidence, "medium");
+  assert.equal(demandCoverage(medium, createDemandSubjects(medium)).scaleCoverage, 0);
 
   // 只有 1 个且无规模 → low
   const low = [dest({ name: "A", routeStatus: "ready", sizeMode: "default" })];
-  assert.equal(demandCoverage(low).confidence, "low");
-  assert.equal(demandCoverage([]).confidence, "low");
+  assert.equal(demandCoverage(low, createDemandSubjects(low)).scaleCoverage, 0);
+  assert.equal(demandCoverage([]).scaleCoverage, 0);
 });
 
 // ── POI 分类过滤（排除中小学/培训/医院等） ──

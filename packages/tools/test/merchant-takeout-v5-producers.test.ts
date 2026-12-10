@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as delivery from "../merchant-takeout/lib/delivery-demand";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -82,24 +83,24 @@ test("exact size selection, input and clearing persist but confirmation requires
   let store = writeStore(createEmptyStore("规模草稿"));
   const location = createLocationDraft({ name: "地址", address: "", lng: 120, lat: 30 }, true, "l");
   store.locations = [location];
+  store.profile.audience = { students: 0, residents: 0, workers: 100, shoppers: 0, other: 0, confirmed: true };
   const destination = {
     id: "d", amapId: null, name: "园区", kind: "workers" as const, address: "",
     lng: 120, lat: 30, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null,
     routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeStatus: null,
     routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null, childPois: null,
   };
-  store.deliveryDemand = { locationId: "l", radiusKm: 3, destinations: [destination], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: { ...mix, confirmed: false } };
-  store.deliveryDemand.destinations[0] = patchDemandDestination(destination, applyDestinationSizeSelection(destination, "exact"));
+  store.deliveryDemand = { modelVersion: 2, subjects: [{ id: "s", name: "园区", kind: "workers", destinationIds: ["d"], representativeDestinationId: "d", scale: { mode: "exact", value: null, sizeClass: null, unit: "people", basis: "estimated" } }], locationId: "l", radiusKm: 3, destinations: [destination], basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: { ...mix, confirmed: false } };
   store = await persist(store);
   assert.throws(() => applyDeliveryAnalysis(store, "l", 3, store.deliveryDemand!.destinations, mix), /规模/);
   const summary = { reused: 0, succeeded: 1, failed: 0, estimated: 0, pending: 0 };
-  assert.equal(routeAnalysisPhase(summary, false, store.deliveryDemand!.destinations).confirmable, false);
-  store.deliveryDemand!.destinations[0] = patchDemandDestination(store.deliveryDemand!.destinations[0], { exactSize: 100 });
+  assert.equal(routeAnalysisPhase(summary, false, store.deliveryDemand!.destinations, store.deliveryDemand!.subjects).confirmable, false);
+  store.deliveryDemand!.subjects[0].scale.value = 100;
   store = await persist(store);
   assert.doesNotThrow(() => applyDeliveryAnalysis(store, "l", 3, store.deliveryDemand!.destinations, mix));
-  assert.equal(routeAnalysisPhase(summary, false, store.deliveryDemand!.destinations).confirmable, true);
+  assert.equal(routeAnalysisPhase(summary, false, store.deliveryDemand!.destinations, store.deliveryDemand!.subjects).confirmable, true);
   for (const exactSize of [0, null]) {
-    store.deliveryDemand!.destinations[0] = patchDemandDestination(store.deliveryDemand!.destinations[0], { exactSize });
+    store.deliveryDemand!.subjects[0].scale.value = exactSize;
     store = await persist(store);
     assert.throws(() => applyDeliveryAnalysis(store, "l", 3, store.deliveryDemand!.destinations, mix), /规模/);
   }
@@ -129,6 +130,7 @@ test("delivery confirmation and ready/failed route producers merge into v5", () 
   const store = createEmptyStore("配送生产者");
   const location = createLocationDraft({ name: "地址", address: "路 1 号", lng: 120, lat: 30 }, true, "location-1");
   store.locations = [location];
+  store.profile.audience = { students: 0, residents: 0, workers: 100, shoppers: 0, other: 0, confirmed: true };
   const base = {
     id: "destination-1", amapId: null, name: "园区", kind: "workers" as const, address: "路 2 号",
     lng: 120.01, lat: 30.01, enabled: true, sizeMode: "default" as const, exactSize: null, sizeClass: null,
@@ -139,10 +141,11 @@ test("delivery confirmation and ready/failed route producers merge into v5", () 
   const ready = patchDemandDestination(base, finalizeRouteResult(location, base, { distance: 2, duration: 10, path }, 1));
   const failedBase = { ...base, id: "destination-2", lng: 120.02 };
   const failed = patchDemandDestination(failedBase, finalizeRouteResult(location, failedBase, { distance: 0, duration: 0, path: [] }, 1));
-  const next = applyDeliveryAnalysis(store, location.id, 3, [ready, failed], mix, 1);
+  const { createDemandSubjects } = delivery;
+  const next = applyDeliveryAnalysis(store, location.id, 3, [ready, failed], mix, 1, createDemandSubjects([ready, failed]));
 
   assert.doesNotThrow(() => merchantStoreV5Schema.parse(next));
-  assert.equal(next.deliveryDemand?.distanceMix, mix);
+  assert.equal(next.deliveryDemand?.distanceMix.confirmed, true);
 });
 
 test("fixed search result and Shaoxing distance template stay pure v5", () => {

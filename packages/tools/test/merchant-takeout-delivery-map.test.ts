@@ -6,7 +6,7 @@ import DeliveryMap from "../merchant-takeout/client/components/delivery-map";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import * as deliveryMap from "../merchant-takeout/lib/delivery-map";
 import type { DemandDestination } from "../merchant-takeout/lib/types";
-import { allocateAudienceDestinations, type DestinationAllocation } from "../merchant-takeout/lib/delivery-demand";
+import { allocateAudienceDestinations, createDemandSubjects, type DestinationAllocation } from "../merchant-takeout/lib/delivery-demand";
 import {
   buildDeliveryMapRoutes,
   buildMapSignature,
@@ -17,11 +17,25 @@ import {
 
 const origin = { lng: 120.5, lat: 30 };
 
+test("目的地点按总订单占比放大，低占比仍可见且异常值安全", () => {
+  const size = deliveryMap.deliveryMarkerSize;
+  assert.equal(typeof size, "function");
+  assert.equal(size(0), 12);
+  assert.ok(size(0.3) > size(0.03));
+  assert.ok(size(0.03) > size(0.003));
+  assert.ok(size(0.3) >= 30);
+  assert.equal(size(1), 44);
+  assert.equal(size(NaN), 12);
+  assert.equal(size(-1), 12);
+});
+
 test("真实组件容器明确百分比尺寸，重试先切 loading 再挂载", () => {
   const store = createEmptyStore("地图");
   store.locations = [{ id: "loc", name: "店铺", selected: true, ...origin }] as typeof store.locations;
   store.profile.audience = { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true };
   store.deliveryDemand = { locationId: "loc", destinations: [allocation({}).destination] } as typeof store.deliveryDemand;
+  store.deliveryDemand!.subjects = createDemandSubjects(store.deliveryDemand!.destinations);
+  store.deliveryDemand!.modelVersion = 2;
   const internals = (React as any).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
   const previous = internals.H;
   internals.H = {
@@ -310,7 +324,7 @@ test("300 居民经真实分配到地图仍全有动画，四种颜色均不丢�
     ...Array.from({ length: 300 }, (_, i) => allocation({ id: `r-${i}`, kind: "residents" }).destination),
     ...(["students", "workers", "shoppers"] as const).map((kind) => allocation({ id: kind, kind }).destination),
   ];
-  const routes = buildDeliveryMapRoutes(origin, allocateAudienceDestinations({ students: 58, residents: 30, workers: 8, shoppers: 4, other: 0, confirmed: true }, destinations, origin));
+  const routes = buildDeliveryMapRoutes(origin, allocateAudienceDestinations({ students: 58, residents: 30, workers: 8, shoppers: 4, other: 0, confirmed: true }, destinations, origin, createDemandSubjects(destinations)));
   assert.equal(routes.length, 303);
   assert.ok(routes.every((route) => route.share > 0));
   assert.ok(deliveryAnimationCounts(routes).every((count) => count === 1));

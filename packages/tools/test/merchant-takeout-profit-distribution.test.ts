@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createDemandSubjects } from "../merchant-takeout/lib/delivery-demand";
 import assert from "node:assert/strict";
 import { createEmptyStore } from "../merchant-takeout/lib/defaults";
 import type { DemandDestination, MerchantStore } from "../merchant-takeout/lib/types";
@@ -91,6 +92,9 @@ test("calculateProfitDistribution：P10≤P50≤P90，权重合计≈1", () => {
     ],
     preferencesConfirmed: false,
   };
+  s.deliveryDemand!.modelVersion = 2;
+  s.deliveryDemand!.distanceMix = { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true };
+  s.deliveryDemand!.subjects = createDemandSubjects(s.deliveryDemand!.destinations);
   const r = calculateProfitDistribution(s);
   assert.ok(r, "应返回分布结果");
   assert.ok(r.deliveryFee.p10 <= r.deliveryFee.p50, `配送费 P10≤P50：${r.deliveryFee.p10} vs ${r.deliveryFee.p50}`);
@@ -112,6 +116,9 @@ test("calculateProfitDistribution：近目的地配送费低于远目的地", ()
     ],
     preferencesConfirmed: false,
   };
+  s.deliveryDemand!.modelVersion = 2;
+  s.deliveryDemand!.distanceMix = { confirmed: true } as never;
+  s.deliveryDemand!.subjects = createDemandSubjects(s.deliveryDemand!.destinations);
   const near = calculateProfitDistribution(s)!;
   assert.ok(near, "近距离分布");
 
@@ -121,6 +128,7 @@ test("calculateProfitDistribution：近目的地配送费低于远目的地", ()
       dest({ name: "远大学", kind: "students", routeDistanceKm: 4.5, sizeMode: "exact", exactSize: 10000 }),
     ],
   };
+  s.deliveryDemand!.subjects = createDemandSubjects(s.deliveryDemand!.destinations);
   const far = calculateProfitDistribution(s)!;
   assert.ok(far, "远距离分布");
 
@@ -170,6 +178,9 @@ test("calculateProfitDistribution：客群购物篮偏好影响利润", () => {
       residents: { b2: 1.0 }, // 居民全部买主力
     },
   };
+  s.deliveryDemand!.modelVersion = 2;
+  s.deliveryDemand!.distanceMix = { confirmed: true } as never;
+  s.deliveryDemand!.subjects = createDemandSubjects(s.deliveryDemand!.destinations);
   const withPref = calculateProfitDistribution(s)!;
 
   s.deliveryDemand = {
@@ -210,4 +221,11 @@ test("calculateProfitDistribution：不完整数据返回 null", () => {
   const s2 = makeStore();
   s2.profile = { ...s2.profile, audience: { ...s2.profile.audience!, confirmed: false } };
   assert.equal(calculateProfitDistribution(s2), null, "客群未确认");
+});
+
+test("unconfirmed subject model cannot feed financial route allocation", () => {
+  const store = makeStore();
+  store.deliveryDemand = { modelVersion: 2, locationId: "l1", destinations: [dest({ routeDistanceKm: 7 })], subjects: [], distanceMix: { confirmed: false } } as never;
+  store.deliveryDemand!.subjects = createDemandSubjects(store.deliveryDemand!.destinations);
+  assert.equal(calculateProfitDistribution(store), null);
 });

@@ -415,7 +415,7 @@ function ReadyPrintableReport({ store }: { store: MerchantStore }) {
         const dist = calculateProfitDistribution(store);
         if (!dist) return null;
         const demand = currentDeliveryDemand(store);
-        const coverage = demand ? demandCoverage(demand.destinations) : null;
+        const coverage = demand ? demandCoverage(demand.destinations, demand.subjects) : null;
         return (
           <section className="mb-5 print-avoid-break">
             <h2 className="text-base font-black text-black border-b-2 border-gray-300 pb-1 mb-2">9. 配送客群与利润分布</h2>
@@ -424,7 +424,7 @@ function ReadyPrintableReport({ store }: { store: MerchantStore }) {
                 目的地 {demand?.destinations.filter((d) => d.enabled).length ?? 0} 个 ·
                 路线覆盖 {Math.round(coverage.routeCoverage * 100)}% ·
                 规模覆盖 {Math.round(coverage.scaleCoverage * 100)}% ·
-                可信度 {coverage.confidence === "high" ? "高" : coverage.confidence === "medium" ? "中" : "低"}
+                {coverage.warnings.length ? "资料不足，见覆盖提示" : "资料已填写（非统计置信度）"}
               </div>
             )}
             <table className="w-full border-collapse text-sm">

@@ -50,6 +50,8 @@ function makeDeliveryStore() {
     },
   }];
   store.deliveryDemand = {
+    modelVersion: 2,
+    subjects: [{ id: "s1", name: "小区", kind: "residents", destinationIds: ["d1"], representativeDestinationId: "d1", scale: { mode: "class", sizeClass: "medium", value: null, unit: "households", basis: "estimated" } }],
     locationId: "l1", radiusKm: 3,
     destinations: [{
       id: "d1", amapId: null, name: "小区", kind: "residents", address: "路2号",

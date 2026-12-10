@@ -44,6 +44,8 @@ function storeWithRelations(): any {
       stackOrder: ["activity-1"],
     },
     deliveryDemand: {
+      modelVersion: 2,
+      subjects: [{ id: "s1", name: "园区", kind: "workers", destinationIds: ["destination-1"], representativeDestinationId: "destination-1", scale: { mode: "class", sizeClass: "medium", value: null, unit: "people", basis: "estimated" } }],
       locationId: "location-1", radiusKm: 3,
       destinations: [{
         id: "destination-1", amapId: "amap-1", name: "园区", kind: "workers", address: "路 2 号",

@@ -115,6 +115,8 @@ test("PUT 校验并保存 v5 deliveryDemand 与 sceneProgress", async () => {
   const url = `http://localhost/api/tools/merchant-takeout?id=${store.id}`;
   const optional = {
     deliveryDemand: {
+      modelVersion: 2,
+      subjects: [{ id: "s1", name: "小区", kind: "residents", destinationIds: ["d1"], representativeDestinationId: "d1", scale: { mode: "class", sizeClass: "medium", value: null, unit: "households", basis: "estimated" } }],
       locationId: "loc-1", radiusKm: 4, preferencesConfirmed: false,
       destinations: [{
         id: "d1", amapId: null, name: "小区", kind: "residents", address: "地址", lng: 120, lat: 30,
@@ -126,7 +128,7 @@ test("PUT 校验并保存 v5 deliveryDemand 与 sceneProgress", async () => {
       }],
       basketPreferences: { residents: { [basketId]: 1 } },
       analyzedAt: null,
-      distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },
+      distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: false },
     },
     sceneProgress: {
       version: 1, cat: { name: "咪咪", affinity: 10, lastFedAt: null },
@@ -212,8 +214,9 @@ test("PUT 保存客户端已清理购物篮偏好的完整店铺", async () => {
   }];
   store.baskets = [{ id: "remove", name: "待删", items: [], orderShare: 100 }];
   store.deliveryDemand = {
+    modelVersion: 2, subjects: [],
     locationId: "loc-1", radiusKm: 4, destinations: [], preferencesConfirmed: true, analyzedAt: null,
-    distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: true },
+    distanceMix: { within1Km: 20, within2Km: 20, within2_5Km: 20, from2_5To4Km: 20, beyond4Km: 20, confirmed: false },
     basketPreferences: Object.fromEntries(
       ["students", "residents", "workers", "shoppers", "other"].map((bucket) => [bucket, { remove: 1 }]),
     ),

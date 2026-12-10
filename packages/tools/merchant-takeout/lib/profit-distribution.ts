@@ -129,6 +129,7 @@ function timeBands(rules: MerchantStore["platformRules"]): Array<{ fee: number; 
  * 不可算时返回 null。
  */
 export function calculateProfitDistribution(store: MerchantStore): ProfitDistribution | null {
+  if (store.deliveryDemand?.modelVersion === 2 && !store.deliveryDemand.distanceMix.confirmed) return null;
   const location = store.locations.find((l) => l.selected);
   if (!location) return null;
   const audience = store.profile.audience;
@@ -142,7 +143,7 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
   const demand = currentDeliveryDemand(store);
   const destinations = demand?.destinations ?? [];
   const center = { lng: location.lng, lat: location.lat };
-  const allocations = allocateAudienceDestinations(audience, destinations, center);
+  const allocations = allocateAudienceDestinations(audience, destinations, center, demand?.subjects);
 
   // 时段档
   const bands = timeBands(store.platformRules);

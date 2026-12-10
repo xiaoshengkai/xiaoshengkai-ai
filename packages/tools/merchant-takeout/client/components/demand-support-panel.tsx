@@ -4,25 +4,31 @@ import type { MerchantStore } from "../../lib/types";
 import { buildDemandSupport, currentDeliveryDemand } from "../../lib/delivery-demand";
 import { buildPhases, calculateSimulation } from "../../lib/calculate";
 
+const labels:Record<string,string>={students:'大学生',residents:'居民',workers:'上班族',shoppers:'商圈客流',other:'其他'};
+const colors:Record<string,string>={students:'#2563eb',residents:'#16a34a',workers:'#ea580c',shoppers:'#9333ea',other:'#64748b'};
 export default function DemandSupportPanel({ store }: { store: MerchantStore }) {
   const demand = currentDeliveryDemand(store);
   const location = store.locations.find(l => l.selected);
   const audience = store.profile.audience;
-  if (!demand || !location || !audience?.confirmed || !store.sales.length) return <section className="brutal p-3 text-xs"><h3 className="font-bold">需求支撑</h3>资料不足，无法判断：需要选址、主体、已确认客群和月订单。</section>;
-  const months = calculateSimulation(store, buildPhases(store)).months;
-  return <section className="brutal p-3 space-y-3 text-xs">
-    <h3 className="font-bold">需求支撑（只拆解现有订单，不调整销量）</h3>
-    {!demand.distanceMix.confirmed && <p className="text-orange">主体模型待重新推导确认，以下仅为草稿需求拆解。</p>}
-    {months.map((month, index) => {
-      const support = buildDemandSupport(audience, demand.destinations, demand.subjects, location, month.result.totalOrders);
-      return <details key={index} open={index === 0} className="border-2 border-border p-2">
-        <summary>第 {index + 1} 月 · {month.result.totalOrders.toFixed(0)} 单</summary>
-        {support.audiences.map(a => <p key={a.kind}>{a.kind}：{a.orders.toFixed(0)} 单
-          {a.ordersPerUnit !== null ? ` · 所需订单强度 ${a.ordersPerUnit.toFixed(2)} 单/${a.unit === "households" ? "户" : "人"}/月（非渗透率）` : " · 缺少完整同单位数值规模，无法判断订单强度"}</p>)}
-        <p>最大主体集中度：{support.concentration === null ? "无法判断" : `${(support.concentration * 100).toFixed(1)}%`} · 4km 以外份额：{support.farShare === null ? "资料不足，无法判断" : `${(support.farShare * 100).toFixed(1)}%`}</p>
-        {support.subjects.slice(0, 5).map(r => <p key={r.subject.id}>{r.subject.name}：{r.orders.toFixed(0)} 单（{(r.share * 100).toFixed(1)}%）</p>)}
-        {support.warnings.map(w => <p key={w} className="text-orange">{w}</p>)}
-      </details>;
-    })}
-  </section>;
+  const ready=!!demand&&!!location&&!!audience?.confirmed&&!!store.sales.length;
+  const months=ready?calculateSimulation(store,buildPhases(store)).months:[];
+  return <details className="brutal bg-card p-4 text-xs">
+    <summary className="cursor-pointer font-bold text-sm">需求支撑明细 <span className="font-normal text-muted-foreground ml-2">仅拆解现有订单，不调整销量 · 点击展开</span></summary>
+    {!ready?<p className="mt-3 text-muted-foreground">需要选址、主体、已确认客群和月订单后才能查看。</p>:<div className="mt-4 space-y-3">
+      {!demand!.distanceMix.confirmed&&<p className="rounded bg-orange-soft p-2 text-orange">主体模型待重新确认，以下为草稿订单拆解。</p>}
+      {months.map((month,index)=>{
+        const support=buildDemandSupport(audience!,demand!.destinations,demand!.subjects,location!,month.result.totalOrders);
+        return <details key={index} className="border border-border p-3" open={index===0}>
+          <summary className="cursor-pointer font-bold">第 {index+1} 月 <span className="ml-2 font-mono text-primary">{Math.round(month.result.totalOrders).toLocaleString('zh-CN')} 单</span></summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div><p className="text-muted-foreground">最大主体集中度</p><p className="text-lg font-bold tabular-nums">{support.concentration===null?'未知':`${(support.concentration*100).toFixed(1)}%`}</p></div>
+            <div><p className="text-muted-foreground">4km 外订单份额</p><p className="text-lg font-bold tabular-nums">{support.farShare===null?'未知':`${(support.farShare*100).toFixed(1)}%`}</p></div>
+            <div><p className="text-muted-foreground">资料提醒</p><p className="text-lg font-bold tabular-nums text-orange">{support.warnings.length} 项</p></div>
+          </div>
+          <div className="mt-4 space-y-2">{support.audiences.filter(a=>a.orders>0).map(a=><div key={a.kind} className="grid grid-cols-[64px_1fr_72px] items-center gap-2"><span>{labels[a.kind]}</span><div className="h-2 overflow-hidden rounded bg-muted"><div className="h-full rounded" style={{width:`${month.result.totalOrders?a.orders/month.result.totalOrders*100:0}%`,background:colors[a.kind]}}/></div><span className="text-right font-mono">{Math.round(a.orders).toLocaleString('zh-CN')} 单</span></div>)}</div>
+          <details className="mt-4"><summary className="cursor-pointer text-muted-foreground">主体贡献、订单强度与资料缺口</summary><div className="mt-2 space-y-2">{support.subjects.slice(0,5).map(r=><div key={r.subject.id} className="flex justify-between gap-3 border-b border-border py-1"><span className="min-w-0 break-words">{r.subject.name}</span><span className="shrink-0 font-mono">{Math.round(r.orders)} 单 · {(r.share*100).toFixed(1)}%</span></div>)}{support.audiences.filter(a=>a.ordersPerUnit!==null).map(a=><p key={a.kind}>{labels[a.kind]}：{a.ordersPerUnit!.toFixed(2)} 单/{a.unit==='households'?'户':'人'}/月（所需强度，非渗透率）</p>)}<p className="text-muted-foreground">数值规模不完整的客群不计算订单强度，不等于没有需求。</p>{support.warnings.map(w=><p key={w} className="text-orange">· {w}</p>)}</div></details>
+        </details>;
+      })}
+    </div>}
+  </details>;
 }

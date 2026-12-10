@@ -186,6 +186,7 @@ export default function AnnualForecastPanel({
         </div>
       )}
 
+      {!forecast && store.annualForecast && <section className="space-y-3"><h3 className="text-sm font-bold">已采用的年度流量趋势{isForecastStale(store)&&<span className="ml-2 text-orange text-xs">依据已变化，待重新测算</span>}</h3><AnnualForecastChart months={store.annualForecast.months}/></section>}
       {forecast && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -200,7 +201,13 @@ export default function AnnualForecastPanel({
             const base={...store,annualForecast:{...forecast,appliedAt:0,score:forecast.score??null,suggestions:forecast.suggestions??null}};
             const scenarioStore=buildScenarioStore(base,scenario);
             const sim=calculateSimulation(scenarioStore,buildPhases(scenarioStore));
-            return <div key={scenario} className="brutal p-3 space-y-1"><strong>{['保守','基准','较好'][i]}经营情景</strong><p>全年总单 {sim.months.reduce((n,m)=>n+m.result.totalOrders,0).toFixed(0)}</p><p>全年税后利润 ¥{sim.months.reduce((n,m)=>n+m.result.netProfit,0).toFixed(0)}</p><p>现金最低点 ¥{sim.minCash.toFixed(0)}</p><p>回本：{sim.cashRecoveryMonths ? `${sim.cashRecoveryMonths}个月`:'首年未回收'}</p></div>;
+            const profit=sim.months.reduce((n,m)=>n+m.result.netProfit,0);
+            return <div key={scenario} className={`min-w-0 rounded-xl border p-4 sm:p-5 space-y-4 ${scenario==='baseline'?'border-primary bg-primary/5 ring-1 ring-primary/20':'border-border bg-card'}`}>
+              <div className="flex justify-between items-center gap-2"><strong className="text-sm">{['保守','基准','较好'][i]}情景</strong>{scenario==='baseline'&&<span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">主要参考</span>}</div>
+              <div><p className="text-[11px] text-muted-foreground mb-1">全年税后利润</p><p className={`text-2xl sm:text-3xl font-bold tracking-tight tabular-nums break-words ${profit<0?'text-orange':'text-foreground'}`}>¥{Math.round(profit).toLocaleString('zh-CN')}</p></div>
+              <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3"><span className="text-muted-foreground">现金回本</span><strong className="text-base">{sim.cashRecoveryMonths ? `${sim.cashRecoveryMonths}个月`:'首年未回收'}</strong></div>
+              <dl className="space-y-1.5 text-muted-foreground"><div className="flex justify-between gap-2"><dt>全年订单</dt><dd className="tabular-nums text-foreground">{Math.round(sim.months.reduce((n,m)=>n+m.result.totalOrders,0)).toLocaleString('zh-CN')} 单</dd></div><div className="flex justify-between gap-2"><dt>现金最低点</dt><dd className={`tabular-nums ${sim.minCash<0?'text-orange':'text-foreground'}`}>¥{Math.round(sim.minCash).toLocaleString('zh-CN')}</dd></div></dl>
+            </div>;
           })}</div>
           <details className="text-xs"><summary>查看计算依据与缺失数据</summary>{[...forecast.basis,...forecast.missing,...forecast.assumptions].map((x,i)=><p key={i}>{x}</p>)}</details>
 

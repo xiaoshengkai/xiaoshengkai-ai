@@ -234,6 +234,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 开店前采样与证据情景
 
+`audience-assumptions.ts` 是无循环依赖的参数 schema 与默认情景；`audience-potential.ts` 按人数/户数转换、目标年龄、频次、可服务率与路线距离生成相对需求、同校区去重、主体贡献和独立敏感性边界；`profile.audiencePotential` 可选存储用户参数。`audience.ts` 对主体模型委托潜力引擎，旧POI降级保留；前端预览参数和依据，明确采用后才改客群。
+
 `lib/subject-evidence.ts` 定义主体规模证据与逐字正文/数字校验；`server/subject-evidence.ts` 从当前存储的选址/主体身份构造查询，复用 search-service 搜索/抓取，再由宿主注入模型提取候选。只返回候选不写规模；`subject-evidence-results.tsx` 核对后保存到 `subjects[].evidence`，只有同单位的入住户数/在校生/员工数允许明确采用规模，规划户数与年轻人口单独留为资料。主体管理分页20条、代表点真实骑行距离常驻，成员POI按需展开；黄金选址地址/成本分区折叠，高级POI表折叠分页；确认按钮常驻且重复点击不重写，保存提示消费宿主自动保存状态。
 
 `lib/competitor-sample.ts` 定义 strict 截图草稿（未知数值 null、月售原文/单位/下限、商品价原文、冲突）；`server/competitor-sample.ts` 接收同店 1–6 张截图（单张 8MB、合计24MB，sharp 解码及像素限制），复用 shared 视觉模型生成草稿，来源图存媒体库。`client/components/competitor-import.tsx` 对照图片编辑、显式新增/更新竞店及确认，识别本身不写店铺；采样的 observed/confirmed、平台/日期/token 随竞店存储，旧 v5 可选字段兼容。ai-chat 新增薄 API 委托 `competitor-sample`。

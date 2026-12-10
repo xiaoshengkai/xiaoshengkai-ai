@@ -9,6 +9,7 @@
  */
 import type { StoreLocation, AudienceMix, AudienceBucket, DeliveryDemandModel } from "./types";
 import { activeDemandSubjects, effectiveDistanceKm, destinationDistanceWeight, SIZE_CLASS_WEIGHTS } from "./delivery-demand";
+import { audiencePotential, type AudiencePotentialAssumptions } from './audience-potential';
 
 export type { AudienceBucket };
 
@@ -74,20 +75,15 @@ export interface AudienceInference {
  * 2. 不由校园名称推断人口下限，不因品类固定提高学生占比。
  * 3. 归一化到 100。无任何信号返回全 0（低可信）。
  */
-export function inferAudienceMix(location: StoreLocation | undefined, category = "", demand?: DeliveryDemandModel): AudienceInference {
+export function inferAudienceMix(location: StoreLocation | undefined, category = "", demand?: DeliveryDemandModel, assumptions?:AudiencePotentialAssumptions): AudienceInference {
   const basis: string[] = [];
   if (location && demand?.locationId === location.id) {
-    const counts = emptyMix();
-    const rows = activeDemandSubjects(demand.destinations, demand.subjects);
-    for (const { subject, destination } of rows) {
-      // 不跨户/人数直接比较；只有相对档位参与跨客群信号，数值规模不冒充同单位人口。
-      const weight = subject.scale.mode === "class" && subject.scale.sizeClass ? SIZE_CLASS_WEIGHTS[subject.scale.sizeClass] : 3;
-      counts[subject.kind] += weight * destinationDistanceWeight(effectiveDistanceKm(location, destination));
-    }
-    basis.push(`使用 ${demand.radiusKm}km 范围内 ${rows.length} 个启用归组主体，按相对档位和距离加权；不是人口或真实订单比例`);
-    basis.push(`${rows.filter(r => r.subject.scale.mode !== 'class').length} 个主体使用默认相对中档；户与人数不跨单位相加`);
+    const result=audiencePotential(location,demand,assumptions);
+    basis.push(`使用 ${demand.radiusKm}km 范围内 ${result.rows.length} 个有效主体，人数×目标年龄比例×品类频次×可服务比例×距离衰减；不是人口调查或实测销量`);
+    basis.push(`${result.rows.filter(r=>!r.known).length} 个主体规模未知，使用可编辑类型假设，不写回真实规模；商圈/其他需人工校正`);
+    basis.push(...result.warnings);
     if (!demand.poiSearch?.complete) basis.push("POI 非全量或完整性未知，未对缺失数据外推");
-    return { audience: { ...normalizeMix(counts), confirmed: false }, basis, confidence: "low" };
+    return { audience: { ...normalizeMix(result.scores), confirmed: false }, basis, confidence: "low" };
   }
   const names = location?.poi ?? [];
   const ps = location?.poiStats;

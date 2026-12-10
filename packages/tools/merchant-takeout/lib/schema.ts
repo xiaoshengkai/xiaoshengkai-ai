@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { competitorSampleSchema } from "./competitor-sample";
 import { subjectEvidenceSchema } from "./subject-evidence";
+import { audiencePotentialSchema } from "./audience-assumptions";
 
 const finite = z.number().finite();
 const nonnegative = finite.nonnegative();
@@ -229,6 +230,7 @@ export const merchantStoreV5Schema = z.strictObject({
       .refine(a => !a.incrementalCostLow || !a.incrementalCostBase || !a.incrementalCostHigh || (a.incrementalCostLow <= a.incrementalCostBase && a.incrementalCostBase <= a.incrementalCostHigh), { message: "增量获客成本区间必须递增" }).optional(),
     openMonth: z.union([month, z.literal("")]),
     audience: audienceSchema,
+    audiencePotential: audiencePotentialSchema.optional(),
     businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"]))
       .refine((hours) => new Set(hours).size === hours.length, { message: "营业时段不能重复" }),
   }),

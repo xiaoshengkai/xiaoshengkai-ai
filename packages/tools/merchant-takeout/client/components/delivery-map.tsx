@@ -91,11 +91,14 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
           const storeMarker = new AMap.Marker({
             position: [location.lng, location.lat],
             title: `我的店铺：${store.profile.name}`,
-            content: '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;transform:translate(-50%,-100%);padding:7px 10px;background:#f97316;color:white;border:3px solid #1c1917;border-radius:10px 10px 10px 0;box-shadow:3px 3px 0 #1c1917;font-size:13px;font-weight:800"><span style="font-size:20px">⌂</span>我的店铺</div>',
-            offset: new AMap.Pixel(0, 0),
+            content: '<div aria-label="我的店铺" style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#f97316;border:2px solid white;box-sizing:border-box;display:grid;place-items:center"><span style="transform:rotate(45deg);color:white;font-size:18px;line-height:1">⌂</span></div>',
+            offset: new AMap.Pixel(-13, -26),
             zIndex: 10000,
           });
           storeMarker.setMap(map);
+          const storeInfo=new AMap.InfoWindow({content:document.createTextNode(`我的店铺：${store.profile.name}`),offset:new AMap.Pixel(0,-26)});
+          listen(storeMarker,'click',()=>storeInfo.open(map,[location.lng,location.lat]));
+          listen(storeMarker,'mouseover',()=>storeInfo.open(map,[location.lng,location.lat]));
           overlays.push(storeMarker);
 
           for (const route of routes) {

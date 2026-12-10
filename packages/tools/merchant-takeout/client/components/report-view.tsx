@@ -142,7 +142,7 @@ function AnnualPLCard({ pl }: { pl: AnnualPLSummary }) {
       )}
 
       {/* 固定成本明细 */}
-      <details className="brutal bg-muted/20 p-2">
+      <details open className="brutal bg-muted/20 p-2">
         <summary className="cursor-pointer text-[11px] font-bold text-muted-foreground">月固定成本明细</summary>
         <div className="mt-1.5">
           <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs font-mono text-muted-foreground">

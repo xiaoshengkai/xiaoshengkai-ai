@@ -3,7 +3,6 @@
 import { Plus, Trash2, Flame } from "lucide-react";
 import type { Competitor, CompetitorHotProduct } from "../../lib/types";
 import NumberField from "./number-field";
-import CompetitorImport from "./competitor-import";
 import { BASE } from "../../../client/base";
 
 const uid = () =>
@@ -80,16 +79,17 @@ function TextInput({
 
 interface CompetitorEditorProps {
   storeId?: string;
+  single?: boolean;
   competitors: Competitor[];
   onChange: (competitors: Competitor[]) => void;
 }
 
-export default function CompetitorEditor({ competitors, onChange, storeId }: CompetitorEditorProps) {
+export default function CompetitorEditor({ competitors, onChange, single = false }: CompetitorEditorProps) {
   const patch = (id: string, p: Partial<Competitor>) =>
     onChange(competitors.map((x) => {
       if (x.id !== id) return x;
       const next = { ...x, ...p };
-      if (x.sample) next.sample = { ...x.sample, confirmed: { ...x.sample.confirmed,
+      if (x.sample && !p.sample) next.sample = { ...x.sample, confirmed: { ...x.sample.confirmed,
         ...Object.fromEntries(Object.entries(p).filter(([k]) => ['name','category','distance','monthlyOrders','avgTicket','rating','activities','hours','note'].includes(k))),
         ...(p.hotProducts ? {hotProducts:p.hotProducts.map(h=>({name:h.name,actualPrice:h.actualPrice||null,monthlySales:h.monthlySales||null,priceText:x.sample!.confirmed.hotProducts.find(o=>o.name===h.name)?.priceText??'',salesText:x.sample!.confirmed.hotProducts.find(o=>o.name===h.name)?.salesText??'',note:h.note}))}:{}) } };
       return next;
@@ -111,7 +111,6 @@ export default function CompetitorEditor({ competitors, onChange, storeId }: Com
 
   return (
     <div className="space-y-2">
-      {storeId && <CompetitorImport storeId={storeId} competitors={competitors} onChange={onChange} />}
       {competitors.length === 0 ? (
         <div className="brutal bg-card p-3 text-xs text-muted-foreground">
           还没有结构化竞店。点击「添加竞店」录入月售、客单价、评分等指标。
@@ -120,7 +119,9 @@ export default function CompetitorEditor({ competitors, onChange, storeId }: Com
         <ul className="space-y-2">
           {competitors.map((c) => (
             <li key={c.id} className="brutal bg-card p-2.5 space-y-2">
-              {c.sample && <details className="text-xs text-muted-foreground"><summary>采样依据：{c.sample.platform} · {c.sample.sampledAt} · {c.sample.confirmed.orderText || '月售原文未提供'} · {c.sample.confirmed.orderKind === 'lower-bound' ? '下限' : c.sample.confirmed.orderKind === 'exact' ? '展示值':'未知口径'}</summary><p>修改月售数值不改变原始截图和月售单位。如需修正单位或下限性质，请再次截图导入并选择更新此竞店。</p><div className="flex gap-2">{c.sample.images.map(t=><a key={t} href={`${BASE}/m/${t}`} target="_blank" rel="noreferrer">查看来源截图</a>)}</div></details>}
+              {c.sample && <details className="text-xs text-muted-foreground"><summary>采样依据：{c.sample.platform} · {c.sample.sampledAt} · {c.sample.confirmed.orderText || '月售原文未提供'} · {c.sample.confirmed.orderKind === 'lower-bound' ? '下限' : c.sample.confirmed.orderKind === 'exact' ? '展示值':'未知口径'}</summary><p>原始截图与识别记录保留；请依据截图核对单位与下限性质，不能把“900+”改成精确展示值。</p><div className="flex gap-2">{c.sample.images.map(t=><a key={t} href={`${BASE}/m/${t}`} target="_blank" rel="noreferrer">查看来源截图</a>)}</div>
+                <div className="mt-2 grid grid-cols-2 gap-2"><label>月售性质<select className="w-full border-2 border-border bg-white p-2 text-black" value={c.sample.confirmed.orderKind} onChange={e => patch(c.id, { sample: { ...c.sample!, confirmed: { ...c.sample!.confirmed, orderKind: e.target.value as typeof c.sample.confirmed.orderKind } } })}><option value="unknown">未知</option><option value="exact">精确展示值</option><option value="lower-bound">下限（+）</option></select></label><label>月售单位<select className="w-full border-2 border-border bg-white p-2 text-black" value={c.sample.confirmed.orderUnit} onChange={e => patch(c.id, { sample: { ...c.sample!, confirmed: { ...c.sample!.confirmed, orderUnit: e.target.value as typeof c.sample.confirmed.orderUnit } } })}><option value="unknown">未知</option><option value="orders">订单</option><option value="items">商品件数</option></select></label></div>
+              </details>}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -130,9 +131,9 @@ export default function CompetitorEditor({ competitors, onChange, storeId }: Com
                   aria-label="竞店名称"
                   className="flex-1 px-2 py-1.5 text-sm font-bold border-2 border-border bg-card"
                 />
-                <button onClick={() => remove(c.id)} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除竞店">
+                {!single && <button onClick={() => remove(c.id)} className="brutal-btn p-1.5 text-muted-foreground" aria-label="删除竞店">
                   <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </button>}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
@@ -185,7 +186,7 @@ export default function CompetitorEditor({ competitors, onChange, storeId }: Com
                   <span className="text-[11px] font-bold text-foreground">热销商品（销量前三；活动后到手价，不含包装/配送）</span>
                 </div>
                 {(c.hotProducts ?? []).map((h) => (
-                  <div key={h.id} className="grid grid-cols-[1fr_104px_104px_1fr_28px] gap-2 items-end">
+                    <div key={h.id} className="grid grid-cols-2 sm:grid-cols-[1fr_104px_104px_1fr_28px] gap-2 items-end">
                     <div>
                       <label htmlFor={`hot-name-${h.id}`} className="sr-only">商品名</label>
                       <input
@@ -251,13 +252,13 @@ export default function CompetitorEditor({ competitors, onChange, storeId }: Com
         </ul>
       )}
 
-      <button
+      {!single && <button
         type="button"
         onClick={add}
         className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
       >
         <Plus className="w-3.5 h-3.5" /> 添加竞店
-      </button>
+      </button>}
     </div>
   );
 }

@@ -233,6 +233,13 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ## 外卖开店模拟器（merchant-takeout 工具）
 
+### 竞店采样工作区（2026-12-11）
+
+- `lib/competitor-import.ts`：前后端图片限制（12张/单张8MB/总24MB）、完整分店名归组、来源与冲突、显式新增/更新、菜单合并纯函数。
+- `lib/competitor-sample.ts`：保留旧单店解析，新增list/menu小响应解析与专用视觉提示词；`server/competitor-sample.ts`按模式识别（menu校验目标竞店），只保存来源图片不写店铺；识别器工厂可注入测试。
+- `client/components/competitor-section.tsx`：紧凑竞店列表和单工作区入口；`competitor-drawer.tsx`用原生dialog+portal实现焦点/遮罩/移动端全屏；`competitor-editor.tsx`复用单店字段编辑；`competitor-import.tsx`维护图片队列、串行进度、部分失败重试、列表/菜单核对与明确提交。
+- `schema.ts`增加向后兼容可选sample.sources和menuSamples，来源图上限12；菜单来源独立于店铺采样。`level-page`经`workbench#flushEditor`提交完整店铺到既有串行CAS队列，保存成功才合并店铺状态与关闭抽屉，失败保留本地草稿。
+
 ### 开店前采样与证据情景
 
 `seasonality.ts#monthlyAudienceMix` 共享月度客群分配，供需求支撑、利润分布及 calculateSimulation 当月配送距离分布使用。`forecast-evidence-panel.tsx` 分组展示依据/缺口/假设，原文二级折叠；预测生成/采用通过宿主 `onFlushSave` 先排空自动保存队列，服务端依据指纹校验后以最新CAS写入，预测ID幂等。

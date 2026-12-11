@@ -36,7 +36,7 @@ interface LevelPageProps {
   saveStatus: SaveStatus;
   saveError: string | null;
   onRetrySave: () => void;
-  onFlushSave?:()=>Promise<MerchantStore|undefined>;
+  onFlushSave?:(store?: MerchantStore)=>Promise<MerchantStore|undefined>;
   onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
   onBack: () => void;
   onComplete: (baseline: MerchantStore) => void;
@@ -52,7 +52,7 @@ function LevelBody({
   level: MerchantLevelId;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
   saveStatus?:SaveStatus;saveError?:string|null;onRetrySave?:()=>void;
-  onFlushSave?:()=>Promise<MerchantStore|undefined>;
+  onFlushSave?:(store?: MerchantStore)=>Promise<MerchantStore|undefined>;
   onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
@@ -89,6 +89,10 @@ function LevelBody({
         <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">竞店采样 · {selectedLocation.competitorList.length} 家竞店</summary><CompetitorSection
           storeId={store.id}
           location={selectedLocation}
+          onSave={async competitorList => {
+            const next = { ...store, locations: store.locations.map(l => l.id === selectedLocation.id ? { ...l, competitorList } : l) };
+            if (!onFlushSave || !await onFlushSave(next)) throw new Error('竞店保存失败，请重试保存');
+          }}
           onChange={(patch) =>
             set({
               locations: store.locations.map((l) =>

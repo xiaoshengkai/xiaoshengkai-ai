@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { competitorSampleSchema } from "./competitor-sample";
+import { competitorSampleSchema, sampleProductSchema } from "./competitor-sample";
 import { subjectEvidenceSchema } from "./subject-evidence";
 import { audiencePotentialSchema } from "./audience-assumptions";
 
@@ -264,10 +264,21 @@ export const merchantStoreV5Schema = z.strictObject({
       note: z.string(),
       sample: z.strictObject({
         platform: z.string().max(80), sampledAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        images: z.array(z.string().regex(/^[A-Za-z0-9_-]{16,64}$/)).max(6),
+        images: z.array(z.string().regex(/^[A-Za-z0-9_-]{16,64}$/)).max(12),
         observed: competitorSampleSchema,
         confirmed: competitorSampleSchema,
+        sources: z.array(z.strictObject({
+          images: z.array(z.string().regex(/^[A-Za-z0-9_-]{16,64}$/)).max(12),
+          draft: competitorSampleSchema,
+        })).max(720).optional(),
       }).optional(),
+      menuSamples: z.array(z.strictObject({
+        platform: z.string().trim().min(1).max(80),
+        sampledAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        images: z.array(z.string().regex(/^[A-Za-z0-9_-]{16,64}$/)).max(12),
+        observed: z.array(sampleProductSchema).max(360),
+        confirmed: z.array(sampleProductSchema).max(360),
+      })).optional(),
       hotProducts: z.array(z.strictObject({
         id, name: z.string(), actualPrice: nonnegative, monthlySales: nonnegative, note: z.string(),
       })),

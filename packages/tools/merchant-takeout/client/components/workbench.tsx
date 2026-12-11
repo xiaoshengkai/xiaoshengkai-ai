@@ -64,6 +64,13 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
   const { status, saveNow, acceptForecast, error } = useAutoSave(store, save, {
     onSaved: (saved, requested) => setStore((current) => reconcileSavedStore(current, requested, saved)),
   });
+  const flushEditor = async (next?: MerchantStore) => {
+    const saved = await saveNow(next);
+    if (next && saved) setStore(current => current.locations === store.locations
+      ? { ...current, locations: saved.locations, updatedAt: Math.max(current.updatedAt, saved.updatedAt) }
+      : reconcileSavedStore(current, next, saved));
+    return saved;
+  };
 
   const view = parseView(params);
 
@@ -123,7 +130,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
             saveStatus={status}
             saveError={error}
             onRetrySave={() => void saveNow()}
-            onFlushSave={()=>saveNow()}
+            onFlushSave={flushEditor}
             onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
             onBack={closeDrawer}
             onComplete={(baseline) => void completeLevel(view.level, baseline)}
@@ -203,7 +210,7 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
           saveStatus={status}
           saveError={error}
           onRetrySave={() => void saveNow()}
-          onFlushSave={()=>saveNow()}
+          onFlushSave={flushEditor}
           onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
           onBack={() => go("")}
           onComplete={(baseline) => void completeLevel(view.level, baseline)}

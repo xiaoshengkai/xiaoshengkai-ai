@@ -1,239 +1,191 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
-import { Camera, X, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
-import type { Competitor } from "../../lib/types";
-import { competitorSampleSchema, type CompetitorSample } from "../../lib/competitor-sample";
-import { BASE } from "../../../client/base";
-import { useMerchantApi } from "./api";
 
-const MAX_FILES = 6;
-const MAX_SIZE = 8 * 1024 * 1024;
-const INPUT_CLS = "w-full px-2 py-1.5 text-sm border-2 border-border bg-card";
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Loader2, X } from 'lucide-react';
+import type { Competitor } from '../../lib/types';
+import { sampleProductSchema, competitorSampleSchema } from '../../lib/competitor-sample';
+import { applyCompetitorDrafts, competitorNameKey, groupCompetitorDrafts, mergeCompetitorMenu, sampleUid, validateSampleFiles, type ImportSelection, type SampleProduct } from '../../lib/competitor-import';
+import { BASE } from '../../../client/base';
+import { useMerchantApi } from './api';
 
-// ponytail: HTTP 站点无 crypto.randomUUID，退化到时间戳+随机数
-const uid = () =>
-  typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+type Picture = { id: string; file: File; url: string; status: 'pending' | 'running' | 'success' | 'error'; error?: string; images: string[] };
+type MenuRow = { product: SampleProduct; variants: SampleProduct[]; selected: boolean; conflict: boolean; resolved: boolean };
+const input = 'w-full min-w-0 border-2 border-border bg-white px-2 py-1.5 text-sm text-black';
+const button = 'brutal-btn bg-white px-3 py-2 text-sm font-bold text-black disabled:opacity-40';
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block">
-      <span className="text-[11px] text-muted-foreground block mb-1">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function GroupTitle({ children }: { children: ReactNode }) {
-  return <div className="text-[11px] font-bold text-foreground mb-1.5">{children}</div>;
-}
-
-export default function CompetitorImport({ storeId, competitors, onChange }: { storeId: string; competitors: Competitor[]; onChange: (rows: Competitor[]) => void }) {
+export default function CompetitorImport({ storeId, competitors, competitor, onCommit, onDirty, onCancel }: {
+  storeId: string; competitors: Competitor[]; competitor?: Competitor;
+  onCommit: (next: Competitor[]) => Promise<void>; onDirty: (dirty: boolean) => void; onCancel: () => void;
+}) {
   const api = useMerchantApi();
-  const [draft, setDraft] = useState<CompetitorSample | null>(null);
-  const [observed, setObserved] = useState<CompetitorSample | null>(null);
-  const [images, setImages] = useState<string[]>([]);
-  const [pending, setPending] = useState<{ file: File; url: string }[]>([]);
+  const mode = competitor ? 'menu' : 'list';
+  const [pictures, setPictures] = useState<Picture[]>([]);
+  const [rows, setRows] = useState<ImportSelection[]>([]);
+  const [menu, setMenu] = useState<MenuRow[]>([]);
+  const [platform, setPlatform] = useState('淘宝闪购');
+  const [date, setDate] = useState(today);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [platform, setPlatform] = useState("淘宝闪购");
-  const [date, setDate] = useState(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;});
-  const [target, setTarget] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const [reviewed, setReviewed] = useState(false);
+  const [progress, setProgress] = useState('');
+  const running = useRef(false);
+  const urls = useRef(new Set<string>());
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; urls.current.forEach(url => URL.revokeObjectURL(url)); }; }, []);
+  useEffect(() => onDirty(pictures.length > 0 || rows.length > 0 || menu.length > 0), [pictures.length, rows.length, menu.length, onDirty]);
+  const dirty = () => setReviewed(false);
 
-  useEffect(() => {
-    const urls = pending.map(p => p.url);
-    return () => urls.forEach(u => URL.revokeObjectURL(u));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  function addFiles(files: FileList | null) {
+    if (!files?.length || busy || saving) return;
+    if (rows.length || menu.length) { setError('已有核对草稿，请先提交或取消本批，再添加图片；失败图片可直接重试。'); return; }
+    const next = [...pictures.map(p => p.file), ...files];
+    const validation = validateSampleFiles(next);
+    if (validation) { setError(validation); return; }
+    setError(''); dirty();
+    const added = [...files].map(file => { const url = URL.createObjectURL(file); urls.current.add(url); return { id: sampleUid(), file, url, status: 'pending' as const, images: [] }; });
+    setPictures(prev => [...prev, ...added]);
+  }
 
-  const patch = (p: Partial<CompetitorSample>) => { setDraft(d => d ? { ...d, ...p } : d); setReviewed(false); };
+  async function recognize(retry = false) {
+    if (running.current || busy || saving) return;
+    const queue = pictures.filter(p => retry ? p.status === 'error' : p.status === 'pending');
+    if (!queue.length) return;
+    running.current = true;
+    setBusy(true); setError(''); dirty();
+    for (const [i, picture] of queue.entries()) {
+      if (!alive.current) break;
+      setProgress(`正在识别第 ${i + 1}/${queue.length} 张截图，竞店资料尚未修改。`);
+      setPictures(prev => prev.map(p => p.id === picture.id ? { ...p, status: 'running', error: undefined } : p));
+      try {
+        const form = new FormData();
+        form.set('storeId', storeId); form.set('mode', mode); form.set('images', picture.file);
+        if (competitor) form.set('competitorId', competitor.id);
+        const response = await api(`${BASE}/api/tools/merchant-takeout/competitor-sample`, { method: 'POST', body: form });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || '识别失败，请重试该图片。');
+        if (!alive.current) break;
+        const images: string[] = data.images;
+        if (mode === 'list') {
+          const groups = groupCompetitorDrafts(data.drafts.map((draft: unknown) => ({ draft: competitorSampleSchema.parse(draft), images })));
+          if (!groups.length) throw new Error('这张图没有识别到店铺，请确认上传的是店铺列表。');
+          setRows(prev => {
+            const result = [...prev];
+            for (const group of groups) {
+              const index = result.findIndex(r => competitorNameKey(r.draft.name) === competitorNameKey(group.draft.name));
+              const existing = index >= 0 ? result[index] : undefined;
+              if (existing) {
+                const combined = groupCompetitorDrafts([...existing.variants, ...group.variants])[0];
+                result[index] = { ...existing, images: combined.images, variants: combined.variants, conflict: existing.conflict || combined.conflict, resolved: combined.conflict ? false : existing.resolved };
+              } else {
+                const target = competitors.find(c => competitorNameKey(c.name) === competitorNameKey(group.draft.name) && (!c.sample || c.sample.platform === platform));
+                result.push({ ...group, target: target?.id ?? '', selected: !target, resolved: !group.conflict });
+              }
+            }
+            return result;
+          });
+        } else {
+          const products: SampleProduct[] = data.products.map((p: unknown) => sampleProductSchema.parse(p));
+          if (!products.length) throw new Error('这张图没有识别到商品，请确认上传的是菜单。');
+          setMenu(prev => {
+            const result = [...prev];
+            for (const product of products) {
+              const index = result.findIndex(r => competitorNameKey(r.product.name) === competitorNameKey(product.name));
+              if (index < 0) result.push({ product, variants: [product], selected: true, conflict: false, resolved: true });
+              else {
+                const existing = result[index];
+                const conflict = JSON.stringify(existing.variants[0]) !== JSON.stringify(product);
+                result[index] = { ...existing, variants: [...existing.variants, product], conflict: existing.conflict || conflict, resolved: conflict ? false : existing.resolved };
+              }
+            }
+            return result;
+          });
+        }
+        setPictures(prev => prev.map(p => p.id === picture.id ? { ...p, status: 'success', images } : p));
+      } catch (e) {
+        if (alive.current) setPictures(prev => prev.map(p => p.id === picture.id ? { ...p, status: 'error', error: e instanceof Error ? e.message : '识别失败' } : p));
+      }
+    }
+    running.current = false;
+    if (alive.current) { setBusy(false); setProgress(''); }
+  }
 
-  const addFiles = (files: FileList | null) => {
-    if (!files?.length) return;
-    setError("");
-    const incoming = [...files];
-    if (incoming.some(f => f.size > MAX_SIZE)) { setError("每张不超过 8MB"); return; }
-    setPending(prev => {
-      const room = MAX_FILES - prev.length;
-      if (incoming.length > room) setError(`最多 ${MAX_FILES} 张，已选 ${prev.length} 张`);
-      return [...prev, ...incoming.slice(0, Math.max(0, room)).map(f => ({ file: f, url: URL.createObjectURL(f) }))];
-    });
-  };
+  const patchRow = (index: number, patch: Partial<ImportSelection>) => { dirty(); setRows(prev => prev.map((r, i) => i === index ? { ...r, ...patch } : r)); };
+  const patchMenu = (index: number, patch: Partial<MenuRow>) => { dirty(); setMenu(prev => prev.map((r, i) => i === index ? { ...r, ...patch } : r)); };
+  const selected = mode === 'list' ? rows.filter(r => r.selected) : menu.filter(r => r.selected);
+  const unresolved = selected.some(r => r.conflict && !r.resolved);
+  const failed = pictures.filter(p => p.status === 'error');
+  const success = pictures.filter(p => p.status === 'success').length;
 
-  const removePending = (i: number) => setPending(prev => { URL.revokeObjectURL(prev[i].url); return prev.filter((_, j) => j !== i); });
-
-  const movePending = (i: number, dir: -1 | 1) => setPending(prev => {
-    const j = i + dir;
-    if (j < 0 || j >= prev.length) return prev;
-    const next = [...prev]; [next[i], next[j]] = [next[j], next[i]]; return next;
-  });
-
-  const recognize = async () => {
-    if (!pending.length || busy) return;
-    setBusy(true); setError(""); setDraft(null); setReviewed(false);
-    const form = new FormData(); form.set("storeId", storeId);
-    pending.forEach(p => form.append("images", p.file));
+  async function submit() {
+    if (!reviewed || !selected.length || unresolved || busy || saving) return;
+    setSaving(true); setError('');
     try {
-      const res = await api(`${BASE}/api/tools/merchant-takeout/competitor-sample`, { method: "POST", body: form });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "识别失败");
-      setDraft(data.draft); setObserved(data.draft); setImages(data.images); setTarget("");
-      setPending(prev => { prev.forEach(p => URL.revokeObjectURL(p.url)); return []; });
-    } catch (e) { setError(e instanceof Error ? e.message : "识别失败"); }
-    finally { setBusy(false); }
-  };
+      let next: Competitor[];
+      if (competitor) {
+        const current = competitors.find(c => c.id === competitor.id);
+        if (!current) throw new Error('目标竞店不存在，请重新选择。');
+        const products = menu.filter(r => r.selected).map(r => r.product);
+        const result = mergeCompetitorMenu(current, products, pictures.flatMap(p => p.images), platform, date, menu.flatMap(r => r.variants));
+        next = competitors.map(c => c.id === current.id ? result : c);
+      } else next = applyCompetitorDrafts(competitors, rows, platform, date);
+      await onCommit(next);
+    } catch (e) { setError(`${e instanceof Error ? e.message : '保存失败'} 核对结果已保留，请重试保存。`); }
+    finally { if (alive.current) setSaving(false); }
+  }
 
-  const submit = () => {
-    if (!draft || !observed || !reviewed || !draft.name.trim()) return;
-    if (!competitorSampleSchema.safeParse(draft).success) {setError('数值或评分无效，请检查后提交');return;}
-    const old = competitors.find(c => c.id === target);
-    const row: Competitor = { id: old?.id ?? uid(), name: draft.name, category: draft.category,
-      distance: draft.distance ?? 0, monthlyOrders: draft.monthlyOrders ?? 0, avgTicket: draft.avgTicket ?? 0, rating: draft.rating ?? 0,
-      activities: draft.activities, hours: draft.hours, note: draft.note,
-      hotProducts: draft.hotProducts.map(p => ({ id: uid(), name: p.name, actualPrice: p.actualPrice ?? 0, monthlySales: p.monthlySales ?? 0, note: [p.priceText, p.salesText, p.note].filter(Boolean).join("；") })),
-      sample: { platform, sampledAt: date, images, observed, confirmed: draft } };
-    onChange(old ? competitors.map(c => c.id === old.id ? row : c) : [...competitors, row]);
-    setDraft(null); setObserved(null);
-  };
-
-  return <section className="brutal bg-yellow-soft p-3 space-y-3 text-xs">
-    <div className="flex items-center gap-2 border-b-2 border-border pb-2">
-      <span className="w-7 h-7 border-2 border-border bg-card flex items-center justify-center shrink-0">
-        <Camera className="w-4 h-4" />
-      </span>
-      <div>
-        <h4 className="font-bold text-foreground">截图采样</h4>
-        <p className="text-[11px] text-muted-foreground">选好同一家店的多张截图，一次性识别</p>
-      </div>
-    </div>
-
-    <label className="block cursor-pointer border-2 border-dashed border-border bg-card p-4 text-center hover:bg-muted/40">
-      <span className="font-bold text-foreground">添加竞店截图</span>
-      <span className="block text-muted-foreground mt-0.5">请只上传同一家竞店的截图（不同店铺请分次采样）· 最多 6 张，每张 ≤8MB</span>
-      <input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => addFiles(e.target.files)} className="sr-only" />
-    </label>
-
-    {pending.length > 0 && (
-      <div>
-        <div className="text-[11px] font-bold text-foreground mb-1.5">待识别（{pending.length}/{MAX_FILES}）</div>
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          {pending.map((p, i) => (
-            <div key={p.url} className="relative border-2 border-border bg-card group">
-              <img src={p.url} alt={`待识别截图 ${i + 1}`} className="w-full h-16 object-cover" />
-              <div className="flex items-center justify-between p-0.5">
-                <button type="button" onClick={() => movePending(i, -1)} disabled={i === 0 || busy} aria-label="前移" className="brutal-btn p-0.5 text-muted-foreground disabled:opacity-30"><ChevronLeft className="w-3 h-3" /></button>
-                <button type="button" onClick={() => movePending(i, 1)} disabled={i === pending.length - 1 || busy} aria-label="后移" className="brutal-btn p-0.5 text-muted-foreground disabled:opacity-30"><ChevronRight className="w-3 h-3" /></button>
-              </div>
-              <button type="button" onClick={() => removePending(i)} disabled={busy} aria-label="移除截图" className="absolute -top-1.5 -right-1.5 w-5 h-5 border-2 border-border bg-destructive text-white flex items-center justify-center rounded-full"><X className="w-3 h-3" /></button>
-            </div>
-          ))}
+  return <div className="space-y-4">
+    <p className="border-2 border-border bg-blue-soft p-3 text-sm">{competitor ? `正在为「${competitor.name}」补充菜单。请只上传这家店的菜单或商品截图，可上传多张；不会覆盖店铺月售。` : '上传外卖平台的店铺搜索列表截图，可包含多家竞店；支持多张滚动截图。请尽量保留店名、月售和分店名称。'}</p>
+    <fieldset disabled={busy || saving} className="space-y-3">
+      <div className="grid grid-cols-2 gap-3"><label className="text-xs">采样平台（本批应来自同一平台）<input className={input} value={platform} maxLength={80} disabled={rows.length > 0 || menu.length > 0} onChange={e => { setPlatform(e.target.value); dirty(); }} /></label><label className="text-xs">采样日期<input className={input} type="date" value={date} onChange={e => { setDate(e.target.value); dirty(); }} /></label></div>
+      <label onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files); }} className="block cursor-pointer border-2 border-dashed border-border bg-yellow-soft p-5 text-center focus-within:ring-2 focus-within:ring-foreground">
+        <Camera className="mx-auto mb-2 h-6 w-6" /><span className="font-bold">点击或拖拽添加多张截图</span>
+        <span className="mt-1 block text-xs">每批最多 12 张，单张 ≤8MB，合计 ≤24MB。选好后再点击识别。</span>
+        <input aria-label="添加采样截图" type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+      </label>
+      <p className="text-xs">已选 {pictures.length}/12 张，共 {(pictures.reduce((n, p) => n + p.file.size, 0) / 1024 / 1024).toFixed(1)}/24MB。</p>
+      <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">{pictures.map(p => <div key={p.id} className="relative min-w-0 border-2 border-border bg-white p-1 text-black">
+        <img src={p.url} alt={p.file.name} className="h-20 w-full object-contain" /><p className="truncate text-[10px]">{p.file.name}</p>
+        <p className={`text-xs ${p.status === 'error' ? 'text-red-700' : ''}`}>{({ pending: '待识别', running: '识别中…', success: '已识别', error: '失败' })[p.status]}</p>
+        {p.error && <p className="break-words text-[10px] text-red-700">{p.error}</p>}
+        {p.status === 'pending' && <button type="button" aria-label={`移除 ${p.file.name}`} className="absolute right-0 top-0 bg-white p-1" onClick={() => { URL.revokeObjectURL(p.url); urls.current.delete(p.url); setPictures(prev => prev.filter(x => x.id !== p.id)); }}><X className="h-4 w-4" /></button>}
+      </div>)}</div>
+      <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={!pictures.some(p => p.status === 'pending')} onClick={() => void recognize()}>{busy && <Loader2 className="mr-1 inline h-4 w-4 animate-spin" />}识别全部截图</button>
+        {failed.length > 0 && <button type="button" className={button} onClick={() => void recognize(true)}>重试失败的 {failed.length} 张</button>}</div>
+    </fieldset>
+    {progress && <p role="status" className="text-sm">{progress}</p>}
+    {success > 0 && <p role="status" className="text-xs">已识别 {success} 张，{failed.length} 张失败。成功结果已保留，可重试失败图片或先核对已有结果。</p>}
+    {error && <p role="alert" className="border-2 border-red-600 bg-white p-3 text-sm text-red-700">{error}</p>}
+    {(rows.length > 0 || menu.length > 0) && <fieldset disabled={busy || saving} className="space-y-4">
+      <h4 className="font-bold">核对识别结果 · 确认前不会修改竞店资料</h4>
+      <p className="text-xs text-muted-foreground">「900+」表示至少 900，保留为下限；截图未说明单/件时暂记未知。商品件数不等于店铺订单。缺少品类或距离可先建档，预测可用性另行检查。</p>
+      {!competitor && rows.map((row, index) => <section key={index} className="space-y-3 border-2 border-border bg-white p-3 text-black">
+        <div className="flex items-center gap-2"><input aria-label={`选择竞店 ${row.draft.name}`} type="checkbox" checked={row.selected} onChange={e => patchRow(index, { selected: e.target.checked })} /><strong className="flex-1">{row.draft.name}</strong><span className="text-xs">{row.variants.length} 份来源{row.target ? ' · 已存在，默认跳过' : ' · 新竞店'}</span></div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {(['name', 'category', 'orderText'] as const).map((key, i) => <label key={key} className="text-xs">{['店名（保留分店）', '品类', '月售原文'][i]}<input className={input} value={row.draft[key]} onChange={e => patchRow(index, { draft: { ...row.draft, [key]: e.target.value } })} /></label>)}
+          {(['monthlyOrders', 'distance'] as const).map((key, i) => <label key={key} className="text-xs">{['月售数值', '距离 km'][i]}<input className={input} type="number" min="0" value={row.draft[key] ?? ''} placeholder="未知，可后补" onChange={e => patchRow(index, { draft: { ...row.draft, [key]: e.target.value === '' ? null : Number(e.target.value) } })} /></label>)}
+          <label className="text-xs">入库方式<select className={input} value={row.target} onChange={e => patchRow(index, { target: e.target.value })}><option value="">新增竞店</option>{competitors.map(c => <option key={c.id} value={c.id}>更新：{c.name}</option>)}</select></label>
+          <label className="text-xs">月售性质<select className={input} value={row.draft.orderKind} onChange={e => patchRow(index, { draft: { ...row.draft, orderKind: e.target.value as typeof row.draft.orderKind } })}><option value="unknown">未知</option><option value="exact">精确展示值</option><option value="lower-bound">下限（+）</option></select></label>
+          <label className="text-xs">月售单位<select className={input} value={row.draft.orderUnit} onChange={e => patchRow(index, { draft: { ...row.draft, orderUnit: e.target.value as typeof row.draft.orderUnit } })}><option value="unknown">未说明</option><option value="orders">订单</option><option value="items">商品件数</option></select></label>
         </div>
-        <button
-          type="button"
-          onClick={() => void recognize()}
-          disabled={busy}
-          className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white mt-2 disabled:opacity-50"
-        >
-          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
-          {busy ? "识别中…" : "识别截图"}
-        </button>
+        {row.conflict && <div className="space-y-2 border-l-4 border-orange-500 pl-2"><p className="text-xs">不同截图数据存在冲突，请选择来源或手动修改；系统不会自动取最大值。</p>
+          {row.variants.map((v, i) => <button type="button" key={i} className={`${button} mr-2`} onClick={() => patchRow(index, { draft: structuredClone(v.draft), resolved: true })}>采用来源 {i + 1}：{v.draft.orderText || v.draft.monthlyOrders || '未知月售'} / {v.draft.distance ?? '?'}km</button>)}
+          <label className="block text-xs"><input type="checkbox" checked={row.resolved} onChange={e => patchRow(index, { resolved: e.target.checked })} /> 已手动核对所有冲突</label></div>}
+        <details className="text-xs"><summary className="cursor-pointer">查看来源截图与原始识别</summary><div className="flex gap-2 overflow-auto">{row.images.map(t => <a key={t} href={`${BASE}/m/${t}`} target="_blank" rel="noreferrer"><img src={`${BASE}/m/${t}`} alt="竞店列表来源截图" className="h-32" /></a>)}</div><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(row.variants.map(v => v.draft), null, 2)}</pre></details>
+      </section>)}
+      {competitor && <><p className="text-xs">会员价、券后价可能有使用条件，请核对后采用；同名同规格商品会合并，名称请保留份量/套餐区别。</p>{menu.map((row, index) => <section key={index} className="space-y-2 border-2 border-border bg-white p-3 text-black">
+        <label className="flex gap-2 font-bold"><input type="checkbox" checked={row.selected} onChange={e => patchMenu(index, { selected: e.target.checked })} /> 商品 {index + 1} · {row.variants.length} 份来源</label>
+        <div className="grid grid-cols-2 gap-2">{(['name', 'priceText', 'salesText', 'note'] as const).map((key, i) => <label key={key} className="text-xs">{['商品名称与规格', '价格原文和条件', '销量原文', '备注'][i]}<input className={input} value={row.product[key]} onChange={e => patchMenu(index, { product: { ...row.product, [key]: e.target.value } })} /></label>)}
+          {(['actualPrice', 'monthlySales'] as const).map((key, i) => <label key={key} className="text-xs">{['普适到手价（未知留空）', '商品月销量（非店铺订单）'][i]}<input type="number" min="0" className={input} value={row.product[key] ?? ''} onChange={e => patchMenu(index, { product: { ...row.product, [key]: e.target.value === '' ? null : Number(e.target.value) } })} /></label>)}</div>
+        {row.conflict && <div className="space-y-2"><p className="text-xs text-orange-700">跨图商品资料不一致，请核对规格和价格。若实际为不同规格，可另存一行并补全名称。</p>{row.variants.map((v, i) => <div key={i} className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => patchMenu(index, { product: structuredClone(v), resolved: true })}>采用来源 {i + 1}：{v.name} / ¥{v.actualPrice ?? '?'}</button><button type="button" className={button} onClick={() => { dirty(); setMenu(prev => [...prev, { product: { ...v, name: `${v.name}（请补规格）` }, variants: [v], selected: true, conflict: false, resolved: true }]); }}>另存为不同规格</button></div>)}<label className="block text-xs"><input type="checkbox" checked={row.resolved} onChange={e => patchMenu(index, { resolved: e.target.checked })} /> 已核对冲突</label></div>}
+      </section>)}</>}
+      <div className="sticky bottom-0 space-y-3 border-2 border-border bg-yellow-soft p-3">
+        <p className="text-sm">{competitor ? `将合并 ${selected.length} 个商品到「${competitor.name}」，不会覆盖店铺月售。` : `本次新增 ${rows.filter(r => r.selected && !r.target).length} 家、更新 ${rows.filter(r => r.selected && r.target).length} 家、跳过 ${rows.filter(r => !r.selected).length} 家。`}</p>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} /> 已对照截图核对店名、月售/价格口径与冲突，确认提交以上修改</label>
+        {unresolved && <p className="text-xs text-red-700">还有未核对冲突，处理后才能提交。</p>}
+        <div className="flex gap-3"><button type="button" className={button} disabled={!reviewed || !selected.length || unresolved || !platform.trim() || !date} onClick={() => void submit()}>{saving ? '正在保存…' : '确认提交采样'}</button><button type="button" className={button} onClick={onCancel}>取消</button></div>
       </div>
-    )}
-
-    {busy && !pending.length && <p role="status">正在识别截图，尚未修改竞店数据…</p>}
-    {error && <p role="alert" className="text-orange">{error}</p>}
-    {!draft && competitors.some(c=>c.sample) && <div className="flex flex-wrap gap-2">{competitors.filter(c=>c.sample).map(c=><button key={c.id} type="button" disabled={busy} className="brutal-btn bg-card px-2 py-1" onClick={()=>{
-      setDraft(c.sample!.confirmed);setObserved(c.sample!.observed);setImages(c.sample!.images);setTarget(c.id);setPlatform(c.sample!.platform);setDate(c.sample!.sampledAt);setReviewed(false);
-    }}>编辑采样：{c.name}</button>)}</div>}
-
-    {draft && <div className="brutal bg-card p-3 space-y-3">
-      {images.length > 0 && (
-        <div className="flex gap-2 overflow-auto pb-1">
-          {images.map(token => <a key={token} href={`${BASE}/m/${token}`} target="_blank" rel="noreferrer"><img src={`${BASE}/m/${token}`} alt="竞店来源截图，点击查看原图" className="max-h-44 border-2 border-border" /></a>)}
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="采样平台"><input value={platform} onChange={e => {setPlatform(e.target.value);setReviewed(false);}} className={INPUT_CLS} /></Field>
-        <Field label="采样日期"><input type="date" value={date} onChange={e => {setDate(e.target.value);setReviewed(false);}} className={INPUT_CLS} /></Field>
-      </div>
-
-      <div>
-        <GroupTitle>基本信息</GroupTitle>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="店名"><input value={draft.name} onChange={e => patch({ name: e.target.value })} className={INPUT_CLS} /></Field>
-          <Field label="品类"><input value={draft.category} onChange={e => patch({ category: e.target.value })} className={INPUT_CLS} /></Field>
-        </div>
-      </div>
-
-      <div>
-        <GroupTitle>月售信息</GroupTitle>
-        <Field label="月售原文"><input value={draft.orderText} onChange={e => patch({ orderText: e.target.value })} className={INPUT_CLS} /></Field>
-        <div className="grid grid-cols-3 gap-2 mt-2">
-          <Field label="月售数值"><input type="number" min="0" value={draft.monthlyOrders ?? ''} placeholder="未知" onChange={e => patch({ monthlyOrders: e.target.value === '' ? null : Number(e.target.value) })} className={INPUT_CLS} /></Field>
-          <Field label="月售性质"><select value={draft.orderKind} onChange={e => patch({ orderKind: e.target.value as CompetitorSample['orderKind'] })} className={INPUT_CLS}><option value="unknown">未知</option><option value="exact">精确展示值</option><option value="lower-bound">下限（+）</option></select></Field>
-          <Field label="月售单位"><select value={draft.orderUnit} onChange={e => patch({ orderUnit: e.target.value as CompetitorSample['orderUnit'] })} className={INPUT_CLS}><option value="unknown">未说明</option><option value="orders">订单</option><option value="items">商品件数</option></select></Field>
-        </div>
-      </div>
-
-      <div>
-        <GroupTitle>距离与评分</GroupTitle>
-        <div className="grid grid-cols-3 gap-2">
-          <Field label="距离（km）"><input type="number" min="0" value={draft.distance ?? ''} placeholder="未知" onChange={e => patch({ distance: e.target.value === '' ? null : Number(e.target.value) })} className={INPUT_CLS} /></Field>
-          <Field label="客单价（元）"><input type="number" min="0" value={draft.avgTicket ?? ''} placeholder="未知" onChange={e => patch({ avgTicket: e.target.value === '' ? null : Number(e.target.value) })} className={INPUT_CLS} /></Field>
-          <Field label="评分 0–5"><input type="number" min="0" max="5" step="0.1" value={draft.rating ?? ''} placeholder="未知" onChange={e => patch({ rating: e.target.value === '' ? null : Number(e.target.value) })} className={INPUT_CLS} /></Field>
-        </div>
-      </div>
-
-      <div>
-        <GroupTitle>经营信息</GroupTitle>
-        <div className="space-y-2">
-          <Field label="营业时间"><input value={draft.hours} onChange={e => patch({ hours: e.target.value })} className={INPUT_CLS} /></Field>
-          <Field label="活动"><input value={draft.activities} onChange={e => patch({ activities: e.target.value })} className={INPUT_CLS} /></Field>
-          <Field label="备注"><input value={draft.note} onChange={e => patch({ note: e.target.value })} className={INPUT_CLS} /></Field>
-        </div>
-      </div>
-
-      <p className="text-[11px] text-muted-foreground">未知可清空。月售+不能当精确值，商品件数不能当订单。普通竞店字段中的 0 表示暂无数值，采样记录保留空值与原文。</p>
-      {draft.conflicts.map((c,i) => <p key={i} className="text-orange">待核对：{c}</p>)}
-
-      <details className="border-2 border-border p-2">
-        <summary className="cursor-pointer font-bold">商品明细（可修改或删除）</summary>
-        <div className="space-y-2 mt-2">
-          {draft.hotProducts.map((p,i) => (
-            <div key={i} className="border-2 border-border p-2 space-y-1.5">
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="商品名"><input aria-label={`商品${i}名称`} value={p.name} onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, name: e.target.value } : x) })} className={INPUT_CLS} /></Field>
-                <Field label="到手价"><input aria-label={`商品${i}到手价`} type="number" min="0" value={p.actualPrice ?? ''} placeholder="未知" onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, actualPrice: e.target.value === '' ? null : Number(e.target.value) } : x) })} className={INPUT_CLS} /></Field>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="月销量"><input aria-label={`商品${i}月销量`} type="number" min="0" value={p.monthlySales ?? ''} placeholder="未知" onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, monthlySales: e.target.value === '' ? null : Number(e.target.value) } : x) })} className={INPUT_CLS} /></Field>
-                <Field label="价格原文"><input aria-label={`商品${i}价格原文`} value={p.priceText} onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, priceText: e.target.value } : x) })} className={INPUT_CLS} /></Field>
-              </div>
-              <Field label="销量原文"><input aria-label={`商品${i}销量原文`} value={p.salesText} onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, salesText: e.target.value } : x) })} className={INPUT_CLS} /></Field>
-              <Field label="备注"><input aria-label={`商品${i}备注`} value={p.note} onChange={e => patch({ hotProducts: draft.hotProducts.map((x,j) => j === i ? { ...x, note: e.target.value } : x) })} className={INPUT_CLS} /></Field>
-              <button type="button" onClick={() => patch({ hotProducts: draft.hotProducts.filter((_,j) => j !== i) })} className="brutal-btn bg-card px-2 py-1 text-muted-foreground">删除商品</button>
-            </div>
-          ))}
-        </div>
-        <button type="button" onClick={() => patch({ hotProducts: [...draft.hotProducts,{ name:'',actualPrice:null,monthlySales:null,priceText:'',salesText:'',note:'' }] })} className="brutal-btn bg-card px-2 py-1 mt-2">添加商品</button>
-      </details>
-
-      <div className="border-t-2 border-border pt-3 space-y-2">
-        <Field label="提交方式"><select value={target} onChange={e => { setTarget(e.target.value); setReviewed(false); }} className={INPUT_CLS}><option value="">新增竞店</option>{competitors.map(c => <option key={c.id} value={c.id}>更新：{c.name}</option>)}</select></Field>
-        {competitors.some(c => c.name === draft.name) && !target && <p className="text-orange">已有同名店，请确认是否应更新，避免重复计数。</p>}
-        {target && <p className="text-muted-foreground">将替换所选竞店卡片；旧数据：{JSON.stringify(competitors.find(c=>c.id===target))}</p>}
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} className="accent-foreground" />
-          已对照截图核对字段、口径与冲突，确认提交以上修改
-        </label>
-        <div className="flex gap-2 pt-1">
-          <button type="button" disabled={!reviewed || !draft.name.trim() || !date || !platform.trim()} onClick={submit} className="brutal-btn px-3 py-2 text-sm font-bold bg-card text-foreground disabled:opacity-40">确认提交采样</button>
-          <button type="button" onClick={() => setDraft(null)} className="brutal-btn px-3 py-2 text-sm font-bold bg-card text-muted-foreground">取消</button>
-        </div>
-      </div>
-    </div>}
-  </section>;
+    </fieldset>}
+  </div>;
 }

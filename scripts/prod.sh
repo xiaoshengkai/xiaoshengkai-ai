@@ -71,7 +71,8 @@ bash scripts/backup-data.sh
 # ── 2. 质量门禁（先于 stop：更新失败时旧版本继续服务） ──
 npm run test
 npm run typecheck
-npm run build
+# ponytail: 1.6G 内存小机 next build 会 OOM，给 V8 设上限改用 swap 兜底
+NODE_OPTIONS=--max-old-space-size=1024 npm run build
 
 # ── 3. 停旧服务 ──
 npm run stop

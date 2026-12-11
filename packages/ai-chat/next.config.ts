@@ -19,6 +19,9 @@ const nextConfig: NextConfig = {
   distDir: process.env.BUILD_DIR || '.next',
   basePath: process.env.NODE_ENV === 'production' ? '/ai' : '',
   transpilePackages: ["@app/tools"],
+  // ponytail: 构建期跳过内联 TS 检查——小内存机 build 的 TypeScript 阶段会 OOM；
+  // 类型门禁由 prod.sh 的 `npm run typecheck` 单独负责，不依赖 next build。
+  typescript: { ignoreBuildErrors: true },
 
   // 安全响应头（CSP 跳过：与 Next 内联脚本冲突，单人应用收益/成本差）
   async headers() {

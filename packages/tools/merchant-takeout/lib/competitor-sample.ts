@@ -16,9 +16,41 @@ export const competitorSampleSchema = z.strictObject({
 });
 export type CompetitorSample = z.infer<typeof competitorSampleSchema>;
 
+// ponytail: 视觉模型常把数值写成字符串（"2000" / "1000+"），schema 要求 number|null。
+// 纯数字转 number，非纯数字转 null（原文已由 orderText/priceText 保留）。
+function coerceNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return null;
+  const s = value.trim();
+  if (s === "") return null;
+  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return Number(s);
+  return null;
+}
+
+const NUMERIC_FIELDS = ["distance", "monthlyOrders", "avgTicket", "rating"] as const;
+const HOT_NUMERIC_FIELDS = ["actualPrice", "monthlySales"] as const;
+
+function normalizeSample(raw: Record<string, unknown>) {
+  const out: Record<string, unknown> = { ...raw };
+  for (const key of NUMERIC_FIELDS) {
+    if (key in out) out[key] = coerceNumber(out[key]);
+  }
+  if (Array.isArray(out.hotProducts)) {
+    out.hotProducts = out.hotProducts.map((p) => {
+      if (typeof p !== "object" || p === null) return p;
+      const q: Record<string, unknown> = { ...(p as Record<string, unknown>) };
+      for (const key of HOT_NUMERIC_FIELDS) {
+        if (key in q) q[key] = coerceNumber(q[key]);
+      }
+      return q;
+    });
+  }
+  return out;
+}
+
 export function parseCompetitorSample(text: string): CompetitorSample {
   const json = text.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
-  return competitorSampleSchema.parse(JSON.parse(json));
+  return competitorSampleSchema.parse(normalizeSample(JSON.parse(json)));
 }
 
 export const SAMPLE_PROMPT = `从同一家外卖竞店的多张截图提取公开可见信息，仅输出一个 JSON 对象。

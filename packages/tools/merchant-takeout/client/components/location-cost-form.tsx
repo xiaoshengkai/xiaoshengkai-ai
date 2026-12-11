@@ -4,7 +4,6 @@ import { useId } from "react";
 import type { LocationCosts, StoreLocation } from "../../lib/types";
 import { formatMoney } from "../../lib/numbers";
 import { calculateLocationMonthlyCosts } from "../../lib/calculate";
-import CompetitorEditor from "./competitor-editor";
 import ReferenceField from "./reference-field";
 import NumberField from "./number-field";
 
@@ -33,7 +32,6 @@ export function defaultLocationCosts(): LocationCosts {
 }
 
 interface LocationCostFormProps {
-  storeId?: string;
   location: StoreLocation;
   onChange: (patch: Partial<StoreLocation>) => void;
 }
@@ -89,9 +87,8 @@ function TextField({
 
 const fmt = formatMoney;
 
-export default function LocationCostForm({ location, onChange, storeId }: LocationCostFormProps) {
+export default function LocationCostForm({ location, onChange }: LocationCostFormProps) {
   const c = location.costs;
-  const competitorsId = useId();
   const set = (patch: Partial<LocationCosts>) => onChange({ costs: { ...c, ...patch } });
 
   const { monthlyRent, monthlyWater, monthlyElectricity, monthlyGas, utilities, venueMonthlyTotal } =
@@ -158,32 +155,6 @@ export default function LocationCostForm({ location, onChange, storeId }: Locati
           <TextField label="骑手取餐便利说明" value={c.pickupConvenience} onChange={(v) => set({ pickupConvenience: v })} />
           <TextField label="排烟/消防/用电/餐饮经营条件" value={c.conditions} onChange={(v) => set({ conditions: v })} />
         </div>
-      </div>
-
-      {/* 竞店说明 */}
-      <div>
-        <div className="text-xs font-bold text-foreground mb-1.5">竞店说明</div>
-        <label htmlFor={competitorsId} className="text-xs text-muted-foreground block mb-1">
-          代表竞店的月售/评分/价格/活动等说明
-        </label>
-        <textarea
-          id={competitorsId}
-          value={location.competitors}
-          onChange={(e) => onChange({ competitors: e.target.value })}
-          rows={3}
-          placeholder="如：500m 内一家月售 2000+ 的同品类店，客单价 ¥25，满减活动频繁…"
-          className="w-full px-2 py-1.5 text-sm border-2 border-border bg-card"
-        />
-      </div>
-
-      {/* 结构化竞店卡片 */}
-      <div>
-        <div className="text-xs font-bold text-foreground mb-1.5">竞店卡片</div>
-        <CompetitorEditor
-          storeId={storeId}
-          competitors={location.competitorList ?? []}
-          onChange={(list) => onChange({ competitorList: list })}
-        />
       </div>
 
       {/* 月度成本合计 */}

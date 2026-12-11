@@ -9,6 +9,7 @@ import { LEVEL_ICONS } from "./level-icons";
 import ProfileEditor from "./profile-editor";
 import LocationEditor from "./location-editor";
 import LocationCostForm from "./location-cost-form";
+import CompetitorSection from "./competitor-section";
 import CostEditor from "./cost-editor";
 import StaffEditor from "./staff-editor";
 import MaterialEditor from "./material-editor";
@@ -72,19 +73,31 @@ function LevelBody({
             onChange={(locations) => set({ locations })}
             city={store.profile.city}
           /></details>
-          {selectedLocation && (
-            <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">场地成本与竞店采样 · 年租 ¥{selectedLocation.costs.annualRent} · {selectedLocation.competitorList.length} 家竞店</summary><LocationCostForm
-              storeId={store.id}
-              location={selectedLocation}
-              onChange={(patch) =>
-                set({
-                  locations: store.locations.map((l) =>
-                    l.id === selectedLocation.id ? { ...l, ...patch } : l,
-                  ),
-                })
-              }
-            /></details>
-          )}
+      {selectedLocation && (
+        <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">场地成本 · 年租 ¥{selectedLocation.costs.annualRent}</summary><LocationCostForm
+          location={selectedLocation}
+          onChange={(patch) =>
+            set({
+              locations: store.locations.map((l) =>
+                l.id === selectedLocation.id ? { ...l, ...patch } : l,
+              ),
+            })
+          }
+        /></details>
+      )}
+      {selectedLocation && (
+        <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">竞店采样 · {selectedLocation.competitorList.length} 家竞店</summary><CompetitorSection
+          storeId={store.id}
+          location={selectedLocation}
+          onChange={(patch) =>
+            set({
+              locations: store.locations.map((l) =>
+                l.id === selectedLocation.id ? { ...l, ...patch } : l,
+              ),
+            })
+          }
+        /></details>
+      )}
           {selectedLocation && <details className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} /></details>}
         </div>
       );

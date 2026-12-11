@@ -14,6 +14,23 @@ function fullStore() {
   return s;
 }
 
+test("视觉模型返回字符串数值时归一化为 number 或 null", () => {
+  const base = { name: "店A", category: "炸鸡汉堡", distance: "1.5", monthlyOrders: "2000", orderText: "月售2000+", orderKind: "exact", orderUnit: "orders", avgTicket: "25", rating: "4.8",
+    activities: "", hours: "", note: "", hotProducts: [{ name: "套餐", actualPrice: "19.9", monthlySales: "300", priceText: "会员专享9.9", salesText: "", note: "" }], conflicts: [] };
+  const result = parseCompetitorSample(JSON.stringify(base));
+  assert.equal(result.distance, 1.5);
+  assert.equal(result.monthlyOrders, 2000);
+  assert.equal(result.avgTicket, 25);
+  assert.equal(result.rating, 4.8);
+  assert.equal(result.hotProducts[0].actualPrice, 19.9);
+  assert.equal(result.hotProducts[0].monthlySales, 300);
+  const lower = parseCompetitorSample(JSON.stringify({ ...base, monthlyOrders: "1000+", orderKind: "lower-bound", orderText: "月售1000+", distance: null, hotProducts: [{ ...base.hotProducts[0], monthlySales: "100+" }] }));
+  assert.equal(lower.monthlyOrders, null);
+  assert.equal(lower.orderKind, "lower-bound");
+  assert.equal(lower.orderText, "月售1000+");
+  assert.equal(lower.hotProducts[0].monthlySales, null);
+});
+
 test("截图草稿保留未知、下限、单位与价格原文，拒绝伪造字段", () => {
   const raw = { name: "店A", category: "炸鸡汉堡", distance: null, monthlyOrders: 1000, orderText: "月售1000+", orderKind: "lower-bound", orderUnit: "unknown", avgTicket: null, rating: 4.8,
     activities: "", hours: "", note: "", hotProducts: [{ name: "套餐", actualPrice: null, monthlySales: null, priceText: "会员专享9.9", salesText: "", note: "非普适价" }], conflicts: [] };

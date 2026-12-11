@@ -1,37 +1,70 @@
 "use client";
-import { useState } from "react";
-import { Camera } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Camera, X, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { Competitor } from "../../lib/types";
 import { competitorSampleSchema, type CompetitorSample } from "../../lib/competitor-sample";
 import { BASE } from "../../../client/base";
 import { useMerchantApi } from "./api";
+
+const MAX_FILES = 6;
+const MAX_SIZE = 8 * 1024 * 1024;
 
 export default function CompetitorImport({ storeId, competitors, onChange }: { storeId: string; competitors: Competitor[]; onChange: (rows: Competitor[]) => void }) {
   const api = useMerchantApi();
   const [draft, setDraft] = useState<CompetitorSample | null>(null);
   const [observed, setObserved] = useState<CompetitorSample | null>(null);
   const [images, setImages] = useState<string[]>([]);
+  const [pending, setPending] = useState<{ file: File; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [platform, setPlatform] = useState("淘宝闪购");
   const [date, setDate] = useState(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;});
   const [target, setTarget] = useState("");
   const [reviewed, setReviewed] = useState(false);
+
+  useEffect(() => {
+    const urls = pending.map(p => p.url);
+    return () => urls.forEach(u => URL.revokeObjectURL(u));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const patch = (p: Partial<CompetitorSample>) => { setDraft(d => d ? { ...d, ...p } : d); setReviewed(false); };
-  const upload = async (files: FileList | null) => {
+
+  const addFiles = (files: FileList | null) => {
     if (!files?.length) return;
-    if (files.length > 6 || [...files].some(f => f.size > 8 * 1024 * 1024)) { setError("最多 6 张，每张不超过 8MB"); return; }
+    setError("");
+    const incoming = [...files];
+    if (incoming.some(f => f.size > MAX_SIZE)) { setError("每张不超过 8MB"); return; }
+    setPending(prev => {
+      const room = MAX_FILES - prev.length;
+      if (incoming.length > room) setError(`最多 ${MAX_FILES} 张，已选 ${prev.length} 张`);
+      return [...prev, ...incoming.slice(0, Math.max(0, room)).map(f => ({ file: f, url: URL.createObjectURL(f) }))];
+    });
+  };
+
+  const removePending = (i: number) => setPending(prev => { URL.revokeObjectURL(prev[i].url); return prev.filter((_, j) => j !== i); });
+
+  const movePending = (i: number, dir: -1 | 1) => setPending(prev => {
+    const j = i + dir;
+    if (j < 0 || j >= prev.length) return prev;
+    const next = [...prev]; [next[i], next[j]] = [next[j], next[i]]; return next;
+  });
+
+  const recognize = async () => {
+    if (!pending.length || busy) return;
     setBusy(true); setError(""); setDraft(null); setReviewed(false);
     const form = new FormData(); form.set("storeId", storeId);
-    [...files].forEach(f => form.append("images", f));
+    pending.forEach(p => form.append("images", p.file));
     try {
       const res = await api(`${BASE}/api/tools/merchant-takeout/competitor-sample`, { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "识别失败");
       setDraft(data.draft); setObserved(data.draft); setImages(data.images); setTarget("");
+      setPending(prev => { prev.forEach(p => URL.revokeObjectURL(p.url)); return []; });
     } catch (e) { setError(e instanceof Error ? e.message : "识别失败"); }
     finally { setBusy(false); }
   };
+
   const submit = () => {
     if (!draft || !observed || !reviewed || !draft.name.trim()) return;
     if (!competitorSampleSchema.safeParse(draft).success) {setError('数值或评分无效，请检查后提交');return;}
@@ -44,6 +77,7 @@ export default function CompetitorImport({ storeId, competitors, onChange }: { s
     onChange(old ? competitors.map(c => c.id === old.id ? row : c) : [...competitors, row]);
     setDraft(null); setObserved(null);
   };
+
   return <section className="brutal bg-yellow-soft p-3 space-y-3 text-xs">
     <div className="flex items-center gap-2 border-b-2 border-border pb-2">
       <span className="w-7 h-7 border-2 border-border bg-card flex items-center justify-center shrink-0">
@@ -51,15 +85,44 @@ export default function CompetitorImport({ storeId, competitors, onChange }: { s
       </span>
       <div>
         <h4 className="font-bold text-foreground">截图采样</h4>
-        <p className="text-[11px] text-muted-foreground">识别后可修改，确认才提交</p>
+        <p className="text-[11px] text-muted-foreground">选好同一家店的多张截图，一次性识别</p>
       </div>
     </div>
+
     <label className="block cursor-pointer border-2 border-dashed border-border bg-card p-4 text-center hover:bg-muted/40">
-      <span className="font-bold text-foreground">上传同一家竞店的截图</span>
-      <span className="block text-muted-foreground mt-0.5">1–6 张，每张 ≤8MB</span>
-      <input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => void upload(e.target.files)} className="sr-only" />
+      <span className="font-bold text-foreground">添加竞店截图</span>
+      <span className="block text-muted-foreground mt-0.5">可多选 / 拖拽，最多 6 张，每张 ≤8MB</span>
+      <input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => addFiles(e.target.files)} className="sr-only" />
     </label>
-    {busy && <p role="status">正在识别截图，尚未修改竞店数据…</p>}
+
+    {pending.length > 0 && (
+      <div>
+        <div className="text-[11px] font-bold text-foreground mb-1.5">待识别（{pending.length}/{MAX_FILES}）</div>
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          {pending.map((p, i) => (
+            <div key={p.url} className="relative border-2 border-border bg-card group">
+              <img src={p.url} alt={`待识别截图 ${i + 1}`} className="w-full h-16 object-cover" />
+              <div className="flex items-center justify-between p-0.5">
+                <button type="button" onClick={() => movePending(i, -1)} disabled={i === 0 || busy} aria-label="前移" className="brutal-btn p-0.5 text-muted-foreground disabled:opacity-30"><ChevronLeft className="w-3 h-3" /></button>
+                <button type="button" onClick={() => movePending(i, 1)} disabled={i === pending.length - 1 || busy} aria-label="后移" className="brutal-btn p-0.5 text-muted-foreground disabled:opacity-30"><ChevronRight className="w-3 h-3" /></button>
+              </div>
+              <button type="button" onClick={() => removePending(i)} disabled={busy} aria-label="移除截图" className="absolute -top-1.5 -right-1.5 w-5 h-5 border-2 border-border bg-destructive text-white flex items-center justify-center rounded-full"><X className="w-3 h-3" /></button>
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void recognize()}
+          disabled={busy}
+          className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white mt-2 disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+          {busy ? "识别中…" : "识别截图"}
+        </button>
+      </div>
+    )}
+
+    {busy && !pending.length && <p role="status">正在识别截图，尚未修改竞店数据…</p>}
     {error && <p role="alert" className="text-orange">{error}</p>}
     {!draft && competitors.some(c=>c.sample) && <div className="flex flex-wrap gap-2">{competitors.filter(c=>c.sample).map(c=><button key={c.id} type="button" disabled={busy} className="brutal-btn px-2 py-1" onClick={()=>{
       setDraft(c.sample!.confirmed);setObserved(c.sample!.observed);setImages(c.sample!.images);setTarget(c.id);setPlatform(c.sample!.platform);setDate(c.sample!.sampledAt);setReviewed(false);

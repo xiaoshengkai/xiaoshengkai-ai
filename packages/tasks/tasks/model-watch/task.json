@@ -1,0 +1,5 @@
+{
+  "name": "model-watch",
+  "description": "模型观察站：每日盘点接入模型与市面上可用模型，对比并列出今日更新",
+  "html": "dashboard.html"
+}

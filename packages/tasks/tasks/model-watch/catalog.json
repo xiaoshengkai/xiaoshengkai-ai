@@ -1,0 +1,9 @@
+{
+  "providers": [
+    { "provider": "deepseek", "label": "DeepSeek", "models": ["deepseek-v4-pro", "deepseek-flash"] },
+    { "provider": "minimax", "label": "MiniMax", "models": ["MiniMax-M4", "MiniMax-M3", "speech-2.8-hd", "music-2.6", "image-01"] },
+    { "provider": "glm", "label": "智谱 GLM", "models": ["glm-5.2", "glm-5", "embedding-3"] },
+    { "provider": "qwen", "label": "通义千问", "models": ["qwen3.8-max", "qwen3.8-flash", "qwen-vl-max", "qwen-image-3.0-pro", "fun-music-v1"] },
+    { "provider": "volcengine", "label": "火山引擎", "models": ["doubao-seedream-5.0-flash"] }
+  ]
+}

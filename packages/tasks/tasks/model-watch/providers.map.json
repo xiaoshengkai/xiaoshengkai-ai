@@ -1,0 +1,9 @@
+{
+  "providers": [
+    { "key": "deepseek", "label": "DeepSeek", "openrouter": "deepseek", "native": true },
+    { "key": "minimax", "label": "MiniMax", "openrouter": "minimax", "native": true },
+    { "key": "glm", "label": "智谱 GLM", "openrouter": "z-ai", "native": true },
+    { "key": "qwen", "label": "通义千问", "openrouter": "qwen", "native": false },
+    { "key": "volcengine", "label": "火山引擎", "openrouter": "bytedance", "native": false }
+  ]
+}

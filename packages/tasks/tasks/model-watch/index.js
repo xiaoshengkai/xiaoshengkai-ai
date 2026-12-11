@@ -1,11 +1,11 @@
 /**
- * model-watch 主入口：每日盘点接入模型与市面上可用模型，对比上次快照列出今日新增/移除。
- * 流程：读 catalog + selection + providers → 与 snapshot diff → 写 report.json + snapshot → 生成 dashboard.html。
+ * model-watch 主入口：拉取全球模型清单 → 对比上次快照 → 产出今日更新报告 + 看板。
  * 不自动切换、不自动上线，只做观察与对比。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fetchMarket } from "./fetcher.js";
 import { generateDashboard } from "./generate-dashboard.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,19 +32,26 @@ export async function run() {
   console.log("=== 模型观察站 开始 ===");
   fs.mkdirSync(DATA_DIR, { recursive: true });
 
-  const catalog = readJson(path.join(__dirname, "catalog.json"), { providers: [] });
+  const map = readJson(path.join(__dirname, "providers.map.json"), { providers: [] });
+  let market;
+  try {
+    market = await fetchMarket(map);
+  } catch (e) {
+    console.error(`[FETCH] 拉取失败，回退上次 market.json: ${e.message}`);
+    market = readJson(path.join(DATA_DIR, "market.json"), null);
+  }
+  fs.writeFileSync(path.join(DATA_DIR, "market.json"), JSON.stringify(market, null, 2));
+
   const snapshot = readJson(path.join(DATA_DIR, "snapshot.json"), null);
   const baseline = !snapshot;
 
-  const prevMap = new Map((snapshot?.providers ?? []).map((p) => [p.provider, new Set(p.models ?? [])]));
+  const prevMap = new Map((snapshot?.providers ?? []).map((p) => [p.key, new Set(p.models ?? [])]));
 
-  const providers = (catalog.providers ?? []).map((p) => {
-    const prev = prevMap.get(p.provider) ?? new Set();
+  const providers = (market?.providers ?? []).map((p) => {
+    const prev = prevMap.get(p.key) ?? new Set();
     const models = p.models ?? [];
     return {
-      provider: p.provider,
-      label: p.label ?? p.provider,
-      models,
+      ...p,
       added: baseline ? [] : models.filter((m) => !prev.has(m)),
       removed: baseline ? [] : [...prev].filter((m) => !models.includes(m)),
     };
@@ -55,12 +62,13 @@ export async function run() {
     baseline,
     ourUsage: readOurUsage(),
     providers,
+    others: market?.others ?? [],
   };
 
   fs.writeFileSync(path.join(DATA_DIR, "report.json"), JSON.stringify(report, null, 2));
   fs.writeFileSync(
     path.join(DATA_DIR, "snapshot.json"),
-    JSON.stringify({ providers: providers.map((p) => ({ provider: p.provider, models: p.models })) }, null, 2),
+    JSON.stringify({ providers: providers.map((p) => ({ key: p.key, models: p.models })) }, null, 2),
   );
   await generateDashboard(report, path.join(__dirname, "dashboard.html"));
 

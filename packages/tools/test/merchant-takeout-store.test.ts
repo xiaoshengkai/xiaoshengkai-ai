@@ -7,9 +7,10 @@ import path from "node:path";
 // ponytail: MERCHANT_TAKEOUT_DIR 测试缝隙，隔离真实 data/merchant-takeout
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "merchant-takeout-"));
 
-const { createStore, readStore, writeStore, listStores, deleteStore, StoreConflictError } = await import(
+const { createStore, readStore, writeStore, listStores, listStoreSummaries, deleteStore, StoreConflictError } = await import(
   "../merchant-takeout/lib/store"
 );
+const { getEffectiveCompletedLevels } = await import("../merchant-takeout/lib/game");
 const { buildAnnualMonths, applyAnnualForecast } = await import("../merchant-takeout/lib/annual-forecast");
 const { merchantStoreV5Schema, annualForecastDraftSchema } = await import("../merchant-takeout/lib/schema");
 
@@ -69,6 +70,16 @@ test("list 按 updatedAt 倒序", async () => {
   const list = listStores().filter((s) => s.id === a.id || s.id === b.id);
   assert.equal(list[0].id, b.id);
   assert.equal(list[1].id, a.id);
+});
+
+test("listStoreSummaries 只返回卡片字段与有效通关关卡", () => {
+  const s = createStore("摘要店");
+  const summary = listStoreSummaries().find((item) => item.id === s.id);
+  assert.ok(summary);
+  assert.deepEqual(Object.keys(summary).sort(), ["completedLevels", "id", "profile", "status", "updatedAt"]);
+  assert.deepEqual(Object.keys(summary.profile).sort(), ["category", "city", "name"]);
+  assert.equal(summary.profile.name, "摘要店");
+  assert.deepEqual(summary.completedLevels, getEffectiveCompletedLevels(readStore(s.id)!));
 });
 
 test("delete 删除后 read 返回 null", () => {

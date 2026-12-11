@@ -1,7 +1,7 @@
 /**
  * 外卖开店模拟器 API
  * ============================================================================
- * GET                      → 店铺列表（updatedAt 倒序）
+ * GET                      → 店铺列表摘要（updatedAt 倒序；完整店铺走 ?id）
  * POST   { name }          → 创建店铺
  * POST   { name, copyFromId } → 快速店铺（复制 1/3/4/5 关，重置黄金选址与流量决战）
  * GET    ?id=<storeId>     → 读取单个店铺
@@ -10,7 +10,7 @@
  * DELETE { ids: [...] }    → 批量删除（级联同上；返回 deleted/failed 明细）
  */
 import { NextRequest, NextResponse } from "next/server";
-import { readStore, writeStore, listStores, copyStore, StoreConflictError } from "../lib/store";
+import { readStore, writeStore, listStoreSummaries, copyStore, StoreConflictError } from "../lib/store";
 import { createEmptyStore } from "../lib/defaults";
 import { deleteStoreData } from "../lib/store-delete";
 import { merchantStoreV5Schema } from "../lib/schema";
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
     return NextResponse.json({ ok: true, store });
   }
-  return NextResponse.json({ ok: true, stores: listStores() });
+  return NextResponse.json({ ok: true, stores: listStoreSummaries() });
 }
 
 export async function POST(req: NextRequest) {

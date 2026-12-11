@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { BASE } from "../../../client/base";
 import { toast } from "sonner";
 import { X, Loader2, MapPin } from "lucide-react";
-import type { MerchantStore } from "../../lib/types";
+import type { MerchantStoreSummary } from "../../lib/types";
 import { merchantErrorMessage, useMerchantApi } from "./api";
 
 interface StoreCopyDialogProps {
-  source: MerchantStore | null;
+  source: MerchantStoreSummary | null;
   onClose: () => void;
 }
 

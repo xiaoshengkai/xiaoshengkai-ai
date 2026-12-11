@@ -406,6 +406,15 @@ export interface ReferenceRange {
 }
 
 export type MerchantStore = V5MerchantStore;
+
+/** 店铺列表摘要（列表接口只返回卡片用到的字段，完整店铺走 GET ?id） */
+export interface MerchantStoreSummary {
+  id: string;
+  status: StoreStatus;
+  updatedAt: number;
+  profile: Pick<StoreProfile, "name" | "category" | "city">;
+  completedLevels: MerchantLevelId[];
+}
 export type ForecastAssumptions = NonNullable<V5MerchantStore['profile']['forecastAssumptions']>;
 
 // ── 配送客群与利润分布模型（v4：POI + 规模 + 骑行路线 + 确定性计算） ──

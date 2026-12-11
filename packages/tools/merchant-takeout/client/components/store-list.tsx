@@ -1,17 +1,17 @@
 "use client";
 
 import { ArrowRight, Trash2, Store, MapPin, LineChart, Gamepad2, Copy } from "lucide-react";
-import type { MerchantStore } from "../../lib/types";
-import { getEffectiveCompletedLevels, LEVELS } from "../../lib/game";
+import type { MerchantStoreSummary } from "../../lib/types";
+import { LEVELS } from "../../lib/game";
 import { STATUS_META } from "./meta";
 
 interface StoreListProps {
-  stores: MerchantStore[];
+  stores: MerchantStoreSummary[];
   onOpen: (id: string) => void;
   onOpenGame: (id: string) => void;
   onDelete: (id: string) => void;
   onCreate: () => void;
-  onCopy: (store: MerchantStore) => void;
+  onCopy: (store: MerchantStoreSummary) => void;
   batchMode?: boolean;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
@@ -19,8 +19,8 @@ interface StoreListProps {
 
 const fmtTime = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
 
-function levelSummary(store: MerchantStore): { done: number; next: string } {
-  const done = getEffectiveCompletedLevels(store);
+function levelSummary(store: MerchantStoreSummary): { done: number; next: string } {
+  const done = store.completedLevels;
   const next = LEVELS.find((l) => !done.includes(l.id))?.name ?? "经营结算";
   return { done: done.length, next };
 }

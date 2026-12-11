@@ -8,7 +8,7 @@ import path from "node:path";
 import { createEmptyStore } from "./defaults";
 import { getEffectiveCompletedLevels } from "./game";
 import { merchantStoreV5Schema, type V5MerchantStore } from "./schema";
-import type { MerchantStore } from "./types";
+import type { MerchantStore, MerchantStoreSummary } from "./types";
 import { InvalidPersistedDataError, persistedDataIssues } from "./data-error";
 
 // ponytail: MERCHANT_TAKEOUT_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/stores
@@ -122,6 +122,20 @@ export function listStores(): MerchantStore[] {
     .filter((f) => f.endsWith(".json"))
     .map((f) => readV5(path.join(DIR, f)))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+export function listStoreSummaries(): MerchantStoreSummary[] {
+  return listStores().map((store) => ({
+    id: store.id,
+    status: store.status,
+    updatedAt: store.updatedAt,
+    profile: {
+      name: store.profile.name,
+      category: store.profile.category,
+      city: store.profile.city,
+    },
+    completedLevels: getEffectiveCompletedLevels(store),
+  }));
 }
 
 export function deleteStore(id: string): boolean {

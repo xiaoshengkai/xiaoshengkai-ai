@@ -15,7 +15,7 @@ import { createEmptyStore } from "../lib/defaults";
 import { deleteStoreData } from "../lib/store-delete";
 import { merchantStoreV5Schema } from "../lib/schema";
 import { z } from "zod";
-import { parseJsonRequest, withPersistedDataErrors } from "./request";
+import { parseJsonRequest, jsonResponse, withPersistedDataErrors } from "./request";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const storeSchema = merchantStoreV5Schema;
@@ -34,9 +34,9 @@ export async function GET(req: NextRequest) {
   if (id) {
     const store = readStore(id);
     if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
-    return NextResponse.json({ ok: true, store });
+    return jsonResponse(req, { ok: true, store });
   }
-  return NextResponse.json({ ok: true, stores: listStoreSummaries() });
+  return jsonResponse(req, { ok: true, stores: listStoreSummaries() });
 }
 
 export async function POST(req: NextRequest) {
@@ -86,7 +86,7 @@ export async function PUT(req: NextRequest) {
   const candidate = merchantStoreV5Schema.safeParse(next);
   if (!candidate.success) return invalidStore(candidate.error.issues);
   try {
-    return NextResponse.json({ ok: true, store: writeStore(candidate.data, expectedUpdatedAt) });
+    return jsonResponse(req, { ok: true, store: writeStore(candidate.data, expectedUpdatedAt) });
   } catch (error) {
     if (error instanceof StoreConflictError) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 409 });

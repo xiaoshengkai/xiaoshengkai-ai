@@ -1,6 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { gzipSync } from "node:zlib";
 import type { z } from "zod";
 import { InvalidPersistedDataError } from "../lib/data-error";
+
+export function jsonResponse(req: Request, data: unknown, init?: ResponseInit): NextResponse {
+  const body = JSON.stringify(data);
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", "application/json");
+  if ((req.headers.get("accept-encoding") ?? "").includes("gzip")) {
+    headers.set("Content-Encoding", "gzip");
+    return new NextResponse(gzipSync(body), { ...init, headers });
+  }
+  return new NextResponse(body, { ...init, headers });
+}
 
 export function persistedDataErrorResponse(error: unknown): NextResponse | null {
   return error instanceof InvalidPersistedDataError

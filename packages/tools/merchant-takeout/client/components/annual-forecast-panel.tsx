@@ -11,6 +11,8 @@ import ForecastEvidencePanel from './forecast-evidence-panel';
 import { createForecastConfigKey, isCurrentRequest, mergeAppliedForecast } from "../../lib/client-state";
 import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "../../lib/forecast-evidence";
 import { forecastEvidenceKey, isForecastStale, buildScenarioStore } from "../../lib/forecast-utils";
+import { forecastBlockers } from '../../lib/market-capacity';
+import MarketCapacityPanel from './market-capacity-panel';
 
 const HOURS: { key: BusinessHour; label: string }[] = [
   { key: "lunch", label: "午市" },
@@ -39,6 +41,8 @@ export default function AnnualForecastPanel({
   const audience = store.profile.audience;
   const audienceReady = !!audience?.confirmed;
   const evidence = comparableEvidence(store);
+  const blockers = forecastBlockers(store);
+  const capacityMode = store.profile.marketCapacity?.mode === 'capacity';
   const assumptions = store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS;
   const configReady = openMonth.trim() !== "" && audienceReady && businessHours.length > 0;
   const configKey = createForecastConfigKey(openMonth, audience, businessHours) + forecastEvidenceKey(store);
@@ -67,7 +71,7 @@ export default function AnnualForecastPanel({
   };
 
   const predict = async () => {
-    if (!configReady) return;
+    if (!configReady || blockers.length) return;
     const generation = ++predictGenerationRef.current;
     const requestedConfigKey = configKey;
     setPredicting(true);
@@ -126,27 +130,29 @@ export default function AnnualForecastPanel({
 
   return (
     <div className="space-y-4">
+      <MarketCapacityPanel store={store} onChange={onUpdate} />
       <section className="brutal p-3 text-xs space-y-1">
-        {store.annualForecast && isForecastStale(store) && <p className="text-orange">已采用预测的采样或测算依据发生变化，请重新生成；已有销量未被自动改写。</p>}
+        {store.annualForecast && isForecastStale(store) && <p className="text-orange">已采用预测的算法版本、采样或测算依据发生变化，请重新生成；已有销量未被自动改写。</p>}
         <h4 className="font-bold">开店前证据与可行性</h4>
         <p>可比样本 {evidence.included.length} 家 · 成熟竞店月售情景 P25 / 中位 / P75：{evidence.conservative} / {evidence.baseline} / {evidence.optimistic} 单（非准确率或置信区间）</p>
         {evidence.basis.map(x=><p key={x}>{x}</p>)}
         {evidence.excluded.map(x=><p key={x} className="text-orange">未用作锚点：{x}</p>)}
         {evidence.warnings.map(x=><p key={x} className="text-muted-foreground">{x}</p>)}
-        <p>无可比样本时不生成默认销量。利润、资金与保本分析请前往经营结算。</p>
+        <p>{capacityMode ? '容量模式不以竞店销量限制市场需求；以下竞店信息仅作校验。' : '竞店模式无可比样本时不生成默认销量。'}利润、资金与保本分析请前往经营结算。</p>
       </section>
       <section className="brutal p-3 text-xs space-y-2">
         <h4 className="font-bold">可调整情景假设（不是 AI 已验证的数据）</h4>
+        {capacityMode && <p>容量模式不使用下方capture三档，也不叠加投放订单；仅共用日产能和营业天数。市场获取份额在上方单独确认。</p>}
         <p>竞店总月售包含其老客和推广；以下比例是本店相对竞店的基础获客水平。默认 30% / 50% / 80% 仅为待校正的压力情景，不是行业统计。</p>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {([['captureLow','保守获客比例 0–1'],['captureBase','基准获客比例 0–1'],['captureHigh','较好获客比例 0–1'],['operatingDays','每月营业天数'],['dailyCapacity','日承接上限（未知留空）'],['promotionBudget','月投放预算'],['incrementalCostLow','较低增量成本 元/单'],['incrementalCostBase','基准增量成本 元/单'],['incrementalCostHigh','较高增量成本 元/单']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step={key.startsWith('capture') ? '.05':'1'} value={assumptions[key] ?? ''} onChange={e=>{
+          {([['captureLow','保守获客比例 0–1'],['captureBase','基准获客比例 0–1'],['captureHigh','较好获客比例 0–1'],['operatingDays','每月营业天数'],['dailyCapacity','日承接上限（未知留空）'],['promotionBudget','月投放预算'],['incrementalCostLow','较低增量成本 元/单'],['incrementalCostBase','基准增量成本 元/单'],['incrementalCostHigh','较高增量成本 元/单']] as const).filter(([key])=>!capacityMode || key==='operatingDays' || key==='dailyCapacity').map(([key,label])=><label key={key}>{label}<input type="number" min="0" step={key.startsWith('capture') ? '.05':'1'} value={assumptions[key] ?? ''} onChange={e=>{
             const next = {...assumptions,[key]:e.target.value === '' && (key==='dailyCapacity'||key.startsWith('incremental')) ? null:Number(e.target.value)};
             onUpdate({...store,profile:{...store.profile,forecastAssumptions:next}});
             setForecast(null);
           }} className="w-full border-2 border-border bg-card p-1"/></label>)}
         </div>
         <p>推广成本必须指净增订单成本，已扣除自然单挤占；未填写则不生成推广订单。预算上限未设置时不启用投放。产能未知时只提示，不凭人员数量推算。</p>
-        {assumptions.promotionBudget>0 && <p>推广敏感性：相同预算 ¥{assumptions.promotionBudget}，低/基准/高成本对应约 {[assumptions.incrementalCostLow,assumptions.incrementalCostBase,assumptions.incrementalCostHigh].map(c=>c ? Math.floor(assumptions.promotionBudget/c):'未知').join(' / ')} 单净增（封顶前）。</p>}
+        {!capacityMode && assumptions.promotionBudget>0 && <p>推广敏感性：相同预算 ¥{assumptions.promotionBudget}，低/基准/高成本对应约 {[assumptions.incrementalCostLow,assumptions.incrementalCostBase,assumptions.incrementalCostHigh].map(c=>c ? Math.floor(assumptions.promotionBudget/c):'未知').join(' / ')} 单净增（封顶前）。</p>}
       </section>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -177,7 +183,7 @@ export default function AnnualForecastPanel({
 
       <button
         onClick={() => void predict()}
-        disabled={!configReady || !evidence.included.length || predicting}
+        disabled={!configReady || blockers.length > 0 || predicting}
         className="brutal-btn inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold bg-blue text-white disabled:opacity-50"
       >
         {predicting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
@@ -189,9 +195,9 @@ export default function AnnualForecastPanel({
           需先选择开业月份、确认客群构成并选择营业时段。
         </div>
       )}
-      {configReady && evidence.included.length === 0 && (
+      {configReady && blockers.length > 0 && (
         <div className="text-[11px] text-orange">
-          还没有可比竞店样本：请在第 2 关选址的「竞店采样」中，为至少一家同类竞店（品类一致、月售为精确订单数、距离在配送范围内）截图采样并确认。
+          {blockers.join(' ')}
         </div>
       )}
 

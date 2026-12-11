@@ -10,7 +10,7 @@ export function forecastEvidenceKey(store: MerchantStore): string {
   const value = JSON.stringify([profile,store.locations.find(l=>l.selected),store.deliveryDemand,store.materials,store.products,store.baskets,store.activities,store.platformRules,store.staffing,store.costs,store.loss,store.tax]);
   let hash = 2166136261;
   for (let i=0;i<value.length;i++) hash = Math.imul(hash ^ value.charCodeAt(i),16777619);
-  return `evidence-v2:${(hash>>>0).toString(16)}`;
+  return `evidence-v3:${(hash>>>0).toString(16)}`;
 }
 
 export type ForecastScenario = "conservative" | "baseline" | "optimistic";
@@ -37,7 +37,7 @@ export function isForecastStale(store: MerchantStore): boolean {
   if (!store.sales || store.sales.length < 12) return true;
   const f = store.annualForecast;
   if (!f || !f.config) return true;
-  return !forecastConfigMatchesStore(store, f.config) || (f.evidenceKey !== undefined && f.evidenceKey !== forecastEvidenceKey(store));
+  return !forecastConfigMatchesStore(store, f.config) || f.evidenceKey !== forecastEvidenceKey(store);
 }
 
 /** 构建指定情景的虚拟店铺：sales[].naturalOrders 使用对应情景值 */

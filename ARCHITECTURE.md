@@ -233,6 +233,12 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ## 外卖开店模拟器（merchant-takeout 工具）
 
+### 市场容量预测（2026-12-11）
+
+- `lib/market-capacity.ts`复用`audience-potential.ts`，计算范围内目标客群月需求、独立本店份额三档和未知规模敏感性；`capacityReviewKey`与`forecastBlockers`统一前后端确认门禁。
+- `annual-forecast.ts#buildAnnualMonths`支持capacity/competitor分支，容量逐类季节化、不重复时段/竞店capture/推广加成；`forecast-utils.ts`以evidence-v3标记算法升级失效，旧销量保留。
+- `client/components/market-capacity-panel.tsx`提供模式切换、无默认份额输入、成熟期需求/单量、主体核对和竞店参考，嵌入annual-forecast-panel；`schema.ts`扩展兼容可选profile.marketCapacity。
+
 ### 竞店采样工作区（2026-12-11）
 
 - `lib/competitor-import.ts`：前后端图片限制（12张/单张8MB/总24MB）、完整分店名归组、来源与冲突、显式新增/更新、菜单合并纯函数。

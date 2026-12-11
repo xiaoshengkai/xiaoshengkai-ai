@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
+import { forecastEvidenceKey } from '../merchant-takeout/lib/forecast-utils';
 
 process.env.MERCHANT_TAKEOUT_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-stores-"));
 process.env.MERCHANT_TAKEOUT_SNAPSHOTS_DIR = mkdtempSync(path.join(tmpdir(), "mt-api-snapshots-"));
@@ -380,6 +381,7 @@ test("年度预测 apply 拒绝同店铺版本中被篡改的预测配置", asyn
   };
   store = writeStore({ ...store, profile: { ...store.profile, ...config } });
   const forecast = {
+    evidenceKey: forecastEvidenceKey(store),
     id: randomUUID(), createdAt: Date.now(), sourceUpdatedAt: store.updatedAt,
     config, months: buildAnnualMonths(store, config),
     confidence: "medium", basis: [], sources: [], assumptions: [], missing: [],
@@ -418,6 +420,7 @@ test("年度预测 apply 拒绝非连续月份、超预算和任意店铺变更�
   store = writeStore({ ...store, profile: { ...store.profile, ...config, promotionBudgetCap: 100 } });
   const months = buildAnnualMonths(store, config);
   const forecast = {
+    evidenceKey: forecastEvidenceKey(store),
     id: randomUUID(), createdAt: Date.now(), sourceUpdatedAt: store.updatedAt, config, months,
     confidence: "medium", basis: [], sources: [], assumptions: [], missing: [],
   };

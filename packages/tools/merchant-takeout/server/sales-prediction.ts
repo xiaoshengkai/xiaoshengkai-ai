@@ -16,6 +16,7 @@ import type { AnnualForecastConfig } from "../lib/types";
 import { z } from "zod";
 import { annualForecastDraftSchema } from "../lib/schema";
 import { comparableEvidence } from "../lib/forecast-evidence";
+import { forecastBlockers } from '../lib/market-capacity';
 import { parseJsonRequest, persistedDataErrorResponse } from "./request";
 
 const configSchema = z.strictObject({
@@ -59,6 +60,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
           if (store.annualForecast?.id === forecast.id) return NextResponse.json({ok:true,forecast,store});
+          if (!forecast.evidenceKey?.startsWith('evidence-v3:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
           if (!forecast.evidenceKey && forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
@@ -86,7 +88,8 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
         if (!forecastConfigMatchesStore(store, config)) {
           return NextResponse.json({ ok: false, error: "预测配置尚未保存，请保存后重试" }, { status: 409 });
         }
-        if (!comparableEvidence(store).included.length) return NextResponse.json({ ok: false, error: "没有可比的精确订单口径竞店样本，请先采样并确认；当前可查看保本与自填销量情景" }, { status: 400 });
+        const blockers = forecastBlockers(store);
+        if (blockers.length) return NextResponse.json({ ok: false, error: blockers.join(' ') }, { status: 400 });
         const forecast = await predictAnnualForecast(store, config, getWorkflowModel);
         return NextResponse.json({ ok: true, forecast });
       } catch (error) {

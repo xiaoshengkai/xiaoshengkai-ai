@@ -231,6 +231,12 @@ export const merchantStoreV5Schema = z.strictObject({
     openMonth: z.union([month, z.literal("")]),
     audience: audienceSchema,
     audiencePotential: audiencePotentialSchema.optional(),
+    marketCapacity: z.strictObject({
+      mode: z.enum(['competitor', 'capacity']),
+      shareLow: nullable(ratio), shareBase: nullable(ratio), shareHigh: nullable(ratio),
+      confirmed: z.boolean(),
+      reviewedKey: z.string().optional(),
+    }).refine(a => !a.confirmed || (a.shareLow !== null && a.shareBase !== null && a.shareHigh !== null && a.shareLow <= a.shareBase && a.shareBase <= a.shareHigh), { message: '确认容量预测须填写递增的三档本店获取份额' }).optional(),
     businessHours: z.array(z.enum(["lunch", "dinner", "lateNight"]))
       .refine((hours) => new Set(hours).size === hours.length, { message: "营业时段不能重复" }),
   }),

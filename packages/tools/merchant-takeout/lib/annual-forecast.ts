@@ -24,6 +24,7 @@ import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "./forecast-evi
 import { calculateSimulation, buildPhases } from "./calculate";
 import { buildDemandSupport } from "./delivery-demand";
 import { forecastEvidenceKey } from "./forecast-utils";
+import { marketCapacity, forecastBlockers } from './market-capacity';
 
 const r2 = (n: number) => Math.round(n);
 
@@ -66,6 +67,9 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
   const priceAcc = basketPriceAcceptance(store); // 周边价格接受度（竞店热销数据驱动）
   const evidence = comparableEvidence(store);
   const assumptions = store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS;
+  const capacityMode = store.profile.marketCapacity?.mode === 'capacity';
+  const market = capacityMode ? marketCapacity(store) : null;
+  if (capacityMode && forecastBlockers(store).length) throw new Error(forecastBlockers(store).join(' '));
 
   return Array.from({ length: 12 }, (_, i) => {
     const monthIndex = (i + 1) as MonthIndex;
@@ -73,24 +77,25 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
     const calendarNum = Number(cal.split("-")[1] ?? 1);
 
     const ramp = rampFactor(i + 1);
-    const aud = weightedAudienceFactor(audience, calendarNum);
+    const monthlyMarket = capacityMode ? marketCapacity(store, calendarNum) : null;
+    const aud = market ? (market.total > 0 ? monthlyMarket!.total / market.total : 1) : weightedAudienceFactor(audience, calendarNum);
     const cat = categoryFactor(category, calendarNum);
     const factor = ramp * aud * cat * hours * priceAcc.factor;
     const tags = seasonTags(calendarNum, category, audience ?? { students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false });
     const reasons = [
-      ...evidence.warnings,
+      ...(market?.warnings ?? evidence.warnings),
       ...(tags.length > 0 ? [`${cal} 属于${tags.join("、")}`] : []),
       `爬坡系数 ${ramp.toFixed(2)}，客群系数 ${aud.toFixed(2)}，品类系数 ${cat.toFixed(2)}`,
       ...(priceAcc.reason ? [priceAcc.reason] : []),
     ];
 
     const capacity = assumptions.dailyCapacity === null ? Infinity : assumptions.dailyCapacity * assumptions.operatingDays;
-    const budget = store.profile.promotionBudgetCap > 0 ? Math.min(assumptions.promotionBudget, store.profile.promotionBudgetCap) : 0;
+    const budget = !capacityMode && store.profile.promotionBudgetCap > 0 ? Math.min(assumptions.promotionBudget, store.profile.promotionBudgetCap) : 0;
     const baselinePromo = assumptions.incrementalCostBase ? Math.floor(budget / assumptions.incrementalCostBase) : 0;
-    const baseline = Math.min(capacity, Math.max(0, r2(base.baseline * factor * assumptions.captureBase)));
-    const conservative = Math.min(capacity, Math.max(0, r2(base.conservative * factor * assumptions.captureLow)));
-    const optimistic = Math.min(capacity, Math.max(0, r2(base.optimistic * factor * assumptions.captureHigh)));
-    reasons.push(`新店相对竞店获客水平假设 ${assumptions.captureLow}/${assumptions.captureBase}/${assumptions.captureHigh}（非实测）`);
+    const baseline = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.baseline * ramp * cat * priceAcc.factor : base.baseline * factor * assumptions.captureBase)));
+    const conservative = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.conservative * ramp * cat * priceAcc.factor : base.conservative * factor * assumptions.captureLow)));
+    const optimistic = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.optimistic * ramp * cat * priceAcc.factor : base.optimistic * factor * assumptions.captureHigh)));
+    reasons.push(capacityMode ? `市场容量模式：按各类人口需求×本店份额逐月求和；不叠加竞店capture或时段1.1；推广净增未验证，保持0。` : `新店相对竞店获客水平假设 ${assumptions.captureLow}/${assumptions.captureBase}/${assumptions.captureHigh}（非实测）`);
     if (assumptions.dailyCapacity) reasons.push(`月产能上限 ${capacity} 单（${assumptions.operatingDays}天）`);
     if (budget) reasons.push(`推广预算 ${budget} 元，增量成本假设 ${assumptions.incrementalCostLow ?? '?'}/${assumptions.incrementalCostBase ?? '?'}/${assumptions.incrementalCostHigh ?? '?'} 元/单；须为扣除自然挤占后的增量成本，不另算复购`);
 
@@ -198,6 +203,11 @@ function buildContext(store: MerchantStore, config: AnnualForecastConfig): strin
   const support = demand && loc ? buildDemandSupport(config.audience, demand.destinations, demand.subjects, loc, base.baseline) : null;
   return [
     `品类：${store.profile.category || "未填"}，城市：${store.profile.city || "未填"}`,
+    ...(store.profile.marketCapacity?.mode === 'capacity' ? [
+      `当前为市场容量模式，不以竞店决定订单总量。区域目标客群月需求 ${marketCapacity(store).total}；本店三档份额 ${JSON.stringify(store.profile.marketCapacity)}。`,
+      `实际逐月订单 ${JSON.stringify(buildAnnualMonths(store, config).map(m => ({ month: m.calendarMonth, baseline: m.baseline, promotionOrders: m.promotionOrders })))}`,
+      ...marketCapacity(store).warnings,
+    ] : []),
     `计划开业月：${config.openMonth}`,
     `客群构成：大学生 ${a.students}% / 上班族 ${a.workers}% / 居民 ${a.residents}% / 商圈客流 ${a.shoppers}% / 其他 ${a.other}%`,
     `营业时段：${(config.businessHours ?? []).join("、") || "未选"}`,
@@ -240,7 +250,7 @@ export async function predictAnnualForecast(
 ): Promise<AnnualForecastDraft> {
   const det = buildAnnualMonths(store, config);
   const wrap = (months: AnnualForecastMonth[], extra: Partial<AnnualForecastDraft> = {}): AnnualForecastDraft => {
-    const conf = computeConfidence(store, (extra.sources?.length ?? 0) > 0);
+  const conf = computeConfidence(store, (extra.sources?.length ?? 0) > 0);
     return {
       id: randomUUID(),
       evidenceKey: forecastEvidenceKey(store),
@@ -251,9 +261,11 @@ export async function predictAnnualForecast(
       confidence: conf.confidence,
       score: conf.score,
       suggestions: conf.suggestions,
-       basis: comparableEvidence(store).basis,
+       basis: store.profile.marketCapacity?.mode === 'capacity'
+         ? [`市场容量：区域目标客群月需求 ${Math.round(marketCapacity(store).total)}，本店成熟期基准 ${Math.round(marketCapacity(store).baseline)} 单/月。`, ...comparableEvidence(store).basis.map(x => `竞店校验（不参与容量总量）：${x}`)]
+         : comparableEvidence(store).basis,
       sources: [],
-       assumptions: comparableEvidence(store).warnings,
+       assumptions: store.profile.marketCapacity?.mode === 'capacity' ? marketCapacity(store).warnings : comparableEvidence(store).warnings,
        missing: comparableEvidence(store).excluded,
       ...extra,
     };
@@ -275,9 +287,11 @@ export async function predictAnnualForecast(
     const conf = computeConfidence(store, parsed.sources.length > 0);
     return {
       ...wrap(parsed.months, {
-          basis: [...comparableEvidence(store).basis,'实际公式：竞店分位 × 获客假设 × 爬坡 × 客群季节 × 品类季节 × 时段 × 价格；产能封顶。AI不修改计算数值。'],
+           basis: store.profile.marketCapacity?.mode === 'capacity'
+             ? [`实际公式：各类有效人数 × 目标年龄比例 × 品类频次 × 可服务比例 × 距离衰减 × 本店份额 × 各类季节，再乘爬坡、品类与价格系数，产能封顶；不叠加竞店销量或时段1.1。`, ...comparableEvidence(store).basis.map(x => `竞店校验：${x}`)]
+             : [...comparableEvidence(store).basis,'实际公式：竞店分位 × 获客假设 × 爬坡 × 客群季节 × 品类季节 × 时段 × 价格；产能封顶。AI不修改计算数值。'],
          sources: [], // 此调用未联网，AI 自报 URL 不作为核实来源。
-          assumptions: comparableEvidence(store).warnings,
+           assumptions: store.profile.marketCapacity?.mode === 'capacity' ? marketCapacity(store).warnings : comparableEvidence(store).warnings,
          missing: [...comparableEvidence(store).excluded, ...parsed.missing],
       }),
       confidence: conf.confidence,

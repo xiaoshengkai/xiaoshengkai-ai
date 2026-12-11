@@ -73,6 +73,22 @@ test("截图草稿保留未知、下限、单位与价格原文，越界评分�
   assert.equal("invented" in stripped, false);
 });
 
+test("品类模糊匹配：公共关键词即算同类，商品件数仍排除", () => {
+  const store = fullStore();
+  const loc = store.locations.find(l => l.selected)!;
+  loc.deliveryRadius = 3;
+  const c1 = { id: 'c1', name: '炸鸡A', distance: 1, category: '炸鸡炸物', monthlyOrders: 900, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], sample: { platform: '淘宝闪购', sampledAt: '2026-12-11', images: [], observed: { name: '', category: '', distance: 1, monthlyOrders: 900, orderText: '', orderKind: 'lower-bound' as const, orderUnit: 'unknown' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] }, confirmed: { name: '', category: '', distance: 1, monthlyOrders: 900, orderText: '', orderKind: 'lower-bound' as const, orderUnit: 'unknown' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] } } };
+  const c2 = { id: 'c2', name: '炸鸡B', distance: 2, category: '银泰城炸鸡炸物', monthlyOrders: 2000, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], sample: { platform: '淘宝闪购', sampledAt: '2026-12-11', images: [], observed: { name: '', category: '', distance: 2, monthlyOrders: 2000, orderText: '', orderKind: 'exact' as const, orderUnit: 'orders' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] }, confirmed: { name: '', category: '', distance: 2, monthlyOrders: 2000, orderText: '', orderKind: 'exact' as const, orderUnit: 'orders' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] } } };
+  const cItems = { id: 'c3', name: '炸鸡C', distance: 1, category: '炸鸡汉堡', monthlyOrders: 3000, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], sample: { platform: '淘宝闪购', sampledAt: '2026-12-11', images: [], observed: { name: '', category: '', distance: 1, monthlyOrders: 3000, orderText: '', orderKind: 'exact' as const, orderUnit: 'items' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] }, confirmed: { name: '', category: '', distance: 1, monthlyOrders: 3000, orderText: '', orderKind: 'exact' as const, orderUnit: 'items' as const, avgTicket: 0, rating: 4.5, activities: '', hours: '', note: '', hotProducts: [], conflicts: [] } } };
+  loc.competitorList = [c1, c2, cItems];
+  const ev = comparableEvidence(store);
+  assert.equal(ev.included.length, 2);
+  assert.equal(ev.baseline, 2000);
+  assert.ok(ev.excluded.some((x) => x.includes('炸鸡C') && x.includes('商品件数')));
+  assert.ok(ev.warnings.some((w) => w.includes('下限')));
+  assert.ok(ev.basis.some((b) => b.includes('（下限）')));
+});
+
 test("无证据不由POI制造订单，竞店同名去重且不同品类排除", () => {
   const store = fullStore();
   store.profile.category = '炸鸡汉堡';

@@ -27,19 +27,29 @@ export const POST = withPersistedDataErrors(async (req: NextRequest) => {
       buffers.push(await sharp(source, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2000, height: 4000, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer());
     }
   } catch { return NextResponse.json({ ok: false, error: "截图须为有效 PNG、JPEG 或 WebP 图片" }, { status: 400 }); }
-  try {
-    const response = await callMultimodalLLM({ system: SAMPLE_PROMPT, user: "请解析同一家竞店截图。", images: buffers.map(b => `data:image/jpeg;base64,${b.toString("base64")}`), maxTokens: 6000 });
-    const draft = parseCompetitorSample(typeof response === "string" ? response : response.text);
-    const images: string[] = [];
-    const dir = mkdtempSync(join(tmpdir(), "merchant-sample-"));
-    try { for (let i = 0; i < buffers.length; i++) {
-      const filePath = join(dir, `${i}.jpg`);
-      writeFileSync(filePath, buffers[i]);
-      images.push(addMedia({ filePath, title: `竞店截图-${i + 1}`, mime: "image/jpeg", kind: "merchant-sample" }));
-    } } finally { rmSync(dir, { recursive: true, force: true }); }
-    return NextResponse.json({ ok: true, draft, images });
-  } catch (error) {
-    console.error("[merchant-sample] 识别失败", error);
+  // ponytail: 视觉模型偶发返回空/非 JSON，重试一次兜瞬时抖动；仍失败再报错。
+  let draft: ReturnType<typeof parseCompetitorSample> | null = null;
+  let lastText = "";
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2 && !draft; attempt++) {
+    try {
+      const response = await callMultimodalLLM({ system: SAMPLE_PROMPT, user: "请解析同一家竞店截图。", images: buffers.map(b => `data:image/jpeg;base64,${b.toString("base64")}`), maxTokens: 6000 });
+      lastText = typeof response === "string" ? response : response.text;
+      draft = parseCompetitorSample(lastText);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!draft) {
+    console.error("[merchant-sample] 识别失败", lastError instanceof Error ? lastError.message : lastError, "| 返回片段:", lastText.slice(0, 500));
     return NextResponse.json({ ok: false, error: "截图识别失败，请重试或手动录入；竞店数据未修改" }, { status: 502 });
   }
+  const images: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "merchant-sample-"));
+  try { for (let i = 0; i < buffers.length; i++) {
+    const filePath = join(dir, `${i}.jpg`);
+    writeFileSync(filePath, buffers[i]);
+    images.push(addMedia({ filePath, title: `竞店截图-${i + 1}`, mime: "image/jpeg", kind: "merchant-sample" }));
+  } } finally { rmSync(dir, { recursive: true, force: true }); }
+  return NextResponse.json({ ok: true, draft, images });
 });

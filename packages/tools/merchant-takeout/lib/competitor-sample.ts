@@ -16,8 +16,8 @@ export const competitorSampleSchema = z.strictObject({
 });
 export type CompetitorSample = z.infer<typeof competitorSampleSchema>;
 
-// ponytail: 视觉模型常把数值写成字符串（"2000" / "1000+"），schema 要求 number|null。
-// 纯数字转 number，非纯数字转 null（原文已由 orderText/priceText 保留）。
+// ponytail: 视觉模型输出不稳定——数值写成字符串、字符串字段给 null、字段缺失、rating 超 5、枚举乱填。
+// 这里把任意形状归一化成一个字段齐全的对象，再交给 schema 校验，避免因模型抖动 502。
 function coerceNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value !== "string") return null;
@@ -27,30 +27,60 @@ function coerceNumber(value: unknown): number | null {
   return null;
 }
 
-const NUMERIC_FIELDS = ["distance", "monthlyOrders", "avgTicket", "rating"] as const;
-const HOT_NUMERIC_FIELDS = ["actualPrice", "monthlySales"] as const;
+function coerceString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
 
-function normalizeSample(raw: Record<string, unknown>) {
-  const out: Record<string, unknown> = { ...raw };
-  for (const key of NUMERIC_FIELDS) {
-    if (key in out) out[key] = coerceNumber(out[key]);
-  }
-  if (Array.isArray(out.hotProducts)) {
-    out.hotProducts = out.hotProducts.map((p) => {
-      if (typeof p !== "object" || p === null) return p;
-      const q: Record<string, unknown> = { ...(p as Record<string, unknown>) };
-      for (const key of HOT_NUMERIC_FIELDS) {
-        if (key in q) q[key] = coerceNumber(q[key]);
-      }
-      return q;
-    });
-  }
-  return out;
+function normalizeSample(raw: unknown) {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rating = coerceNumber(r.rating);
+  const hotProducts = Array.isArray(r.hotProducts)
+    ? r.hotProducts
+        .filter((p): p is Record<string, unknown> => !!p && typeof p === "object")
+        .slice(0, 30)
+        .map((p) => ({
+          name: coerceString(p.name),
+          actualPrice: coerceNumber(p.actualPrice),
+          monthlySales: coerceNumber(p.monthlySales),
+          priceText: coerceString(p.priceText),
+          salesText: coerceString(p.salesText),
+          note: coerceString(p.note),
+        }))
+    : [];
+  const conflicts = Array.isArray(r.conflicts)
+    ? r.conflicts.filter((x): x is string => typeof x === "string").slice(0, 30)
+    : [];
+  return {
+    name: coerceString(r.name),
+    category: coerceString(r.category),
+    distance: coerceNumber(r.distance),
+    monthlyOrders: coerceNumber(r.monthlyOrders),
+    orderText: coerceString(r.orderText),
+    orderKind: r.orderKind === "exact" || r.orderKind === "lower-bound" ? r.orderKind : "unknown",
+    orderUnit: r.orderUnit === "orders" || r.orderUnit === "items" ? r.orderUnit : "unknown",
+    avgTicket: coerceNumber(r.avgTicket),
+    rating: rating !== null && rating > 5 ? null : rating,
+    activities: coerceString(r.activities),
+    hours: coerceString(r.hours),
+    note: coerceString(r.note),
+    hotProducts,
+    conflicts,
+  };
 }
 
 export function parseCompetitorSample(text: string): CompetitorSample {
-  const json = text.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
-  return competitorSampleSchema.parse(normalizeSample(JSON.parse(json)));
+  const raw = String(text ?? "").trim();
+  if (!raw) throw new Error("模型未返回内容");
+  const stripped = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripped);
+  } catch {
+    const match = stripped.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("模型返回无法解析为 JSON");
+    parsed = JSON.parse(match[0]);
+  }
+  return competitorSampleSchema.parse(normalizeSample(parsed));
 }
 
 export const SAMPLE_PROMPT = `从同一家外卖竞店的多张截图提取公开可见信息，仅输出一个 JSON 对象。

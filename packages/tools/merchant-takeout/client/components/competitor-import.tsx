@@ -111,7 +111,7 @@ export default function CompetitorImport({ storeId, competitors, onChange }: { s
 
     <label className="block cursor-pointer border-2 border-dashed border-border bg-card p-4 text-center hover:bg-muted/40">
       <span className="font-bold text-foreground">添加竞店截图</span>
-      <span className="block text-muted-foreground mt-0.5">可多选 / 拖拽，最多 6 张，每张 ≤8MB</span>
+      <span className="block text-muted-foreground mt-0.5">请只上传同一家竞店的截图（不同店铺请分次采样）· 最多 6 张，每张 ≤8MB</span>
       <input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => addFiles(e.target.files)} className="sr-only" />
     </label>
 

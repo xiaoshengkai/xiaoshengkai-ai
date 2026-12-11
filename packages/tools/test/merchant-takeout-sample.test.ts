@@ -31,15 +31,46 @@ test("视觉模型返回字符串数值时归一化为 number 或 null", () => {
   assert.equal(lower.hotProducts[0].monthlySales, null);
 });
 
-test("截图草稿保留未知、下限、单位与价格原文，拒绝伪造字段", () => {
+test("null 字符串字段/缺失字段/非法枚举/超界评分归一化为默认值", () => {
+  const r1 = parseCompetitorSample(JSON.stringify({ name: "店", category: null, monthlyOrders: 1000, activities: null, hours: undefined, orderKind: "乱填", orderUnit: 123, rating: 9, hotProducts: null, conflicts: "x" }));
+  assert.equal(r1.category, "");
+  assert.equal(r1.activities, "");
+  assert.equal(r1.hours, "");
+  assert.equal(r1.orderKind, "unknown");
+  assert.equal(r1.orderUnit, "unknown");
+  assert.equal(r1.rating, null);
+  assert.deepEqual(r1.hotProducts, []);
+  assert.deepEqual(r1.conflicts, []);
+
+  const r2 = parseCompetitorSample(JSON.stringify({ name: "店", hotProducts: [{ name: "套餐", monthlySales: null, priceText: null }] }));
+  assert.equal(r2.distance, null);
+  assert.equal(r2.monthlyOrders, null);
+  assert.equal(r2.avgTicket, null);
+  assert.equal(r2.orderText, "");
+  assert.equal(r2.note, "");
+  assert.equal(r2.hotProducts[0].priceText, "");
+  assert.equal(r2.hotProducts[0].monthlySales, null);
+});
+
+test("非 JSON 包裹时提取第一个对象，空内容抛明确错误", () => {
+  const r = parseCompetitorSample('好的，识别结果如下：\n```json\n{"name":"店","monthlyOrders":900,"orderKind":"lower-bound"}\n```\n以上。');
+  assert.equal(r.name, "店");
+  assert.equal(r.monthlyOrders, 900);
+  assert.equal(r.orderKind, "lower-bound");
+  assert.throws(() => parseCompetitorSample("   "), /模型未返回内容/);
+  assert.throws(() => parseCompetitorSample("不是 JSON 的纯文本"), /无法解析为 JSON/);
+});
+
+test("截图草稿保留未知、下限、单位与价格原文，越界评分与未知字段被归一化", () => {
   const raw = { name: "店A", category: "炸鸡汉堡", distance: null, monthlyOrders: 1000, orderText: "月售1000+", orderKind: "lower-bound", orderUnit: "unknown", avgTicket: null, rating: 4.8,
     activities: "", hours: "", note: "", hotProducts: [{ name: "套餐", actualPrice: null, monthlySales: null, priceText: "会员专享9.9", salesText: "", note: "非普适价" }], conflicts: [] };
   const result = parseCompetitorSample(JSON.stringify(raw));
   assert.equal(result.avgTicket, null);
   assert.equal(result.orderKind, "lower-bound");
   assert.equal(result.hotProducts[0].actualPrice, null);
-  assert.throws(() => parseCompetitorSample(JSON.stringify({ ...raw, rating: 9 })));
-  assert.throws(() => parseCompetitorSample(JSON.stringify({ ...raw, invented: true })));
+  assert.equal(parseCompetitorSample(JSON.stringify({ ...raw, rating: 9 })).rating, null);
+  const stripped = parseCompetitorSample(JSON.stringify({ ...raw, invented: true })) as unknown as Record<string, unknown>;
+  assert.equal("invented" in stripped, false);
 });
 
 test("无证据不由POI制造订单，竞店同名去重且不同品类排除", () => {

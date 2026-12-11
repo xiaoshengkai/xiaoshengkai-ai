@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Camera } from "lucide-react";
 import type { Competitor } from "../../lib/types";
 import { competitorSampleSchema, type CompetitorSample } from "../../lib/competitor-sample";
 import { BASE } from "../../../client/base";
@@ -43,9 +44,21 @@ export default function CompetitorImport({ storeId, competitors, onChange }: { s
     onChange(old ? competitors.map(c => c.id === old.id ? row : c) : [...competitors, row]);
     setDraft(null); setObserved(null);
   };
-  return <section className="brutal p-3 space-y-3 text-xs">
-    <h4 className="font-bold">截图采样 · 识别后可修改，确认才提交</h4>
-    <label className="block">上传同一家竞店的截图（1–6 张，每张 ≤8MB）<input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => void upload(e.target.files)} className="block mt-2" /></label>
+  return <section className="brutal bg-yellow-soft p-3 space-y-3 text-xs">
+    <div className="flex items-center gap-2 border-b-2 border-border pb-2">
+      <span className="w-7 h-7 border-2 border-border bg-card flex items-center justify-center shrink-0">
+        <Camera className="w-4 h-4" />
+      </span>
+      <div>
+        <h4 className="font-bold text-foreground">截图采样</h4>
+        <p className="text-[11px] text-muted-foreground">识别后可修改，确认才提交</p>
+      </div>
+    </div>
+    <label className="block cursor-pointer border-2 border-dashed border-border bg-card p-4 text-center hover:bg-muted/40">
+      <span className="font-bold text-foreground">上传同一家竞店的截图</span>
+      <span className="block text-muted-foreground mt-0.5">1–6 张，每张 ≤8MB</span>
+      <input aria-label="竞店截图" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => void upload(e.target.files)} className="sr-only" />
+    </label>
     {busy && <p role="status">正在识别截图，尚未修改竞店数据…</p>}
     {error && <p role="alert" className="text-orange">{error}</p>}
     {!draft && competitors.some(c=>c.sample) && <div className="flex flex-wrap gap-2">{competitors.filter(c=>c.sample).map(c=><button key={c.id} type="button" disabled={busy} className="brutal-btn px-2 py-1" onClick={()=>{

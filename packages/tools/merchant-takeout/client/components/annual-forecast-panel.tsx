@@ -189,6 +189,11 @@ export default function AnnualForecastPanel({
           需先选择开业月份、确认客群构成并选择营业时段。
         </div>
       )}
+      {configReady && evidence.included.length === 0 && (
+        <div className="text-[11px] text-orange">
+          还没有可比竞店样本：请在第 2 关选址的「竞店采样」中，为至少一家同类竞店（品类一致、月售为精确订单数、距离在配送范围内）截图采样并确认。
+        </div>
+      )}
 
       {!forecast && store.annualForecast && <section className="space-y-3"><h3 className="text-sm font-bold">已采用的年度流量趋势{isForecastStale(store)&&<span className="ml-2 text-orange text-xs">依据已变化，待重新测算</span>}</h3><AnnualForecastChart months={store.annualForecast.months}/></section>}
       {forecast && (

@@ -42,7 +42,7 @@ function othersDetails(others) {
   return others.map((o) => `
     <details class="oprovider">
       <summary><b>${esc(o.prefix)}</b> · ${o.count} 模型</summary>
-      <div class="chips">${chips(o.sample)}<span class="chip dim">+${Math.max(0, o.count - o.sample.length)} 更多</span></div>
+      <div class="chips">${chips(o.models)}</div>
     </details>`).join("");
 }
 
@@ -95,7 +95,9 @@ h2 .tag{font-family:var(--font-mono);font-size:12px;font-weight:800;background:v
 .pmeta{font-family:var(--font-mono);font-size:11.5px;color:#555}
 .removed{margin-top:10px;font-family:var(--font-mono);font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .oprovider{background:var(--bg);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:10px 14px;margin-bottom:8px}
-.oprovider summary{cursor:pointer;font-family:var(--font-mono);font-size:13px;font-weight:700;list-style:none}
+.oprovider summary{cursor:pointer;font-family:var(--font-mono);font-size:13px;font-weight:700;list-style:none;display:flex;align-items:center;gap:6px}
+.oprovider summary::before{content:"▸";transition:transform .15s}
+.oprovider[open] summary::before{transform:rotate(90deg)}
 .oprovider summary::-webkit-details-marker{display:none}
 .oprovider .chips{margin-top:10px}
 .empty{text-align:center;padding:24px;font-family:var(--font-mono);font-size:13px;color:#888;font-weight:700}

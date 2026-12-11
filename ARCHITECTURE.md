@@ -109,7 +109,7 @@ ai-engineer-journey/
     │   └── corp-egress/         # 内网出口隧道（Mac 侧常驻：本机 SOCKS5 + ssh -R 反投给服务器，见「内网出口」）
     ├── tasks/                   # 定时任务（@app/tasks，详见「定时任务系统」+「贝壳房源跟踪」）
     │   └── tasks/beike-houses/  # 贝壳房源跟踪（config/fetcher/parser/filter/diff/store/generate-dashboard，全在包内自包含）
-    │   └── tasks/model-watch/   # 模型观察站（catalog.json 手工维护市面上模型清单；每日读 selection/providers 与 snapshot diff，产出 report + dashboard.html；不自动切换/上线）
+    │   └── tasks/model-watch/   # 模型观察站（fetcher.js 拉原生 /models + OpenRouter 全球清单 → market.json；每日读 selection/providers 与 snapshot diff，产出 report + dashboard.html；不自动切换/上线）
     └── workflows/               # 工作流引擎（@app/workflows，详见「工作流系统」）
         ├── package.json
         ├── actions.json         # 引擎级 HTTP 动作声明（18 个：执行 10 + 资产库 8）

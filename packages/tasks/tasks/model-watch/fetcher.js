@@ -80,7 +80,7 @@ export async function fetchMarket(map) {
   const ours = new Set((map.providers ?? []).map((p) => p.openrouter));
   const others = [...openrouter.entries()]
     .filter(([prefix]) => !ours.has(prefix))
-    .map(([prefix, ids]) => ({ prefix, count: ids.length, sample: ids.slice(0, 3) }))
+    .map(([prefix, ids]) => ({ prefix, count: ids.length, models: ids }))
     .sort((a, b) => b.count - a.count);
 
   return { fetchedAt: new Date().toISOString(), providers, others };

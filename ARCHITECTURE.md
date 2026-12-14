@@ -235,6 +235,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 市场容量预测（2026-12-11）
 
+- `lib/capacity-advice.ts`生成成熟期三档订单建议并严格校验/换算份额；`server/capacity-advice.ts`接收`{storeId,evidenceKey}`，readStore后检查模式/需求，模型成功后重读检查指纹，仅返回建议。ai-chat薄路由注入getWorkflowModel(pro)，包exports单独暴露server子路径。`market-capacity-panel`先保存再估算，展示份额/月单/营业日日均/依据/限制/缺失/产能提示，采用使用最新store函数式更新与指纹检查。
+
 - `lib/market-capacity.ts`复用`audience-potential.ts`，计算范围内目标客群月需求、独立本店份额三档和未知规模敏感性；`capacityReviewKey`与`forecastBlockers`统一前后端确认门禁。
 - `annual-forecast.ts#buildAnnualMonths`支持capacity/competitor分支，容量逐类季节化、不重复时段/竞店capture/推广加成；`forecast-utils.ts`以evidence-v3标记算法升级失效，旧销量保留。
 - `client/components/market-capacity-panel.tsx`提供模式切换、无默认份额输入、成熟期需求/单量、主体核对和竞店参考，嵌入annual-forecast-panel；`schema.ts`扩展兼容可选profile.marketCapacity。

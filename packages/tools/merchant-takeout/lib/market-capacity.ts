@@ -2,6 +2,13 @@ import type { MerchantStore } from './types';
 import { audiencePotential } from './audience-potential';
 import { comparableEvidence } from './forecast-evidence';
 import { audienceFactor } from './seasonality';
+import { forecastEvidenceKey } from './forecast-utils';
+
+export function adoptCapacityShares(store: MerchantStore, evidenceKey: string, shares: { low: number; base: number; high: number }): MerchantStore {
+  if (store.profile.marketCapacity?.mode !== 'capacity' || forecastEvidenceKey(store) !== evidenceKey) return store;
+  if (![shares.low, shares.base, shares.high].every(n => Number.isFinite(n) && n >= 0 && n <= 1) || shares.low > shares.base || shares.base > shares.high) return store;
+  return { ...store, profile: { ...store.profile, marketCapacity: { ...store.profile.marketCapacity, shareLow: shares.low, shareBase: shares.base, shareHigh: shares.high, confirmed: false, reviewedKey: undefined } } };
+}
 
 export function capacityReviewKey(store: MerchantStore): string {
   const value = JSON.stringify([store.locations.find(l => l.selected), store.deliveryDemand, store.profile.audiencePotential, store.profile.businessHours, store.profile.category]);

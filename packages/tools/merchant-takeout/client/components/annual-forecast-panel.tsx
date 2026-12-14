@@ -130,7 +130,7 @@ export default function AnnualForecastPanel({
 
   return (
     <div className="space-y-4">
-      <MarketCapacityPanel store={store} onChange={onUpdate} />
+      <MarketCapacityPanel store={store} onChange={onUpdate} onFlushSave={onFlushSave} />
       <section className="brutal p-3 text-xs space-y-1">
         {store.annualForecast && isForecastStale(store) && <p className="text-orange">已采用预测的算法版本、采样或测算依据发生变化，请重新生成；已有销量未被自动改写。</p>}
         <h4 className="font-bold">开店前证据与可行性</h4>

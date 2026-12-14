@@ -1,16 +1,53 @@
 "use client";
 
+import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { MerchantStore } from '../../lib/types';
-import { capacityReviewKey, forecastBlockers, marketCapacity } from '../../lib/market-capacity';
+import type { CapacityAdvice } from '../../lib/capacity-advice';
+import { adoptCapacityShares, capacityReviewKey, forecastBlockers, marketCapacity } from '../../lib/market-capacity';
 import { comparableEvidence } from '../../lib/forecast-evidence';
+import { forecastEvidenceKey } from '../../lib/forecast-utils';
+import { BASE } from '../../../client/base';
+import { merchantErrorMessage, useMerchantApi } from './api';
+import { DEFAULT_FORECAST_ASSUMPTIONS } from '../../lib/forecast-evidence';
 
-export default function MarketCapacityPanel({ store, onChange }: { store: MerchantStore; onChange: (store: MerchantStore) => void }) {
+export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { store: MerchantStore; onChange: Dispatch<SetStateAction<MerchantStore>>; onFlushSave?: () => Promise<MerchantStore | undefined> }) {
+  const api = useMerchantApi();
+  const [suggestion, setSuggestion] = useState<{ advice: CapacityAdvice; evidenceKey: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const currentKey = forecastEvidenceKey(store);
+  const keyRef = useRef(currentKey);
+  keyRef.current = currentKey;
+  const requestRef = useRef(false);
   const config = store.profile.marketCapacity ?? { mode: 'competitor' as const, shareLow: null, shareBase: null, shareHigh: null, confirmed: false };
   const capacity = marketCapacity(store);
   const evidence = comparableEvidence(store);
   const update = (patch: Partial<typeof config>) => onChange({ ...store, profile: { ...store.profile, marketCapacity: { ...config, ...patch } } });
   const valid = config.shareLow !== null && config.shareBase !== null && config.shareHigh !== null && config.shareLow <= config.shareBase && config.shareBase <= config.shareHigh;
   const confirmed = config.confirmed && config.reviewedKey === capacityReviewKey(store);
+  const suggestionStale = !!suggestion && suggestion.evidenceKey !== currentKey;
+  async function estimate() {
+    if (requestRef.current) return;
+    requestRef.current = true; setBusy(true); setError(''); setSuggestion(null);
+    const requestedKey = currentKey;
+    try {
+      if (!onFlushSave) throw new Error('请从店铺工作台打开估算。');
+      const saved = await onFlushSave();
+      if (!saved) throw new Error('当前编辑保存失败，请保存成功后再估算。');
+      if (forecastEvidenceKey(saved) !== requestedKey || keyRef.current !== requestedKey) throw new Error('保存期间资料变化，请重新估算。');
+      const response = await api(`${BASE}/api/tools/merchant-takeout/capacity-advice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ storeId: saved.id, evidenceKey: requestedKey }) });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'AI估算失败');
+      if (keyRef.current !== requestedKey || data.evidenceKey !== requestedKey) throw new Error('估算期间资料或份额被修改，旧建议不予采用，请重新估算。');
+      setSuggestion({ advice: data.advice, evidenceKey: requestedKey });
+    } catch (e) { setError(merchantErrorMessage(e, 'AI估算失败，原参数未修改。') ?? ''); }
+    finally { requestRef.current = false; setBusy(false); }
+  }
+  function adopt() {
+    if (!suggestion || suggestionStale) return;
+    onChange(current => adoptCapacityShares(current, suggestion.evidenceKey, suggestion.advice.shares));
+    setSuggestion(null);
+  }
   return <section className="brutal space-y-3 bg-blue-soft p-4 text-sm">
     <h4 className="font-bold">预测依据 · 市场容量与竞店参考</h4>
     <label className="block">销量推演模式<select className="ml-2 border-2 border-border bg-white p-2 text-black" value={config.mode} onChange={e => update({ mode: e.target.value as 'capacity' | 'competitor', confirmed: false })}><option value="competitor">竞店参考模式（原规则）</option><option value="capacity">市场容量模式（按有效规模推演）</option></select></label>
@@ -22,6 +59,19 @@ export default function MarketCapacityPanel({ store, onChange }: { store: Mercha
         <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">三档情景范围（非置信区间）</p><strong>{Math.round(capacity.conservative).toLocaleString()}–{Math.round(capacity.optimistic).toLocaleString()}</strong><p className="text-xs">未知规模0.5–2倍、行为参数0.75–1.25倍的敏感性，再乘对应本店份额</p></div>
       </div>
       <p className="text-xs">公式：人数（居民户数×每户人数）×目标年龄比例×品类月频次×可服务比例×距离衰减×本店获取份额。请先在客群假设里核对频次和规模；不是大学/小区POI数量乘固定订单。</p>
+      <button type="button" disabled={busy || capacity.total <= 0} className="brutal-btn bg-white px-3 py-2 font-bold text-black disabled:opacity-40" onClick={() => void estimate()}>{busy ? '正在估算，请稍候…' : 'AI 估算本店获取份额'}</button>
+      <p className="text-xs">先保存当前编辑，再用店铺和竞店资料估算。只生成情景建议，不修改已有份额；预览后点击采用，仍需核对并确认。</p>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {suggestion && <div className="space-y-3 border-2 border-border bg-white p-3 text-black">
+        <h5 className="font-bold">AI 成熟期订单与份额建议（非实测）</h5>
+        <div className="overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>情景</th><th>获取份额</th><th>成熟期单/月</th><th>单/营业日</th></tr></thead><tbody>{(['low', 'base', 'high'] as const).map((key, i) => <tr key={key}><th className="py-2">{['保守', '基准', '较好'][i]}</th><td>{(suggestion.advice.shares[key] * 100).toFixed(4)}%</td><td>{suggestion.advice.orders[key].toLocaleString()}</td><td>{(suggestion.advice.orders[key] / (store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS).operatingDays).toFixed(1)}</td></tr>)}</tbody></table></div>
+        <p className="text-xs">区域需求基准：{Math.round(suggestion.advice.demand).toLocaleString()} 单/月。{suggestion.advice.competitorCalibrated ? '竞店辅助校准：依赖竞店资料，不是独立市场验证。' : 'AI未标注竞店辅助校准，仍是待核对情景。'}</p>
+        {suggestion.advice.overCapacity && <p className="text-xs text-red-700">建议订单超过已填月产能 {suggestion.advice.monthlyCapacity} 单；建议未被暗中截断，年度推演会按产能封顶。</p>}
+        <p className="text-xs">当前 {capacity.unknown}/{capacity.rows.length} 个主体使用假设规模，先检查学院/楼栋和小区分期是否重复；人口假设越多，建议越不确定。</p>
+        {([['basis', '依据'], ['limitations', '限制'], ['missing', '缺失资料']] as const).map(([key, label]) => <div key={key} className="text-xs"><strong>{label}</strong><ul className="list-disc pl-4">{suggestion.advice[key].map((text, i) => <li key={i}>{text}</li>)}</ul></div>)}
+        {suggestionStale && <p role="status" className="text-xs text-red-700">资料或手工份额已变化，此建议过期，请重新估算。</p>}
+        <button type="button" disabled={suggestionStale || busy} className="brutal-btn bg-white px-3 py-2 font-bold text-black disabled:opacity-40" onClick={adopt}>采用建议（仍需确认）</button>
+      </div>}
       <div className="grid grid-cols-3 gap-3">{(['shareLow', 'shareBase', 'shareHigh'] as const).map((key, i) => <label key={key} className="text-xs">{['保守', '基准', '较好'][i]}本店获取份额（%）<input aria-label={`${key}-percent`} className="mt-1 w-full border-2 border-border bg-white p-2 text-black" type="number" min="0" max="100" step="0.1" placeholder="需自行填写" value={config[key] === null ? '' : Number((config[key]! * 100).toFixed(6))} onChange={e => { const n = e.target.value === '' ? null : Number(e.target.value) / 100; if (n === null || Number.isFinite(n) && n >= 0 && n <= 1) update({ [key]: n, confirmed: false }); }} /></label>)}</div>
       <p className="text-xs">这里是“区域品类需求中本店能获得多少”，不是原来的“相对竞店销量50%”。无默认值，0%允许表示零获取；三档须从小到大。容量模式的品类频次应对应所选营业时段，不额外乘时段1.1；推广净增未经验证暂记0。</p>
       <details><summary className="cursor-pointer font-bold">有效主体及假设来源（请核对重复人口）</summary><div className="max-h-72 overflow-auto">{capacity.rows.map(r => <p key={r.id} className="border-b border-border py-1 text-xs">{r.name} · {r.known ? '已填数值规模（仍需核对来源）' : '默认/相对假设规模'} · {Math.round(r.people)} 人 · {r.distance.toFixed(2)}km · 月需求 {Math.round(r.potential)}</p>)}</div></details>

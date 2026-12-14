@@ -138,7 +138,7 @@ export default function AnnualForecastPanel({
         {evidence.basis.map(x=><p key={x}>{x}</p>)}
         {evidence.excluded.map(x=><p key={x} className="text-orange">未用作锚点：{x}</p>)}
         {evidence.warnings.map(x=><p key={x} className="text-muted-foreground">{x}</p>)}
-        <p>{capacityMode ? '容量模式不以竞店销量限制市场需求；以下竞店信息仅作校验。' : '竞店模式无可比样本时不生成默认销量。'}利润、资金与保本分析请前往经营结算。</p>
+        <p>竞店数据仅作周边经营参照，新预测统一采用市场容量推演。利润、资金与保本分析请前往经营结算。</p>
       </section>
       <section className="brutal p-3 text-xs space-y-2">
         <h4 className="font-bold">可调整情景假设（不是 AI 已验证的数据）</h4>

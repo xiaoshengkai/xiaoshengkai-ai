@@ -60,7 +60,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
           if (store.annualForecast?.id === forecast.id) return NextResponse.json({ok:true,forecast,store});
-          if (!forecast.evidenceKey?.startsWith('evidence-v3:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
+          if (!forecast.evidenceKey?.startsWith('evidence-v4:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
           if (!forecast.evidenceKey && forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }

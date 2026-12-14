@@ -36,7 +36,7 @@ export function marketCapacity(store: MerchantStore, month?: number) {
 }
 
 export function forecastBlockers(store: MerchantStore): string[] {
-  if (store.profile.marketCapacity?.mode !== 'capacity') return comparableEvidence(store).included.length ? [] : ['尚无可比竞店样本，请先录入并核对。'];
+  if (store.profile.marketCapacity?.mode !== 'capacity') return ['新预测统一使用市场容量，请点击“开始市场容量估算”，核对需求并估算本店份额。旧销量保留。'];
   const config = store.profile.marketCapacity;
   const missing: string[] = [];
   if ([config.shareLow, config.shareBase, config.shareHigh].some(n => n === null) || (config.shareLow !== null && config.shareBase !== null && config.shareHigh !== null && !(config.shareLow <= config.shareBase && config.shareBase <= config.shareHigh))) missing.push('请填写递增的三档本店获取份额（不是相对竞店销量的比例）。');

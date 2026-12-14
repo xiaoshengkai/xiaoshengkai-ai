@@ -49,9 +49,9 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
     setSuggestion(null);
   }
   return <section className="brutal space-y-3 bg-blue-soft p-4 text-sm">
-    <h4 className="font-bold">预测依据 · 市场容量与竞店参考</h4>
-    <label className="block">销量推演模式<select className="ml-2 border-2 border-border bg-white p-2 text-black" value={config.mode} onChange={e => update({ mode: e.target.value as 'capacity' | 'competitor', confirmed: false })}><option value="competitor">竞店参考模式（原规则）</option><option value="capacity">市场容量模式（按有效规模推演）</option></select></label>
-    <p className="text-xs">竞店基准参考：{evidence.baseline} 单/月，{evidence.included.length} 家样本。容量模式中只作旁侧校验，不相加、不平均、不按竞店销量封顶。</p>
+    <h4 className="font-bold">市场容量推演 · 周边经营参照</h4>
+    {config.mode !== 'capacity' && <div className="space-y-2"><p>该店保留的是旧规则配置。新预测统一使用市场容量，请先核对区域需求，再估算并确认本店份额；旧销量不会自动改写。</p><button type="button" className="brutal-btn bg-white px-3 py-2 font-bold text-black" onClick={() => update({ mode: 'capacity', confirmed: false })}>开始市场容量估算</button></div>}
+    <p className="text-xs">周边经营参照：{evidence.baseline} 单/月，{evidence.included.length} 家样本。仅作校验及AI份额估算依据，不相加、不平均、不按竞店销量封顶。</p>
     {config.mode === 'capacity' && <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">区域目标客群月需求（情景）</p><strong className="text-2xl">{Math.round(capacity.total).toLocaleString()}</strong><p className="text-xs">有效主体 {capacity.rows.length} 个；其中 {capacity.unknown} 个是假设规模</p></div>

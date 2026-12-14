@@ -4,8 +4,28 @@ import { parseCapacityAdvice } from '../merchant-takeout/lib/capacity-advice';
 import { adoptCapacityShares } from '../merchant-takeout/lib/market-capacity';
 import { createEmptyStore } from '../merchant-takeout/lib/defaults';
 import { forecastEvidenceKey } from '../merchant-takeout/lib/forecast-utils';
+import { requestCapacityAdvice } from '../merchant-takeout/lib/capacity-advice';
 
 const output = { orders: { low: 300, base: 600, high: 900 }, basis: ['相近竞店月售作为校准'], limitations: ['人口规模使用假设'], missing: ['平台曝光数据'], competitorCalibrated: true };
+test('空正文/截断最多补一次，正常正文校验失败或鉴权错误不重试', async () => {
+  let calls = 0;
+  const result = await requestCapacityAdvice(async budget => {
+    calls++;
+    assert.ok(budget >= 8000);
+    return { text: calls === 1 ? '' : JSON.stringify(output), finishReason: calls === 1 ? 'length' : 'stop', usage: { outputTokens: 8000, reasoningTokens: 8000 } };
+  }, 30000);
+  assert.equal(calls, 2);
+  assert.equal(result.shares.base, .02);
+  calls = 0;
+  await assert.rejects(requestCapacityAdvice(async () => { calls++; return { text: '', finishReason: 'length' }; }, 30000), /完整/);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(requestCapacityAdvice(async () => { calls++; throw new Error('HTTP 401'); }, 30000), /401/);
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(requestCapacityAdvice(async () => { calls++; return { text: JSON.stringify({ ...output, orders: { low: 600, base: 300, high: 900 } }), finishReason: 'stop' }; }, 30000));
+  assert.equal(calls, 1);
+});
 test('成熟期月单除以同一份区域需求，产能仅提示不暗中修改', () => {
   const advice = parseCapacityAdvice(JSON.stringify(output), 30000, 500);
   assert.deepEqual(advice.shares, { low: .01, base: .02, high: .03 });

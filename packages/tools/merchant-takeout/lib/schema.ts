@@ -78,9 +78,11 @@ export const demandSubjectSchema = z.strictObject({
     confirmed: z.boolean().optional(),
   }).optional(),
   evidence: z.array(subjectEvidenceSchema).max(12).optional(),
+  pickupDestinationId: id.optional(),
 }).superRefine((s, ctx) => {
   if (!s.destinationIds.includes(s.representativeDestinationId) || new Set(s.destinationIds).size !== s.destinationIds.length)
     ctx.addIssue({ code: "custom", message: "代表点必须为成员，成员不能重复" });
+  if (s.pickupDestinationId && !s.destinationIds.includes(s.pickupDestinationId)) ctx.addIssue({ code: 'custom', message: '取餐点必须为主体成员' });
   const unit = s.kind === "residents" ? "households" : s.kind === "shoppers" ? "class" : "people";
   if (s.scale.unit !== unit || (s.kind === "shoppers" && s.scale.mode === "exact")) ctx.addIssue({ code: "custom", message: "主体规模单位无效" });
   if (s.scale.mode === "class" && s.scale.sizeClass === null) ctx.addIssue({ code: "custom", message: "规模档必填" });
@@ -255,6 +257,7 @@ export const merchantStoreV5Schema = z.strictObject({
     openMonth: z.union([month, z.literal("")]),
     audience: audienceSchema,
     audiencePotential: audiencePotentialSchema.optional(),
+    shareCalibration: z.strictObject({ calendarMonth: month, operatingMonth: z.number().int().min(1).max(12), orders: nonnegative, operatingDays: positive.max(31), source: z.string().trim().min(1).max(500), evidenceKey: z.string(), share: ratio }).optional(),
     marketCapacity: z.strictObject({
       mode: z.enum(['competitor', 'capacity']),
       shareLow: nullable(ratio), shareBase: nullable(ratio), shareHigh: nullable(ratio),

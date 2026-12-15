@@ -3,7 +3,7 @@
  * 一家数字店铺一个 JSON 文件；列表扫描 stores/*.json；写入用临时文件 + rename 原子替换。
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
 import { createEmptyStore } from "./defaults";
 import { getEffectiveCompletedLevels } from "./game";
@@ -17,6 +17,8 @@ const DIR = process.env.MERCHANT_TAKEOUT_DIR || path.resolve(process.cwd(), ".."
 
 // UUID 校验同时充当路径穿越防线：filePath 只拼 `${id}.json`，非 UUID 一律拒绝。
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// ponytail: 单进程16项缓存；文件身份/修改时间变化立即重新严格校验，不缓存错误。
+const readCache = new Map<string, { signature: string; store: MerchantStore }>();
 
 function ensureDir() {
   if (!existsSync(DIR)) mkdirSync(DIR, { recursive: true });
@@ -41,8 +43,15 @@ export class InvalidMerchantStoreError extends InvalidPersistedDataError {
 function readV5(p: string): MerchantStore {
   const id = path.basename(p, ".json");
   try {
+    const stat = statSync(p, { bigint: true });
+    const signature = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    const cached = readCache.get(p);
+    if (cached?.signature === signature) return structuredClone(cached.store);
     const store = merchantStoreV5Schema.parse(JSON.parse(readFileSync(p, "utf-8")));
-    return store.annualForecast ? { ...store, annualForecast: compactForecast(store.annualForecast) } : store;
+    const compact = store.annualForecast ? { ...store, annualForecast: compactForecast(store.annualForecast) } : store;
+    if (readCache.size >= 16) readCache.delete(readCache.keys().next().value!);
+    readCache.set(p, { signature, store: compact });
+    return structuredClone(compact);
   } catch (error) {
     throw new InvalidMerchantStoreError(id, persistedDataIssues(error));
   }
@@ -113,8 +122,9 @@ export function writeStore(store: MerchantStore | V5MerchantStore, expectedUpdat
   });
   const p = filePath(store.id);
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(record, null, 2));
+  writeFileSync(tmp, JSON.stringify(record));
   renameSync(tmp, p);
+  readCache.delete(p);
   return record;
 }
 
@@ -145,5 +155,6 @@ export function deleteStore(id: string): boolean {
   const p = filePath(id);
   if (!existsSync(p)) return false;
   unlinkSync(p);
+  readCache.delete(p);
   return true;
 }

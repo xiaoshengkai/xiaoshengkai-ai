@@ -10,7 +10,8 @@
  * DELETE { ids: [...] }    → 批量删除（级联同上；返回 deleted/failed 明细）
  */
 import { NextRequest, NextResponse } from "next/server";
-import { readStore, writeStore, listStoreSummaries, copyStore, StoreConflictError } from "../lib/store";
+import { readStore, writeStore, listStoreSummaries, listStores, copyStore, StoreConflictError } from "../lib/store";
+import { marketReview } from '../lib/market-review';
 import { createEmptyStore } from "../lib/defaults";
 import { deleteStoreData } from "../lib/store-delete";
 import { merchantStoreV5Schema } from "../lib/schema";
@@ -30,11 +31,16 @@ const postSchema = z.union([copySchema, createSchema]);
 const deleteManySchema = z.strictObject({ ids: z.array(z.string().regex(UUID_RE)).min(1) });
 
 export async function GET(req: NextRequest) {
+  const started = performance.now();
+  if (req.nextUrl.searchParams.get('view') === 'market-review') return jsonResponse(req, { ok: true, stores: listStores().map(marketReview) });
   const id = req.nextUrl.searchParams.get("id");
   if (id) {
     const store = readStore(id);
     if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
-    return jsonResponse(req, { ok: true, store });
+    const etag = `"merchant-v8:${store.id}:${store.updatedAt}"`;
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache', 'Server-Timing': `store;dur=${(performance.now() - started).toFixed(1)}` };
+    if (req.headers.get('if-none-match') === etag) return new NextResponse(null, { status: 304, headers });
+    return jsonResponse(req, { ok: true, store }, { headers });
   }
   return jsonResponse(req, { ok: true, stores: listStoreSummaries() });
 }
@@ -85,10 +91,8 @@ export async function PUT(req: NextRequest) {
       if (JSON.stringify(derived) !== JSON.stringify(d.distanceMix)) return invalidStore([{ path: ["deliveryDemand", "distanceMix"], message: "确认前必须按当前主体重新推导距离分布" }]);
     } catch { return invalidStore([{ path: ["deliveryDemand"], message: "确认分析需要已确认客群与有效主体规模" }]); }
   }
-  const candidate = merchantStoreV5Schema.safeParse(next);
-  if (!candidate.success) return invalidStore(candidate.error.issues);
   try {
-    return jsonResponse(req, { ok: true, store: writeStore(candidate.data, expectedUpdatedAt) });
+    return jsonResponse(req, { ok: true, store: writeStore(next, expectedUpdatedAt) });
   } catch (error) {
     if (error instanceof StoreConflictError) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 409 });

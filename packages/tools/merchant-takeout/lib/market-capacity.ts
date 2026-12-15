@@ -30,7 +30,7 @@ export function marketCapacity(store: MerchantStore, month?: number) {
   const campuses = potential?.rows.filter(r => r.kind === 'students').map(r => ({
     name: r.name, distance: r.distance, destinationId: r.destination.id,
     status: r.destination.routeStatus !== 'ready' ? '待核对骑行路线' : r.distance > (location?.deliveryRadius ?? 0) ? '超出配送范围' : '已纳入',
-    entrance: /校门|大门|入口|门岗|南门|北门|东门|西门/.test(r.destination.name) ? '校门候选（需核对可取餐）' : '校区POI（取餐入口待核对）',
+    entrance: demand?.subjects.some(s => s.pickupDestinationId === r.destination.id) ? '已核对取餐入口' : /校门|大门|入口|门岗|南门|北门|东门|西门/.test(r.destination.name) ? '校门候选（需核对可取餐）' : '校区POI（取餐入口待核对）',
   })) ?? [];
   const multiplier = (low: boolean) => rows.reduce((n, r) => n + r.potential * (month ? audienceFactor(r.kind, month) : 1) * (r.known ? 1 : low ? .5 : 2) * (low ? .75 : 1.25), 0);
   return { rows, total, unknown, campuses, baseline: total * (share?.shareBase ?? 0),

@@ -235,6 +235,10 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 市场容量预测（2026-12-11）
 
+- 后续性能与核对：`store.ts` 用文件inode/size/mtimeNs/ctimeNs绑定最多16项严格校验结果，返回structuredClone防调用方污染；写盘改紧凑JSON，更新/删除清缓存。详情GET带private/no-cache ETag与Server-Timing；`?view=market-review`仅返回跨店容量摘要。`market-review.ts`提供同口径比较与实际自然订单反推份额，`market-review-panel`负责预览及显式采用、不重写销量；主体可选pickupDestinationId绑定已核对入口。
+
+- 发布：prod在`.next-prod-staging`构建，10分钟超时且保留旧运行目录；启动校验`/api/version`运行revision，失败恢复上一构建。deploy要求干净master，状态缺失/非零/运行revision不符均失败，不能以旧服务冒烟代替新版本证明。
+
 - 2026-12-15 后续修正：`forecast-snapshot.ts#compactForecast` 将旧12月完整分配转换为一次性 `demandSnapshot` 主体/有效距离与每月 `demandWeights`；仅在各月主体事实一致时转换。`store#readV5` 校验原记录后内存压缩、不读时写盘，下次正常保存落盘；`demand-flow#forecastFlow` 统一恢复旧/新快照用于财务。`jsonResponse` 改异步gzip，避免同步压缩阻塞。客群卡片、校园覆盖列表显示跨校区与骑行范围，算法指纹evidence-v7。
 
 - 2026-12-15 统一主体分配：`lib/demand-flow.ts` 从 `audience-potential` 的范围内有效需求推导客群和目的地份额；地图/覆盖分析预览当前需求，年度预测每月保存 `demandFlow`（客群、主体规模、目的地及有效距离）快照，经营配送成本、利润分布和需求支撑优先消费同一快照。旧预测无此可选字段，沿用旧口径。`schema.ts` strict 校验快照，采用接口复算并深比较。品类频次以30天营业为基准，年度需求及产能均用当月有效营业天数；证据版本为 evidence-v6。

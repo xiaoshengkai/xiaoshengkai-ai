@@ -26,6 +26,7 @@ data/chroma/
 /ai-chat
 packages/ai-chat/.next
 packages/ai-chat/.next-prod
+packages/ai-chat/.next-prod-*/
 data
 logs/
 # 单独剔除：日志 UI 页面目录不叫 logs 会被上面的 logs/ 误伤（运行时 logs/ 仍忽略）

@@ -4,8 +4,12 @@ set -e
 # deploy.sh 轮询用：退出码+UTC 时间戳
 trap 'echo "$? $(date -u +%FT%TZ)" > /tmp/prod-last-status' EXIT
 
-export BUILD_DIR=.next-prod
+export BUILD_DIR=.next-prod-staging
+export APP_REVISION=$(git rev-parse HEAD)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LOCK=/tmp/xsk-prod-release.lock
+if ! mkdir "$LOCK" 2>/dev/null; then echo '❌ 已有生产发布或遗留锁，请确认无发布进程后清理 .prod-release.lock'; exit 1; fi
+trap 'CODE=$?; rmdir "$LOCK" 2>/dev/null || true; echo "$CODE $(date -u +%FT%TZ)" > /tmp/prod-last-status' EXIT
 
 # 读取网络配置（统一真相源 config/network.json）
 read_config() { node -e "console.log(require('./config/network.json').$1)"; }
@@ -72,10 +76,33 @@ bash scripts/backup-data.sh
 npm run test
 npm run typecheck
 # ponytail: 1.6G 内存小机 next build 会 OOM，给 V8 设上限改用 swap 兜底
-NODE_OPTIONS=--max-old-space-size=1024 npm run build
+if [ "${PREBUILT_RELEASE:-0}" = 1 ]; then
+  [ "$(cat packages/ai-chat/.next-prod-staging/REVISION)" = "$APP_REVISION" ] || { echo '❌ 构建产物与当前提交不匹配'; exit 1; }
+else
+  timeout --kill-after=15s 600 env NODE_OPTIONS=--max-old-space-size=1024 npm run build
+fi
+test -s packages/ai-chat/.next-prod-staging/BUILD_ID
 
 # ── 3. 停旧服务 ──
 npm run stop
+if [ -d packages/ai-chat/.next-prod ]; then
+  rm -rf packages/ai-chat/.next-prod-previous
+  mv packages/ai-chat/.next-prod packages/ai-chat/.next-prod-previous
+fi
+mv packages/ai-chat/.next-prod-staging packages/ai-chat/.next-prod
+export BUILD_DIR=.next-prod
+rollback_app() {
+  if [ -d packages/ai-chat/.next-prod-previous ]; then
+    pkill -f 'next-server' || true
+    mv packages/ai-chat/.next-prod "packages/ai-chat/.next-prod-failed-$(date +%s)"
+    mv packages/ai-chat/.next-prod-previous packages/ai-chat/.next-prod
+    local previous_revision
+    previous_revision=$(cat packages/ai-chat/.next-prod/REVISION 2>/dev/null || echo unknown)
+    nohup env APP_REVISION="$previous_revision" BUILD_DIR=.next-prod npm run start -w packages/ai-chat -- -p "$PROD_DIRECT" -H "$LOCAL" > /tmp/xiaosheng-ai.log 2>&1 &
+    echo '❌ 新版应用启动失败，已恢复上一构建；检查日志后重试'
+  fi
+}
+echo "$APP_REVISION" > packages/ai-chat/.next-prod/REVISION
 
 # ── 4. 启动 ──
 # 系统 chroma CLI 显式导出：遮蔽 node_modules/.bin 里的 node 版（老 glibc 服务器 dlopen 失败）
@@ -113,8 +140,15 @@ echo "  - AI 工作台: ${PUBLIC_URL}/ai/（需登录）"
 sleep 3
 echo '── 启动后自检 ──'
 check() {
-  if curl -fs -o /dev/null -m 8 "$1"; then echo "  ✅ $2"; else echo "  ❌ $2 不可达: $1"; fi
+  if curl -fs -o /dev/null -m 8 "$1"; then echo "  ✅ $2"; else echo "  ❌ $2 不可达: $1"; return 1; fi
 }
+READY=0
+for attempt in $(seq 1 20); do
+  RUNNING=$(curl -fsS -m 3 "http://${LOCAL}:${PROD_DIRECT}/ai/api/version" 2>/dev/null || true)
+  if [ "$RUNNING" = "{\"revision\":\"$APP_REVISION\"}" ]; then READY=1; break; fi
+  sleep 2
+done
+if [ "$READY" != 1 ]; then rollback_app; exit 1; fi
 check "http://${LOCAL}:${PROD_DIRECT}/ai/login" "AI 工作台登录页"
 check "http://${LOCAL}:${PROXY_PORT}/" "博客代理"
 check "http://${LOCAL}:${SEARCH_PORT}/health" "搜索编排服务"

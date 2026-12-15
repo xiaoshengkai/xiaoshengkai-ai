@@ -272,6 +272,9 @@ export function pickCampusDeliveryDestination(
 ): DemandDestination {
   const ids = new Set(unit.destinationIds ?? unit.subjectIds.flatMap((id) => model.subjects.find((s) => s.id === id)?.destinationIds ?? []));
   const members = model.destinations.filter((d) => ids.has(d.id) && d.enabled).sort((a, b) => a.id.localeCompare(b.id));
+  const confirmedPickup = unit.subjectIds.map(id => model.subjects.find(s => s.id === id)?.pickupDestinationId).filter(Boolean);
+  const selected = members.find(d => confirmedPickup.includes(d.id));
+  if (selected) return selected;
   const ridingDistance = (d: DemandDestination) => d.routeStatus === 'ready' ? d.routeDistanceKm : Infinity;
   const gate = members.filter((d) => isCampusGate(d.name)).sort((a, b) => ridingDistance(a) - ridingDistance(b) || a.id.localeCompare(b.id))[0];
   if (gate) return gate;

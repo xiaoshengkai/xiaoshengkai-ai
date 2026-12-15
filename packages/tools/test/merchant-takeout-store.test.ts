@@ -30,6 +30,20 @@ test("create → read 往返一致，默认 status=simulation", () => {
   assert.doesNotThrow(() => merchantStoreV5Schema.parse(persisted));
 });
 
+test('重复读取缓存不泄露可变对象，外部写盘仍被重新校验', () => {
+  const s = createStore('cache');
+  readStore(s.id)!.profile.name = '不能污染缓存';
+  assert.equal(readStore(s.id)!.profile.name, 'cache');
+  const p = path.join(process.env.MERCHANT_TAKEOUT_DIR!, `${s.id}.json`);
+  const raw = JSON.parse(readFileSync(p, 'utf8'));
+  raw.profile.name = '外部更新';
+  writeFileSync(p, JSON.stringify(raw));
+  assert.equal(readStore(s.id)!.profile.name, '外部更新');
+  writeFileSync(p, '{broken');
+  assert.throws(() => readStore(s.id));
+  deleteStore(s.id);
+});
+
 test("write 保留 createdAt、刷新 updatedAt", () => {
   const s = createStore("店A");
   const first = readStore(s.id)!;

@@ -15,6 +15,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source "$ROOT/scripts/deploy-common.sh"
 resolve_deploy_env
+if [ "${1:-}" != 'smoke' ]; then
+  [ "$(git branch --show-current)" = master ] || { echo '❌ 请在master发布'; exit 1; }
+  [ -z "$(git status --porcelain)" ] || { echo '❌ 请先提交工作区改动再发布'; exit 1; }
+fi
 
 PUB=$(public_url)
 STATUS=/tmp/prod-last-status
@@ -107,8 +111,11 @@ if smoke; then
     exit 1
   fi
   if [ -z "$RESULT" ]; then
-    echo "⚠️  状态文件缺失（prod.sh 被 kill -9？或仍在跑）但冒烟全过"
+    echo "❌ 发布超时或状态缺失；旧服务冒烟不能证明新版本已上线"
+    exit 1
   fi
+  RUNNING_SHA=$(curl -fsS -m 15 "$PUB/ai/api/version" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).revision))')
+  [ "$RUNNING_SHA" = "$LOCAL_SHA" ] || { echo "❌ 运行版本不符：$RUNNING_SHA，预期$LOCAL_SHA"; exit 1; }
   echo "✅ deploy 完成：$PUB/ai/"
 else
   echo "❌ 冒烟失败（prod exit=${RESULT:-timeout}）——ssh 上去看 /tmp/prod-server.log"

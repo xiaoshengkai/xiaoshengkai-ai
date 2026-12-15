@@ -10,6 +10,7 @@ import {
   studentAffiliations,
   isCampusMainPoint,
   isCampusGate,
+  pickCampusDeliveryDestination,
 } from "../merchant-takeout/lib/school-affiliation";
 import { createLocationDraft } from "../merchant-takeout/client/components/location-editor";
 import type { DemandDestination, DemandDestinationKind } from "../merchant-takeout/lib/types";
@@ -80,6 +81,16 @@ test("人工归属覆盖自动识别", () => {
   const r = resolveStudentCampus({ destinations, subjects });
   assert.equal(r.units.length, 1);
   assert.equal(r.units[0].key, "绍兴大学|南山校区");
+});
+
+test('人工核对入口优先自动校门候选，禁用后不再使用', () => {
+  const destinations = [poi('main', '测试大学南山校区', 'students'), poi('gate', '测试大学南山校区南门', 'students'), poi('pickup', '测试大学南山校区外卖柜', 'students')];
+  const subject = { ...createDemandSubjects(destinations)[0], destinationIds: destinations.map(d => d.id), pickupDestinationId: 'pickup' };
+  const model = { destinations, subjects: [subject] };
+  const unit = resolveStudentCampus(model).units[0];
+  assert.equal(pickCampusDeliveryDestination(model, unit, { lng:120, lat:30 }).id, 'pickup');
+  destinations[2].enabled = false;
+  assert.equal(pickCampusDeliveryDestination(model, unit, { lng:120, lat:30 }).id, 'gate');
 });
 
 test("需求按校区聚合：同校区加学院不增人口，跨校区/排除不重复计", () => {

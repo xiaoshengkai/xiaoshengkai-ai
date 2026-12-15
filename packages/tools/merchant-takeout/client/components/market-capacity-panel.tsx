@@ -10,6 +10,7 @@ import { BASE } from '../../../client/base';
 import { merchantErrorMessage, useMerchantApi } from './api';
 import { DEFAULT_FORECAST_ASSUMPTIONS } from '../../lib/forecast-evidence';
 import { operatingDays } from '../../lib/demand-flow';
+import MarketReviewPanel from './market-review-panel';
 
 export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { store: MerchantStore; onChange: Dispatch<SetStateAction<MerchantStore>>; onFlushSave?: () => Promise<MerchantStore | undefined> }) {
   const api = useMerchantApi();
@@ -83,6 +84,7 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
       {confirmed ? <p role="status" className="text-xs font-semibold text-lime">份额已确认，可生成年度预测。修改份额、主体或需求参数后需重新确认。</p> : <label className="flex items-start gap-2"><input type="checkbox" checked={false} disabled={!valid || !capacity.rows.length} onChange={e => update({ confirmed: e.target.checked, reviewedKey: capacityReviewKey(store) })} />确认手动份额与当前需求假设，允许生成预测。</label>}
       {!valid && <p className="text-xs text-orange-800">请填写三档递增份额后确认。未填写时只展示区域需求，不生成本店预测。</p>}
       {forecastBlockers(store).map(x => <p key={x} className="text-xs text-orange-800">{x}</p>)}
+      <MarketReviewPanel store={store} onChange={onChange} />
     </>}
   </section>;
 }

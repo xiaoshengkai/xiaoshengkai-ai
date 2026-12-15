@@ -22,6 +22,7 @@ export function proxy(request: NextRequest) {
 
   if (
     pathname === "/login" ||
+    pathname === '/api/version' ||
     pathname.startsWith("/api/auth/") ||
     pathname === FONT_PATH ||
     pathname.startsWith("/tasks/") ||

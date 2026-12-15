@@ -196,7 +196,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     const nextSubjects = subjects.flatMap(s => {
       if (!s.destinationIds.includes(id) || !p.kind || p.kind === s.kind) return [s];
       const members = s.destinationIds.filter(member => member !== id);
-      return [...(members.length ? [{ ...s, destinationIds: members, representativeDestinationId: members.includes(s.representativeDestinationId) ? s.representativeDestinationId : members[0] }] : []), ...createDemandSubjects(pois.filter(d => d.id === id), subjects.map(s => s.id))];
+      return [...(members.length ? [{ ...s, pickupDestinationId: s.pickupDestinationId && members.includes(s.pickupDestinationId) ? s.pickupDestinationId : undefined, destinationIds: members, representativeDestinationId: members.includes(s.representativeDestinationId) ? s.representativeDestinationId : members[0] }] : []), ...createDemandSubjects(pois.filter(d => d.id === id), subjects.map(s => s.id))];
     });
     saveDraft(pois, nextSubjects);
   };
@@ -206,7 +206,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     const pois = destinations.filter(d => d.id !== id);
     const nextSubjects = subjects.flatMap(s => {
       const members = s.destinationIds.filter(member => member !== id);
-      return members.length ? [{ ...s, destinationIds: members, representativeDestinationId: members.includes(s.representativeDestinationId) ? s.representativeDestinationId : members[0] }] : [];
+      return members.length ? [{ ...s, pickupDestinationId: s.pickupDestinationId && members.includes(s.pickupDestinationId) ? s.pickupDestinationId : undefined, destinationIds: members, representativeDestinationId: members.includes(s.representativeDestinationId) ? s.representativeDestinationId : members[0] }] : [];
     });
     saveDraft(pois, nextSubjects);
   };

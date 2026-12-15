@@ -236,6 +236,7 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
           <label className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">主体名称
             <input aria-label="主体名称" value={s.name} onChange={e => patch(s, { name: e.target.value })} className={`${inputCls} flex-1`} />
           </label>
+          {s.kind === 'students' && <label className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">已核对取餐入口<select aria-label="校园取餐入口" value={s.pickupDestinationId ?? ''} onChange={e => patch(s, { pickupDestinationId: e.target.value || undefined })} className={`${selectCls} flex-1`}><option value="">未核对，使用候选点</option>{model.destinations.filter(d => s.destinationIds.includes(d.id) && d.enabled).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
           <label className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">代表点
             <select aria-label="主体代表点" value={s.representativeDestinationId} onChange={e => patch(s, { representativeDestinationId: e.target.value })} className={`${selectCls} flex-1`}>
               {s.destinationIds.map(id => <option key={id} value={id} disabled={!model.destinations.find(d => d.id === id)?.enabled}>{model.destinations.find(d => d.id === id)?.name || "未命名 POI"}</option>)}

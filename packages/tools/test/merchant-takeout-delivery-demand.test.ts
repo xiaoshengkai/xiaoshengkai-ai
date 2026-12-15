@@ -1009,3 +1009,25 @@ test("样本记录 JSON 往返后保留接受状态，应用分析保留来源�
   store.deliveryDemand.poiSearch = record;
   assert.throws(() => delivery.applyDeliveryAnalysis(store, "loc", 3, [], { ...store.deliveryDemand!.distanceMix, confirmed: true }), /POI 搜索/);
 });
+
+test("分批路线计算按批次回调部分快照并支持暂停落盘", async () => {
+  const destinations = ["a", "b", "c", "d"].map((id, i) => dest({ id, routeStatus: "pending", lng: 120.51 + i * 0.01, lat: 30.01 + i * 0.01 }));
+  const partials: Array<{ done: number; ready: number }> = [];
+  await calculatePendingRoutes(
+    CENTER, destinations, createAmapRequestQueue(fakeTime()),
+    async (d) => ({ ok: true, value: { distance: 2, duration: 10, path: [CENTER, { lng: d.lng, lat: d.lat }] } }),
+    123, undefined,
+    { partialEvery: 2, onPartial: (updated, done) => partials.push({ done, ready: updated.filter(x => x.routeStatus === "ready").length }) },
+  );
+  assert.deepEqual(partials.map(p => p.done), [2, 4]);
+  assert.deepEqual(partials.map(p => p.ready), [2, 4]);
+
+  const paused: number[] = [];
+  await calculatePendingRoutes(
+    CENTER, destinations, createAmapRequestQueue(fakeTime()),
+    async () => ({ ok: false, kind: "auth", evidence: "INVALID_USER_KEY" }),
+    123, undefined,
+    { partialEvery: 10, onPartial: (_updated, done) => paused.push(done) },
+  );
+  assert.deepEqual(paused, [1]);
+});

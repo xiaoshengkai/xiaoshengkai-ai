@@ -41,6 +41,7 @@
 - 主体新增可选 `affiliation`（旧数据兼容，无迁移）；学生归属、排除与合并的变化使证据指纹失效，需重新推导距离分布并确认后重新生成预测。
 - 重新推导距离分布满足条件时自动确认模型并保存；不满足时提示阻塞原因（待计算路线数、POI 搜索未接受样本、规模缺失、代表点禁用）。需求主体搜索同时匹配成员 POI 名/地址并显示匹配成员；需求支撑明细按成员回退匹配校区配送点。
 - 需求主体管理按搜索/筛选与选择/批量操作/归并建议/列表分区，统一输入框、下拉与按钮样式；保留同类型合并限制并在按钮旁显示禁用原因；提供全选当前筛选与取消全选；第 2 关配送覆盖分析默认展开。
+- 自动保存遇 409 冲突停止自动重试并进入 conflict 状态，界面提供「加载最新版本」「以本页覆盖保存（取最新 updatedAt）」；同店标签页通过 BroadcastChannel 提醒。路线计算每 20 个目的地回调部分快照并自动保存，可复用 ready 路线续算，不因中途刷新全部重来。
 
 - exchange 抛错不代表未交换。apply/rollback 在尝试交换前持久化父目录独立 journal（原子替换、文件与父目录 fsync），保存 root/staging/backup、sourceHash/targetHash、phase 和来源 manifest；不向 source 注入准备信息。
 - 恢复以目录 hash 为准：root=target、staging=source 时收尾（apply 写 backup manifest 后 rename）；root=source、staging=target 时可重试；root=target、backup=source 且 staging 不存在时仅清 journal。其他状态中止并保留全部文件，禁止凭 phase 或异常盲删 staging。

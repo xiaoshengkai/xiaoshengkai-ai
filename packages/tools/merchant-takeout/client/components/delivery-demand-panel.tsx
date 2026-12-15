@@ -69,6 +69,7 @@ interface DeliveryDemandPanelProps {
   store: MerchantStore;
   onChange: Dispatch<SetStateAction<MerchantStore>>;
   saveStatus?:SaveStatus; saveError?:string|null; onRetrySave?:()=>void;
+  onReloadLatest?: () => void; onForceSave?: () => void;
 }
 
 type Phase = "idle" | "searching" | "editing" | "routing" | "done";
@@ -78,7 +79,7 @@ type Phase = "idle" | "searching" | "editing" | "routing" | "done";
  * 搜索目的地 → 楼栋聚合 → 补规模 → 计算骑行路线 → 推导距离分布 → 确认写入。
  * 不展示利润分布（经营结算）和购物篮偏好（第 6 关）。
  */
-export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveError,onRetrySave }: DeliveryDemandPanelProps) {
+export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveError,onRetrySave,onReloadLatest,onForceSave }: DeliveryDemandPanelProps) {
   const location = store.locations.find((l) => l.selected);
   const demand = currentDeliveryDemand(store);
   const [phase, setPhase] = useState<Phase>(demand?.distanceMix.confirmed ? "done" : demand ? "editing" : "idle");
@@ -108,6 +109,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     if(!confirmationRequested)return;
     if(saveStatus==='saved'){toast('配送覆盖模型已保存确认');setConfirmationRequested(false);}
     if(saveStatus==='error'){toast.error(saveError||'保存失败，请重试');setConfirmationRequested(false);}
+    if(saveStatus==='conflict'){toast.error(saveError||'店铺已在其他标签页更新，请选择加载最新版本或覆盖保存');setConfirmationRequested(false);}
   },[saveStatus,saveError,confirmationRequested]);
 
   const audience = store.profile.audience;
@@ -369,7 +371,8 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
       return;
     }
     if (enabled.length > ROUTE_MAX_RECOMMENDED) {
-      toast(`⚠️ ${enabled.length} 个超出建议数量 ${ROUTE_MAX_RECOMMENDED}，全部保留，路线计算可能较慢`);
+      const minutes = Math.max(1, Math.ceil(enabled.length * 0.6 / 60));
+      toast(`⚠️ ${enabled.length} 个目的地，预计约 ${minutes} 分钟；每 20 个自动保存，中断后可续算`);
     }
     const generation = ++routeGeneration.current;
     searchGeneration.current++;
@@ -412,7 +415,14 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
         (done, total) => {
           if (!controller.signal.aborted) setRouteProgress({ done, total });
         },
-        { signal: controller.signal },
+        {
+          signal: controller.signal,
+          partialEvery: 20,
+          onPartial: (updated) => {
+            if (generation !== routeGeneration.current || controller.signal.aborted) return;
+            saveDraft(updated, subjects, () => generation === routeGeneration.current && !controller.signal.aborted);
+          },
+        },
       );
       if (generation !== routeGeneration.current || controller.signal.aborted) return;
       const updated = routeResult.destinations;
@@ -495,7 +505,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
   }, [poiSearch, location, store, onChange, destinations, subjects]);
 
   const applyToModel = useCallback(() => {
-    if(demand?.distanceMix.confirmed){toast(saveStatus==='error'?'模型保存失败，请点击重试保存':saveStatus==='saving'?'正在保存，请稍候':'当前模型已确认，无需重复确认');return;}
+    if(demand?.distanceMix.confirmed){toast(saveStatus==='conflict'?'店铺已在其他标签页更新，请选择加载最新版本或覆盖保存':saveStatus==='error'?'模型保存失败，请点击重试保存':saveStatus==='saving'?'正在保存，请稍候':'当前模型已确认，无需重复确认');return;}
     if (poiSearchBlocksConfirm(poiSearch)) {
       toast("POI 搜索不完整，请先接受样本或重新搜索");
       setAnalysisSignature(null);
@@ -586,7 +596,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
           </button>
         )}
       </div>
-      <div role="status" className="text-xs text-muted-foreground">{demand?.distanceMix.confirmed ? <>当前模型已确认 · {saveStatus==='saving'?'保存中…':saveStatus==='error'?'保存失败':`确认时间 ${demand.analyzedAt ? new Date(demand.analyzedAt).toLocaleString('zh-CN'):'未知'}`}</> : <span className="font-bold text-orange">主体或 POI 已变化：点击「重新推导距离分布（复用路线）」将自动确认模型。</span>}{saveStatus==='error'&&<button type="button" onClick={onRetrySave} className="ml-2 underline">重试保存</button>}</div>
+      <div role="status" className="text-xs text-muted-foreground">{demand?.distanceMix.confirmed ? <>当前模型已确认 · {saveStatus==='saving'?'保存中…':saveStatus==='error'?'保存失败':saveStatus==='conflict'?'保存冲突（其他标签页已更新）':`确认时间 ${demand.analyzedAt ? new Date(demand.analyzedAt).toLocaleString('zh-CN'):'未知'}`}</> : <span className="font-bold text-orange">主体或 POI 已变化：点击「重新推导距离分布（复用路线）」将自动确认模型。</span>}{saveStatus==='error'&&<button type="button" onClick={onRetrySave} className="ml-2 underline">重试保存</button>}{saveStatus==='conflict'&&<span className="ml-2 inline-flex flex-wrap gap-2"><button type="button" onClick={onReloadLatest} className="underline">加载最新版本</button><button type="button" onClick={onForceSave} className="underline">以本页覆盖保存</button></span>}</div>
 
       {poiSearch && !searching && (
         <div role="status" className="text-[11px] space-y-1">

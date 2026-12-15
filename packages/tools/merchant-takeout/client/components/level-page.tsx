@@ -40,6 +40,8 @@ interface LevelPageProps {
   onRetrySave: () => void;
   onFlushSave?:(store?: MerchantStore)=>Promise<MerchantStore|undefined>;
   onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
+  onReloadLatest?: () => void;
+  onForceSave?: () => void;
   onBack: () => void;
   onComplete: (baseline: MerchantStore) => void;
 }
@@ -48,7 +50,7 @@ function LevelBody({
   store,
   level,
   onChange,
-  saveStatus,saveError,onRetrySave,onFlushSave,onForecastApplied,
+  saveStatus,saveError,onRetrySave,onFlushSave,onForecastApplied,onReloadLatest,onForceSave,
 }: {
   store: MerchantStore;
   level: MerchantLevelId;
@@ -56,6 +58,8 @@ function LevelBody({
   saveStatus?:SaveStatus;saveError?:string|null;onRetrySave?:()=>void;
   onFlushSave?:(store?: MerchantStore)=>Promise<MerchantStore|undefined>;
   onForecastApplied?:(saved:MerchantStore,requested:MerchantStore)=>void;
+  onReloadLatest?: () => void;
+  onForceSave?: () => void;
 }) {
   const set = (patch: Partial<MerchantStore>) => {
     const next = { ...store, ...patch };
@@ -104,7 +108,7 @@ function LevelBody({
           }
         /></details>
       )}
-          {selectedLocation && <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} /></details>}
+          {selectedLocation && <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onReloadLatest={onReloadLatest} onForceSave={onForceSave} /></details>}
         </div>
       );
     case 3:
@@ -172,6 +176,8 @@ export default function LevelPage({
   onRetrySave,
   onFlushSave,
   onForecastApplied,
+  onReloadLatest,
+  onForceSave,
   onBack,
   onComplete,
 }: LevelPageProps) {
@@ -208,6 +214,9 @@ export default function LevelPage({
             {saveStatus === "saved" && (
               <span className="brutal-chip px-2 py-0.5 text-[11px] bg-lime-soft">已保存</span>
             )}
+            {saveStatus === "conflict" && (
+              <span className="brutal-chip px-2 py-0.5 text-[11px] bg-orange-soft">保存冲突</span>
+            )}
             {saveStatus === "error" && (
               <button
                 onClick={onRetrySave}
@@ -232,6 +241,14 @@ export default function LevelPage({
             </button>
           </div>
         </div>
+        {saveStatus === "conflict" && (
+          <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 border-2 border-border bg-orange-soft p-2 text-xs">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1 font-bold">{saveError || "店铺已在其他标签页更新，请选择加载最新版本或以本页覆盖保存"}</span>
+            {onReloadLatest && <button type="button" onClick={onReloadLatest} className="brutal-btn bg-card px-2.5 py-1.5 font-bold text-foreground">加载最新版本</button>}
+            {onForceSave && <button type="button" onClick={onForceSave} className="brutal-btn bg-orange px-2.5 py-1.5 font-bold text-white">以本页覆盖保存</button>}
+          </div>
+        )}
       </div>
 
       {/* 任务清单 */}
@@ -261,7 +278,7 @@ export default function LevelPage({
 
       {/* 关卡表单 */}
       <ReferenceProvider store={store} updateStore={onChange}>
-        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onFlushSave={onFlushSave} onForecastApplied={onForecastApplied} />
+        <LevelBody store={store} level={level} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} onFlushSave={onFlushSave} onForecastApplied={onForecastApplied} onReloadLatest={onReloadLatest} onForceSave={onForceSave} />
       </ReferenceProvider>
     </div>
   );

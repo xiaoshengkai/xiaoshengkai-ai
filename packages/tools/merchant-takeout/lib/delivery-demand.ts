@@ -681,22 +681,39 @@ export async function calculatePendingRoutes(
   search: (destination: DemandDestination) => Promise<AmapAttempt<{ distance: number; duration: number; path: Array<{ lng: number; lat: number }> }>>,
   now = Date.now(),
   onProgress?: (done: number, total: number) => void,
-  options: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
+  options: {
+    signal?: AbortSignal;
+    shouldContinue?: () => boolean;
+    onPartial?: (updated: DemandDestination[], done: number, total: number) => void;
+    partialEvery?: number;
+  } = {},
 ) {
   const updated = [...destinations];
   const eligible = destinations.filter((destination) => destination.enabled && destination.name.trim() && Number.isFinite(destination.lng) && Number.isFinite(destination.lat) && (destination.lng !== 0 || destination.lat !== 0));
   const total = eligible.length;
+  const partialEvery = Math.max(1, options.partialEvery ?? 20);
   let done = 0;
   let reused = 0;
   let succeeded = 0;
   let failed = 0;
   let estimated = 0;
+  let lastPartialDone = -1;
+  const emitPartial = () => {
+    if (!options.onPartial || done <= 0 || done === lastPartialDone) return;
+    lastPartialDone = done;
+    options.onPartial([...updated], done, total);
+  };
+  const progress = () => {
+    const current = ++done;
+    onProgress?.(current, total);
+    if (options.onPartial && (current % partialEvery === 0 || current === total)) emitPartial();
+  };
   for (let i = 0; i < updated.length; i++) {
     const destination = updated[i];
     if (!eligible.includes(destination)) continue;
     if (reusableRoute(destination)) {
       reused++;
-      onProgress?.(++done, total);
+      progress();
       continue;
     }
     const result = await queue.run(() => search(destination), options);
@@ -711,7 +728,7 @@ export async function calculatePendingRoutes(
         estimated++;
         updated[i] = patchDemandDestination(destination, finalized);
       }
-      onProgress?.(++done, total);
+      progress();
     } else if (result.state === "empty" || result.state === "failed" || result.state === "paused") {
       failed++;
       estimated++;
@@ -726,8 +743,8 @@ export async function calculatePendingRoutes(
         routeErrorKind: result.state === "empty" ? "no-route" : result.kind ?? "unknown",
         routeError: typeof result.evidence === "string" ? result.evidence : JSON.stringify(result.evidence ?? { kind: result.kind }),
       });
-      onProgress?.(++done, total);
-      if (result.state === "paused") break;
+      progress();
+      if (result.state === "paused") { emitPartial(); break; }
     }
   }
   const pending = updated.filter((destination) => eligible.some(({ id }) => id === destination.id) && !reusableRoute(destination) && destination.routeStatus !== "failed").length;

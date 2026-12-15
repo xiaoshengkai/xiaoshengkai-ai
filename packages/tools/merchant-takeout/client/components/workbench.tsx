@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { MerchantStore, MerchantLevelId } from "../../lib/types";
 import { BASE } from "../../../client/base";
@@ -16,6 +16,7 @@ import GameWorkbench from "./game-workbench";
 import StoreAdvisor from "./store-advisor";
 import PrintableReport from "./printable-report";
 import { merchantErrorMessage, useMerchantApi } from "./api";
+import { MerchantSaveConflictError } from "../../lib/client-state";
 import { toast } from "sonner";
 
 type ViewMode = "form" | "game";
@@ -48,6 +49,8 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
   const [result, setResult] = useState<{ level: MerchantLevelId; baseline: MerchantStore } | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const api = useMerchantApi();
+  const tabIdRef = useRef(`${Date.now()}-${Math.random()}`);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   const save = async (s: MerchantStore) => {
     const res = await api(`${BASE}/api/tools/merchant-takeout?id=${s.id}`, {
@@ -57,13 +60,57 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
     });
     const data = await res.json();
     if (!res.ok || !data.ok) {
-      throw new Error(res.status === 409 ? (data.error || "店铺已被更新，请刷新后重试") : (data.error || "保存失败"));
+      if (res.status === 409) throw new MerchantSaveConflictError(data.error || "店铺已在其他标签页更新，请加载最新版本");
+      throw new Error(data.error || "保存失败");
     }
+    channelRef.current?.postMessage({ type: "saved", tabId: tabIdRef.current, updatedAt: (data.store as MerchantStore).updatedAt });
     return data.store as MerchantStore;
   };
-  const { status, saveNow, acceptForecast, error } = useAutoSave(store, save, {
+  const { status, saveNow, acceptForecast, error, markConflict, resetBaseline } = useAutoSave(store, save, {
     onSaved: (saved, requested) => setStore((current) => reconcileSavedStore(current, requested, saved)),
   });
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(`merchant-takeout-store-${store.id}`);
+    channelRef.current = channel;
+    channel.onmessage = (event: MessageEvent) => {
+      if (event.data?.type === "saved" && event.data.tabId !== tabIdRef.current) {
+        markConflict("店铺已在其他标签页更新，请加载最新版本或以本页覆盖保存");
+      }
+    };
+    return () => { channelRef.current = null; channel.close(); };
+  }, [store.id, markConflict]);
+
+  const reloadLatest = useCallback(async () => {
+    try {
+      const res = await api(`${BASE}/api/tools/merchant-takeout?id=${store.id}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.store) throw new Error(data.error || "加载最新版本失败");
+      resetBaseline(data.store as MerchantStore);
+      setStore(data.store as MerchantStore);
+      toast("已加载最新版本");
+    } catch (e) {
+      const message = merchantErrorMessage(e, "加载最新版本失败");
+      if (message) toast.error(message);
+    }
+  }, [api, store.id, resetBaseline]);
+
+  const forceOverwrite = useCallback(async () => {
+    try {
+      const res = await api(`${BASE}/api/tools/merchant-takeout?id=${store.id}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.store) throw new Error(data.error || "读取最新版本失败");
+      const requested = { ...store, updatedAt: (data.store as MerchantStore).updatedAt };
+      const saved = await saveNow(requested);
+      if (saved) {
+        setStore((current) => reconcileSavedStore(current, requested, saved));
+        toast("已用本页内容覆盖保存");
+      }
+    } catch (e) {
+      const message = merchantErrorMessage(e, "覆盖保存失败");
+      if (message) toast.error(message);
+    }
+  }, [api, store, saveNow]);
   const flushEditor = async (next?: MerchantStore) => {
     const saved = await saveNow(next);
     if (next && saved) setStore(current => current.locations === store.locations
@@ -132,6 +179,8 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
             onRetrySave={() => void saveNow()}
             onFlushSave={flushEditor}
             onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
+            onReloadLatest={() => void reloadLatest()}
+            onForceSave={() => void forceOverwrite()}
             onBack={closeDrawer}
             onComplete={(baseline) => void completeLevel(view.level, baseline)}
           />
@@ -212,6 +261,8 @@ function WorkbenchInner({ initialStore }: { initialStore: MerchantStore }) {
           onRetrySave={() => void saveNow()}
           onFlushSave={flushEditor}
           onForecastApplied={(saved,requested)=>setStore(acceptForecast(saved,requested))}
+          onReloadLatest={() => void reloadLatest()}
+          onForceSave={() => void forceOverwrite()}
           onBack={() => go("")}
           onComplete={(baseline) => void completeLevel(view.level, baseline)}
         />

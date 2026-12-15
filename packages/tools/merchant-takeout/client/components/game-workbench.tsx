@@ -354,7 +354,7 @@ export default function GameWorkbench({
   const info = panelKey ? makePanelInfo(orderStats)(store, panelKey) : null;
   const jumpDef = panelKey ? FACILITIES.find((f) => f.key === panelKey)?.jump : undefined;
   const saveChip =
-    saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
+    saveStatus === "saving" ? "保存中…" : saveStatus === "saved" ? "已保存" : saveStatus === "conflict" ? "保存冲突" : saveStatus === "error" ? (saveError ? "保存失败" : "保存失败·重试") : null;
 
   return (
     <div className="relative h-dvh overflow-hidden">
@@ -383,7 +383,7 @@ export default function GameWorkbench({
           {saveChip && (
             <span
               className={`brutal-chip px-1.5 py-0.5 text-[10px] shrink-0 ${
-                saveStatus === "error" ? "bg-orange-soft" : "bg-lime-soft"
+                saveStatus === "error" || saveStatus === "conflict" ? "bg-orange-soft" : "bg-lime-soft"
               }`}
             >
               {saveChip}

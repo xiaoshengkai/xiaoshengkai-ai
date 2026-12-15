@@ -86,6 +86,17 @@ export function isMerchantAuthError(error: unknown): error is MerchantAuthError 
   return error instanceof MerchantAuthError;
 }
 
+export class MerchantSaveConflictError extends Error {
+  constructor(message = "店铺已在其他标签页更新，请加载最新版本") {
+    super(message);
+    this.name = "MerchantSaveConflictError";
+  }
+}
+
+export function isMerchantSaveConflictError(error: unknown): error is MerchantSaveConflictError {
+  return error instanceof MerchantSaveConflictError;
+}
+
 export function updateNpcRequestState(
   states: Record<string, NpcRequestState>,
   npcId: string,

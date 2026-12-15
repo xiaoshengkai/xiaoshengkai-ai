@@ -3,7 +3,7 @@
 import { useState, useRef } from "react";
 import type { DeliveryDemandModel, DemandSubject } from "../../lib/types";
 import { allocateAudienceDestinations, groupDemandSubjects, suggestDemandSubjectGroups, ungroupDemandSubject, updateDemandSubject } from "../../lib/delivery-demand";
-import { studentAffiliations, suggestStudentCampusGroups } from "../../lib/school-affiliation";
+import { studentAffiliations, suggestStudentCampusGroups, resolveStudentCampus, pickCampusDeliveryDestination } from "../../lib/school-affiliation";
 import { BASE } from "../../../client/base";
 import { useMerchantApi } from "./api";
 import type { SubjectEvidence } from "../../lib/subject-evidence";
@@ -34,8 +34,27 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
   const affiliations = studentAffiliations(model);
   const campusGroups = suggestStudentCampusGroups(model);
   const weights = allocateAudienceDestinations({ residents: 25, students: 25, workers: 25, shoppers: 25, other: 0, confirmed: true }, model.destinations, origin, model.subjects);
-  const share = (s: DemandSubject) => weights.find(a => a.destination.id === s.representativeDestinationId)?.withinGroupShare ?? 0;
-  const rows = [...model.subjects].filter(s => s.name.includes(query.trim()) && (kindFilter === "all" || s.kind === kindFilter) && (filter !== "missing" || s.scale.mode === "default" || (s.scale.mode === "exact" && !(s.scale.value! > 0))))
+  const campusUnits = resolveStudentCampus(model).units;
+  const share = (s: DemandSubject) => {
+    const direct = weights.find(a => a.destination.id === s.representativeDestinationId);
+    if (direct) return direct.withinGroupShare;
+    const member = weights.find(a => s.destinationIds.includes(a.destination.id));
+    if (member) return member.withinGroupShare;
+    if (s.kind === "students") {
+      const unit = campusUnits.find(u => u.subjectIds.includes(s.id));
+      if (unit) {
+        const delivery = pickCampusDeliveryDestination(model, unit, origin);
+        return weights.find(a => a.destination.id === delivery.id)?.withinGroupShare ?? 0;
+      }
+    }
+    return 0;
+  };
+  const q = query.trim();
+  const memberMatches = (s: DemandSubject) => s.destinationIds.some(id => {
+    const d = model.destinations.find(x => x.id === id);
+    return !!d && (d.name.includes(q) || d.address.includes(q));
+  });
+  const rows = [...model.subjects].filter(s => (s.name.includes(q) || memberMatches(s)) && (kindFilter === "all" || s.kind === kindFilter) && (filter !== "missing" || s.scale.mode === "default" || (s.scale.mode === "exact" && !(s.scale.value! > 0))))
     .sort((a, b) => filter === "weight" ? share(b) - share(a) : 0);
   const patch = (s: DemandSubject, p: Partial<DemandSubject>) => onChange(updateDemandSubject(model, s.id, p));
   const mergeable = selected.length > 1 && new Set(model.subjects.filter(s => selected.includes(s.id)).map(s => s.kind)).size === 1;
@@ -88,6 +107,7 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
     {rows.slice((currentPage-1)*20,currentPage*20).map(s => <details key={s.id} className="border-2 border-border p-2 space-y-2">
       <summary className="cursor-pointer"><input type="checkbox" aria-label={`批量选择 ${s.name}`} checked={selected.includes(s.id)} onClick={e=>e.stopPropagation()} onChange={e=>setSelected(e.target.checked?[...selected,s.id]:selected.filter(id=>id!==s.id))} className="mr-2"/>{s.name} · {s.kind} · {s.scale.mode === 'class' ? ({small:'小',medium:'中',large:'大'}[s.scale.sizeClass ?? 'medium']) : s.scale.mode === 'exact' ? `${s.scale.value ?? '未填'} ${s.scale.unit === 'households' ? '户':'人'}` : '规模未知 · 模拟暂按中档'} · {s.scale.basis === 'verified' ? '已核实' : s.scale.basis === 'estimated' ? '估计' : '无规模资料'}<span className="block mt-1 font-mono text-primary">代表点：{routeSummary(model.destinations.find(d=>d.id===s.representativeDestinationId))}</span></summary>
       <p className="font-mono">{(()=>{const d=model.destinations.find(d=>d.id===s.representativeDestinationId);return d?.routeStatus==='ready'?`代表点真实骑行 ${d.routeDistanceKm!<1?`${Math.round(d.routeDistanceKm!*1000)}m`:`${d.routeDistanceKm!.toFixed(2)}km`} · 约${Math.round((d.routeDurationMin??0)*60)}秒`:d?.routeStatus==='failed'?`路线失败 · 估算 ${d.routeDistanceKm?.toFixed(2)}km`:'骑行路线待计算';})()}</p>
+      {q && !s.name.includes(q) && memberMatches(s) && <p className="text-orange">匹配成员 POI：{s.destinationIds.map(id => model.destinations.find(d => d.id === id)).filter(d => d && (d.name.includes(q) || d.address.includes(q))).map(d => d!.name).join(" / ")}</p>}
       <div className="flex flex-wrap gap-2 items-center">
         <input type="checkbox" aria-label={`选择主体 ${s.name}`} checked={selected.includes(s.id)} onChange={e => setSelected(e.target.checked ? [...selected, s.id] : selected.filter(id => id !== s.id))} />
         <input aria-label="主体名称" value={s.name} onChange={e => patch(s, { name: e.target.value })} className="border-2 border-border bg-card" />

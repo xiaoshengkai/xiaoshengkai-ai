@@ -917,9 +917,14 @@ export function demandCoverage(destinations: DemandDestination[], subjects: Dema
 
 export function buildDemandSupport(audience: AudienceMix, destinations: DemandDestination[], subjects: DemandSubject[], center: { lng: number; lat: number }, monthlyOrders: number) {
   const allocations = allocateAudienceDestinations(audience, destinations, center, subjects);
-  const rows = allocations.map(a => ({ subject: subjects.find(s => s.representativeDestinationId === a.destination.id)!,
-    orders: monthlyOrders * a.totalOrderShare, share: a.totalOrderShare, distanceKm: effectiveDistanceKm(center, a.destination) }))
-    .sort((a, b) => b.share - a.share);
+  const rows = allocations.flatMap(a => {
+    // 学生按校区聚合后配送点可能是校区主 POI/校门，不一定是主体代表点；按成员回退匹配
+    const subject = subjects.find(s => s.representativeDestinationId === a.destination.id)
+      ?? subjects.find(s => s.destinationIds.includes(a.destination.id));
+    if (!subject) return [];
+    return [{ subject,
+      orders: monthlyOrders * a.totalOrderShare, share: a.totalOrderShare, distanceKm: effectiveDistanceKm(center, a.destination) }];
+  }).sort((a, b) => b.share - a.share);
   const audiences = (["students", "residents", "workers", "shoppers", "other"] as const).map(kind => {
     const group = rows.filter(r => r.subject.kind === kind);
     const allExact = group.length > 0 && group.every(r => r.subject.scale.mode === "exact" && (r.subject.scale.value ?? 0) > 0 && r.subject.scale.unit === group[0].subject.scale.unit);

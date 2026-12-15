@@ -379,3 +379,42 @@ test("distance pricing UI displays the delivery fee search suggestion", async (t
   await click(render, "联网获取参考规则");
   assert.match(text(render()), /配送费参考.*3.*距离/);
 });
+
+test("重新推导距离分布满足条件时自动确认模型", async () => {
+  let store = writeStore(deliveryStore());
+  store.profile.audience = { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true };
+  store.deliveryDemand!.poiSearch = { kinds: [], complete: true, failedPages: [], pauseReason: null, acceptedSampleAt: null };
+  store.deliveryDemand!.distanceMix.confirmed = false;
+  store = writeStore(store);
+  const render = editor(() => DeliveryDemandPanel({ store, onChange: next => { store = typeof next === "function" ? next(store) : next; }, saveStatus: "saved" }));
+  click(render, "重新推导距离分布（复用路线）");
+  assert.equal(store.deliveryDemand!.distanceMix.confirmed, true);
+  assert.ok((store.deliveryDemand!.analyzedAt ?? 0) > 0);
+  await save(store);
+});
+
+test("有待计算路线时不自动确认模型", async () => {
+  let store = writeStore(deliveryStore());
+  store.profile.audience = { students: 0, residents: 100, workers: 0, shoppers: 0, other: 0, confirmed: true };
+  store.deliveryDemand!.poiSearch = { kinds: [], complete: true, failedPages: [], pauseReason: null, acceptedSampleAt: null };
+  store.deliveryDemand!.distanceMix.confirmed = false;
+  store.deliveryDemand!.destinations = store.deliveryDemand!.destinations.map(d => ({ ...d, routeStatus: "pending", routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null } as unknown as typeof d));
+  store = writeStore(store);
+  const render = editor(() => DeliveryDemandPanel({ store, onChange: next => { store = typeof next === "function" ? next(store) : next; }, saveStatus: "saved" }));
+  click(render, "重新推导距离分布（复用路线）");
+  assert.equal(store.deliveryDemand!.distanceMix.confirmed, false);
+});
+
+test("需求主体搜索匹配成员 POI 名并返回所属主体", () => {
+  const store = deliveryStore();
+  const d = store.deliveryDemand!;
+  d.destinations[0] = { ...d.destinations[0], name: "绍兴大学南山校区仲申书院", kind: "students" };
+  d.destinations[1] = { ...d.destinations[1], name: "绍兴大学南山校区建功书院", kind: "students" };
+  d.subjects = createDemandSubjects(d.destinations);
+  d.subjects = groupDemandSubjects(d, [d.subjects[0].id, d.subjects[1].id]).subjects;
+  const render = editor(() => DemandSubjectEditor({ model: d, origin: store.locations[0], onChange: () => {} }));
+  nodes(render()).find(n => n.props?.["aria-label"] === "搜索需求主体").props.onChange({ target: { value: "建功书院" } });
+  const rendered = text(render());
+  assert.match(rendered, /绍兴大学南山校区仲申书院/);
+  assert.match(rendered, /匹配成员 POI/);
+});

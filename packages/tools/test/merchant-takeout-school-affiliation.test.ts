@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDemandSubjects, allocateAudienceDestinations } from "../merchant-takeout/lib/delivery-demand";
+import { createDemandSubjects, allocateAudienceDestinations, groupDemandSubjects, buildDemandSupport } from "../merchant-takeout/lib/delivery-demand";
 import { audiencePotential, DEFAULT_AUDIENCE_POTENTIAL } from "../merchant-takeout/lib/audience-potential";
 import {
   normalizeSchoolText,
@@ -94,4 +94,17 @@ test("学生订单只分配到校区代表点，同校区学院不重复分流�
   assert.equal(student.length, 1, "同校区多个学院只保留一个学生配送点");
   assert.equal(student[0].destination.name, "绍兴大学南山校区", "优先校区主 POI 作为代表点");
   assert.equal(allocs.filter((a) => a.destination.kind === "residents").length, 1);
+});
+
+test("校区配送点非主体代表点时需求支撑仍能匹配主体", () => {
+  const destinations = [
+    poi("1", "绍兴大学南山校区建功书院", "students", 120.01, 30),
+    poi("2", "绍兴大学南山校区", "students", 120.02, 30),
+  ];
+  const model = { modelVersion: 2 as const, locationId: "loc", radiusKm: 3, destinations, subjects: createDemandSubjects(destinations), basketPreferences: null, preferencesConfirmed: false, analyzedAt: null, distanceMix: { within1Km: 100, within2Km: 0, within2_5Km: 0, from2_5To4Km: 0, beyond4Km: 0, confirmed: false } };
+  const merged = groupDemandSubjects(model, model.subjects.map(s => s.id));
+  assert.equal(merged.subjects[0].representativeDestinationId, "1");
+  const support = buildDemandSupport({ students: 100, residents: 0, workers: 0, shoppers: 0, other: 0, confirmed: true }, merged.destinations, merged.subjects, { lng: 120, lat: 30 }, 1000);
+  assert.equal(support.subjects.length, 1);
+  assert.equal(support.subjects[0].subject.id, merged.subjects[0].id);
 });

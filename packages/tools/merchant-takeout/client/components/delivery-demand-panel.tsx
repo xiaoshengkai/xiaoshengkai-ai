@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Search, MapPin, Loader2, Trash2, Plus, CheckCircle2, AlertTriangle, Navigation } from "lucide-react";
+import { Search, MapPin, Loader2, Trash2, Plus, CheckCircle2, AlertTriangle, Navigation, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import type { MerchantStore, DemandDestination, DemandDestinationKind, DemandSubject, DeliveryDemandModel, PoiSearchRecord } from "../../lib/types";
 import DemandSubjectEditor from "./demand-subject-editor";
@@ -12,6 +12,7 @@ import {
   setDemandDestinationEnabled,
   applyDeliveryAnalysis,
   deriveDistanceMix,
+  hasDisabledDemandRepresentative,
   demandCoverage,
   classifyDemandPoi,
   createDemandSubjects,
@@ -449,12 +450,36 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
   const rederive = () => {
     if (!location || !audience?.confirmed) { toast("请先确认客群占比"); return; }
     const pending = destinations.filter(d => d.enabled && d.routeStatus !== "ready" && d.routeStatus !== "failed").length;
-    const completion = routeAnalysisPhase({ pending }, poiSearchBlocksConfirm(poiSearch), destinations, subjects);
+    const blockedPoi = poiSearchBlocksConfirm(poiSearch);
+    const sizesComplete = subjects.every(s => s.scale.mode !== "exact" || (s.scale.value !== null && s.scale.value > 0));
+    const disabledRep = hasDisabledDemandRepresentative(destinations, subjects);
+    const completion = routeAnalysisPhase({ pending }, blockedPoi, destinations, subjects);
     const allocs = allocateAudienceDestinations(audience, destinations, location, subjects);
+    const nextMix = deriveDistanceMix(audience, allocs, location, demand?.distanceMix);
+    const sig = createDeliveryAnalysisSignature(location, radiusKm, destinations, audience, subjects);
     setAllocations(allocs);
-    setDerivedMix(deriveDistanceMix(audience, allocs, location, demand?.distanceMix));
-    setAnalysisSignature(completion.confirmable ? createDeliveryAnalysisSignature(location, radiusKm, destinations, audience, subjects) : null);
+    setDerivedMix(nextMix);
+    setAnalysisSignature(completion.confirmable ? sig : null);
     setPhase(completion.phase);
+
+    if (!completion.confirmable) {
+      const reasons: string[] = [];
+      if (blockedPoi) reasons.push("POI 搜索不完整，请先接受已返回样本或重新搜索");
+      if (pending > 0) reasons.push(`还有 ${pending} 个目的地未计算骑行路线，请先点「计算骑行路线」`);
+      if (!sizesComplete) reasons.push("有主体数值规模未填写正数，请补齐");
+      if (disabledRep) reasons.push("有启用成员所在主体的代表点被禁用，请重新选择代表点");
+      toast(`已重算距离分布，但暂不能确认：${reasons.join("；") || "条件不足"}`);
+      return;
+    }
+    if (demand?.distanceMix.confirmed) {
+      toast("当前模型已确认，无需重复确认");
+      return;
+    }
+    const analyzedAt = Date.now();
+    onChange(current => deliveryInputs(current) === deliveryInputs(store)
+      ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...nextMix, confirmed: true }, analyzedAt, subjects) : current);
+    setConfirmationRequested(true);
+    toast("已重新推导距离分布并自动确认，等待保存…");
   };
 
   const acceptSample = useCallback(() => {
@@ -503,7 +528,16 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
 
       {/* 操作按钮 */}
       <div className="flex gap-2 flex-wrap items-center">
-        {destinations.length > 0 && <button type="button" disabled={busy} onClick={rederive} className="brutal-btn px-3 py-1.5 text-xs">重新推导距离分布（复用路线）</button>}
+        {destinations.length > 0 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={rederive}
+            className={`brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${demand?.distanceMix.confirmed ? "bg-card text-foreground" : "bg-orange text-white"}`}
+          >
+            <RotateCw className="w-3.5 h-3.5" /> 重新推导距离分布（复用路线）
+          </button>
+        )}
         <div className="flex items-center gap-1.5">
           <label className="text-[11px] text-muted-foreground shrink-0" htmlFor="analysis-radius">分析半径</label>
           <NumberField
@@ -552,7 +586,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
           </button>
         )}
       </div>
-      <div role="status" className="text-xs text-muted-foreground">{demand?.distanceMix.confirmed ? <>当前模型已确认 · {saveStatus==='saving'?'保存中…':saveStatus==='error'?'保存失败':`确认时间 ${demand.analyzedAt ? new Date(demand.analyzedAt).toLocaleString('zh-CN'):'未知'}`}</> : '输入变更后需重新推导，再确认；按钮保留，条件不足时禁用。'}{saveStatus==='error'&&<button type="button" onClick={onRetrySave} className="ml-2 underline">重试保存</button>}</div>
+      <div role="status" className="text-xs text-muted-foreground">{demand?.distanceMix.confirmed ? <>当前模型已确认 · {saveStatus==='saving'?'保存中…':saveStatus==='error'?'保存失败':`确认时间 ${demand.analyzedAt ? new Date(demand.analyzedAt).toLocaleString('zh-CN'):'未知'}`}</> : <span className="font-bold text-orange">主体或 POI 已变化：点击「重新推导距离分布（复用路线）」将自动确认模型。</span>}{saveStatus==='error'&&<button type="button" onClick={onRetrySave} className="ml-2 underline">重试保存</button>}</div>
 
       {poiSearch && !searching && (
         <div role="status" className="text-[11px] space-y-1">

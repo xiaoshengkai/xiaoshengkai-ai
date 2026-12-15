@@ -6,7 +6,7 @@ import { createEmptyStore } from '../merchant-takeout/lib/defaults';
 import { forecastEvidenceKey } from '../merchant-takeout/lib/forecast-utils';
 import { requestCapacityAdvice } from '../merchant-takeout/lib/capacity-advice';
 
-const output = { orders: { low: 300, base: 600, high: 900 }, basis: ['相近竞店月售作为校准'], limitations: ['人口规模使用假设'], missing: ['平台曝光数据'], competitorCalibrated: true };
+const output = { sharesPercent: { low: 1, base: 2, high: 3 }, basis: ['相近竞店月售作为校准'], limitations: ['人口规模使用假设'], missing: ['平台曝光数据'], competitorCalibrated: true };
 test('空正文/截断最多补一次，正常正文校验失败或鉴权错误不重试', async () => {
   let calls = 0;
   const result = await requestCapacityAdvice(async budget => {
@@ -23,22 +23,31 @@ test('空正文/截断最多补一次，正常正文校验失败或鉴权错误�
   await assert.rejects(requestCapacityAdvice(async () => { calls++; throw new Error('HTTP 401'); }, 30000), /401/);
   assert.equal(calls, 1);
   calls = 0;
-  await assert.rejects(requestCapacityAdvice(async () => { calls++; return { text: JSON.stringify({ ...output, orders: { low: 600, base: 300, high: 900 } }), finishReason: 'stop' }; }, 30000));
+  await assert.rejects(requestCapacityAdvice(async () => { calls++; return { text: JSON.stringify({ ...output, sharesPercent: { low: 60, base: 30, high: 90 } }), finishReason: 'stop' }; }, 30000));
   assert.equal(calls, 1);
 });
-test('成熟期月单除以同一份区域需求，产能仅提示不暗中修改', () => {
+test('份额×区域需求换算月单，产能仅提示不暗中修改', () => {
   const advice = parseCapacityAdvice(JSON.stringify(output), 30000, 500);
   assert.deepEqual(advice.shares, { low: .01, base: .02, high: .03 });
+  assert.equal(advice.orders.low, 300);
   assert.equal(advice.orders.base, 600);
+  assert.equal(advice.orders.high, 900);
   assert.equal(advice.overCapacity, true);
   assert.equal(advice.competitorCalibrated, true);
 });
-test('拒绝空输出、零容量、逆序、负数和超过100%的份额，不填默认值', () => {
+test('同一份额建议下月单随区域需求成比例，不再被 AI 绝对订单抵消', () => {
+  const small = parseCapacityAdvice(JSON.stringify(output), 30000);
+  const large = parseCapacityAdvice(JSON.stringify(output), 90000);
+  assert.deepEqual(small.shares, large.shares);
+  assert.equal(large.orders.base, small.orders.base * 3);
+  assert.equal(large.orders.high, small.orders.high * 3);
+});
+test('拒绝空输出、零需求、逆序、负数和超过100%的份额，不填默认值', () => {
   assert.throws(() => parseCapacityAdvice('', 30000));
   assert.throws(() => parseCapacityAdvice(JSON.stringify(output), 0));
-  assert.throws(() => parseCapacityAdvice(JSON.stringify(output), 500));
-  assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, orders: { low: 700, base: 600, high: 900 } }), 30000));
-  assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, orders: { low: -1, base: 600, high: 900 } }), 30000));
+  assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, sharesPercent: { low: 70, base: 60, high: 90 } }), 30000));
+  assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, sharesPercent: { low: -1, base: 60, high: 90 } }), 30000));
+  assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, sharesPercent: { low: 1, base: 60, high: 101 } }), 30000));
   assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, basis: [] }), 30000));
 });
 

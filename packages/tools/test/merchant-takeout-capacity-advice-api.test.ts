@@ -32,7 +32,7 @@ test('返回建议不写盘，请求期间资料变化则409，模型失败502�
   s = writeStore(s);
   const body = { storeId: s.id, evidenceKey: forecastEvidenceKey(s) };
   const before = readFileSync(path.join(dir, `${s.id}.json`), 'utf8');
-  const advice = parseCapacityAdvice(JSON.stringify({ orders: { low: 100, base: 200, high: 300 }, basis: ['情景依据'], limitations: [], missing: [], competitorCalibrated: false }), 10000);
+  const advice = parseCapacityAdvice(JSON.stringify({ sharesPercent: { low: 1, base: 2, high: 3 }, basis: ['情景依据'], limitations: [], missing: [], competitorCalibrated: false }), 10000);
   const success = await createCapacityAdviceHandlers(noModel, async () => advice).POST(req(body));
   assert.equal(success.status, 200);
   assert.equal((await success.json()).evidenceKey, body.evidenceKey);

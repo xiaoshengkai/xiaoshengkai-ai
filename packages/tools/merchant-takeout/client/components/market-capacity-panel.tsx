@@ -63,9 +63,9 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
       <p className="text-xs">先保存当前编辑，再用店铺和竞店资料估算。只生成情景建议，不修改已有份额；预览后点击采用，仍需核对并确认。</p>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {suggestion && <div className="space-y-3 border-2 border-border bg-white p-3 text-black">
-        <h5 className="font-bold">AI 成熟期订单与份额建议（非实测）</h5>
+        <h5 className="font-bold">AI 成熟期份额建议（非实测）</h5>
         <div className="overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>情景</th><th>获取份额</th><th>成熟期单/月</th><th>单/营业日</th></tr></thead><tbody>{(['low', 'base', 'high'] as const).map((key, i) => <tr key={key}><th className="py-2">{['保守', '基准', '较好'][i]}</th><td>{(suggestion.advice.shares[key] * 100).toFixed(4)}%</td><td>{suggestion.advice.orders[key].toLocaleString()}</td><td>{(suggestion.advice.orders[key] / (store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS).operatingDays).toFixed(1)}</td></tr>)}</tbody></table></div>
-        <p className="text-xs">区域需求基准：{Math.round(suggestion.advice.demand).toLocaleString()} 单/月。{suggestion.advice.competitorCalibrated ? '竞店辅助校准：依赖竞店资料，不是独立市场验证。' : 'AI未标注竞店辅助校准，仍是待核对情景。'}</p>
+        <p className="text-xs">区域需求基准：{Math.round(suggestion.advice.demand).toLocaleString()} 单/月；月单 = 份额 × 区域需求。{suggestion.advice.competitorCalibrated ? '竞店辅助校准：依赖竞店资料，不是独立市场验证。' : 'AI未标注竞店辅助校准，仍是待核对情景。'}</p>
         {suggestion.advice.overCapacity && <p className="text-xs text-red-700">建议订单超过已填月产能 {suggestion.advice.monthlyCapacity} 单；建议未被暗中截断，年度推演会按产能封顶。</p>}
         <p className="text-xs">当前 {capacity.unknown}/{capacity.rows.length} 个主体使用假设规模，先检查学院/楼栋和小区分期是否重复；人口假设越多，建议越不确定。</p>
         {([['basis', '依据'], ['limitations', '限制'], ['missing', '缺失资料']] as const).map(([key, label]) => <div key={key} className="text-xs"><strong>{label}</strong><ul className="list-disc pl-4">{suggestion.advice[key].map((text, i) => <li key={i}>{text}</li>)}</ul></div>)}

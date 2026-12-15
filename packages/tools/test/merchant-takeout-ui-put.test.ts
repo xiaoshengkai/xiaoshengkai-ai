@@ -105,6 +105,7 @@ test("客群主体建议对归组与档位敏感且不固定58%", () => {
   const store=deliveryStore();
   const d=store.deliveryDemand!;
   d.destinations[0].kind='students'; d.subjects[0].kind='students';d.subjects[0].scale.unit='people';
+  d.destinations[0].name='绍兴大学南山校区'; d.subjects[0].name='绍兴大学南山校区';
   const first=inferAudienceMix(store.locations[0],'炸鸡汉堡',d);
   d.subjects[0].scale={mode:'class',sizeClass:'large',value:null,unit:'people',basis:'estimated'};
   const second=inferAudienceMix(store.locations[0],'炸鸡汉堡',d);

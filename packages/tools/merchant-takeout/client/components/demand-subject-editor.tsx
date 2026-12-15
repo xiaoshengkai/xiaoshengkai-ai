@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import type { DeliveryDemandModel, DemandSubject } from "../../lib/types";
 import { allocateAudienceDestinations, groupDemandSubjects, suggestDemandSubjectGroups, ungroupDemandSubject, updateDemandSubject } from "../../lib/delivery-demand";
+import { studentAffiliations, suggestStudentCampusGroups } from "../../lib/school-affiliation";
 import { BASE } from "../../../client/base";
 import { useMerchantApi } from "./api";
 import type { SubjectEvidence } from "../../lib/subject-evidence";
@@ -30,6 +31,8 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
   const [kindFilter, setKindFilter] = useState("all");
   const [batchSize, setBatchSize] = useState<"small" | "medium" | "large">("medium");
   const suggestions = suggestDemandSubjectGroups(model.destinations, model.subjects);
+  const affiliations = studentAffiliations(model);
+  const campusGroups = suggestStudentCampusGroups(model);
   const weights = allocateAudienceDestinations({ residents: 25, students: 25, workers: 25, shoppers: 25, other: 0, confirmed: true }, model.destinations, origin, model.subjects);
   const share = (s: DemandSubject) => weights.find(a => a.destination.id === s.representativeDestinationId)?.withinGroupShare ?? 0;
   const rows = [...model.subjects].filter(s => s.name.includes(query.trim()) && (kindFilter === "all" || s.kind === kindFilter) && (filter !== "missing" || s.scale.mode === "default" || (s.scale.mode === "exact" && !(s.scale.value! > 0))))
@@ -78,6 +81,9 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
     <details><summary>疑似重复建议（{suggestions.length}组，点击展开）</summary>{suggestions.map(ids => <div key={ids.join()} className="text-orange">疑似重复（仅建议）：{ids.map(id => model.subjects.find(s => s.id === id)?.name).join(" / ")}
       <button type="button" className="brutal-btn px-2 py-1" onClick={() => merge(ids)}>确认归组</button>
     </div>)}</details>
+    <details><summary>同校同校区归并建议（{campusGroups.length}组，点击展开）</summary>{campusGroups.map(ids => { const aff = affiliations.get(ids[0]); return <div key={ids.join()} className="text-orange">同校同校区（{aff?.university}{aff?.campus ? ' · ' + aff.campus : ''}）：{ids.map(id => model.subjects.find(s => s.id === id)?.name).join(" / ")}
+      <button type="button" className="brutal-btn px-2 py-1" onClick={() => merge(ids)}>合并为同一校区主体</button>
+    </div>; })}</details>
     <div className="flex gap-3 items-center"><button type="button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><span>{currentPage}/{Math.ceil(rows.length/20)||1} 页 · {rows.length} 个主体 · 每页20</span><button type="button" disabled={currentPage*20>=rows.length} onClick={()=>setPage(currentPage+1)}>下一页</button></div>
     {rows.slice((currentPage-1)*20,currentPage*20).map(s => <details key={s.id} className="border-2 border-border p-2 space-y-2">
       <summary className="cursor-pointer"><input type="checkbox" aria-label={`批量选择 ${s.name}`} checked={selected.includes(s.id)} onClick={e=>e.stopPropagation()} onChange={e=>setSelected(e.target.checked?[...selected,s.id]:selected.filter(id=>id!==s.id))} className="mr-2"/>{s.name} · {s.kind} · {s.scale.mode === 'class' ? ({small:'小',medium:'中',large:'大'}[s.scale.sizeClass ?? 'medium']) : s.scale.mode === 'exact' ? `${s.scale.value ?? '未填'} ${s.scale.unit === 'households' ? '户':'人'}` : '规模未知 · 模拟暂按中档'} · {s.scale.basis === 'verified' ? '已核实' : s.scale.basis === 'estimated' ? '估计' : '无规模资料'}<span className="block mt-1 font-mono text-primary">代表点：{routeSummary(model.destinations.find(d=>d.id===s.representativeDestinationId))}</span></summary>
@@ -91,6 +97,24 @@ export default function DemandSubjectEditor({ model, origin, onChange, disabled 
       <label>代表点 <select aria-label="主体代表点" value={s.representativeDestinationId} onChange={e => patch(s, { representativeDestinationId: e.target.value })}>
         {s.destinationIds.map(id => <option key={id} value={id} disabled={!model.destinations.find(d => d.id === id)?.enabled}>{model.destinations.find(d => d.id === id)?.name || "未命名 POI"}</option>)}
       </select></label>
+      {s.kind === "students" && (() => {
+        const a = affiliations.get(s.id);
+        const university = s.affiliation?.university ?? "";
+        const campus = s.affiliation?.campus ?? "";
+        const excluded = !!s.affiliation?.studentExcluded;
+        const apply = () => patch(s, { affiliation: { university: university.trim() || undefined, campus: campus.trim() || null, studentExcluded: excluded, confirmed: true } });
+        const clear = () => patch(s, { affiliation: undefined });
+        return <div className="border-t border-border pt-2 space-y-1">
+          <p className="text-muted-foreground">自动归属：{a?.excluded ? "不计入学生需求" : a?.unresolved ? "校区待核对（不计入）" : `${a?.university ?? "未知"}${a?.campus ? " · " + a.campus : ""}`}</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="text-[11px]">大学<input aria-label="大学归属" value={university} onChange={e => patch(s, { affiliation: { ...s.affiliation, university: e.target.value } })} placeholder={a?.university ?? "学校名"} className="ml-1 w-28 border-2 border-border bg-card p-1" /></label>
+            <label className="text-[11px]">校区<input aria-label="校区归属" value={campus} onChange={e => patch(s, { affiliation: { ...s.affiliation, campus: e.target.value } })} placeholder={a?.campus ?? "如南山校区"} className="ml-1 w-24 border-2 border-border bg-card p-1" /></label>
+            <label className="text-[11px]"><input type="checkbox" checked={excluded} onChange={e => patch(s, { affiliation: { ...s.affiliation, studentExcluded: e.target.checked } })} />不计入学生需求</label>
+            <button type="button" className="brutal-btn px-2 py-1" onClick={apply}>应用归属</button>
+            <button type="button" className="brutal-btn px-2 py-1" onClick={clear}>清除人工覆盖</button>
+          </div>
+        </div>;
+      })()}
       {storeId&&<button type="button" disabled={searching||disabled} className="brutal-btn px-2 py-1" onClick={()=>void searchEvidence([s.id])}>搜索规模资料：{s.name}</button>}
       {results[s.id]?.error&&<p role="alert" className="text-orange">{results[s.id].error}（原有规模未改变）</p>}
       {results[s.id]&&!results[s.id].error&&<SubjectEvidenceResults subject={s} candidates={results[s.id].candidates} onAdopt={(e,asScale)=>adopt(s.id,e,asScale)}/>}

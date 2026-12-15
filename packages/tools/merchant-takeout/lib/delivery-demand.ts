@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import { demandDestinationSchema, demandSubjectSchema } from "./schema";
 import { canAcceptPoiSample } from "./schema";
+import { resolveStudentCampus, pickCampusDeliveryDestination } from "./school-affiliation";
 export { canAcceptPoiSample } from "./schema";
 
 export function createDemandSubjects(destinations: DemandDestination[], existingIds: string[] = []): DemandSubject[] {
@@ -269,6 +270,8 @@ const EXCLUDE_KEYWORDS = [
   "幼儿园", "小学", "初中", "中学", "高中", "中职", "中专",
   "培训", "辅导", "补习", "驾校", "培训机构",
   "医院", "诊所", "卫生院", "康复",
+  "老年大学", "社区大学", "社区学院", "社区教育", "成人教育", "成教", "函授",
+  "自考", "继续教育", "考级", "考点", "考试中心", "实习基地", "教学点", "培训中心", "开放大学", "党校",
 ];
 
 /** 大学生目的地关键词（大学/学院/大学城/学生公寓） */
@@ -777,12 +780,39 @@ export function allocateAudienceDestinations(
   const kinds: DemandDestinationKind[] = ["students", "residents", "workers", "shoppers"];
   const result: DestinationAllocation[] = [];
   const origin = center ?? { lng: 0, lat: 0 };
+  const model = { destinations, subjects };
 
   for (const kind of kinds) {
+    // 学生按“大学 + 校区”聚合：每个校区一个配送点，学院/楼栋成员不重复分流量
+    if (kind === "students") {
+      const resolution = resolveStudentCampus(model);
+      const carriers = resolution.units.map((unit) => {
+        const carrier = unit.subjectIds.map((id) => subjects.find((s) => s.id === id)!).filter(Boolean)[0];
+        const delivery = pickCampusDeliveryDestination(model, unit, origin);
+        return { unit, carrier, delivery };
+      });
+      const weights = carriers.map(({ carrier, delivery }) => {
+        const size = carrier?.scale.mode === "exact" && (carrier.scale.value ?? 0) > 0
+          ? carrier.scale.value!
+          : carrier?.scale.mode === "class" && carrier.scale.sizeClass ? SIZE_CLASS_WEIGHTS[carrier.scale.sizeClass] : DEFAULT_SIZE_WEIGHT;
+        const km = effectiveDistanceKm(origin, delivery);
+        return size * destinationDistanceWeight(km);
+      });
+      const total = weights.reduce((s, w) => s + w, 0);
+      if (total > 0) {
+        const audienceShare = Math.min(1, Math.max(0, audience.students ?? 0) / 100);
+        const withinShares = proportionalShares(weights, 1);
+        const totalShares = proportionalShares(weights, audienceShare);
+        carriers.forEach(({ delivery }, i) => {
+          result.push({ destination: delivery, withinGroupShare: withinShares[i], totalOrderShare: totalShares[i] });
+        });
+      }
+      continue;
+    }
+
     const group = enabled.filter((d) => d.subject.kind === kind);
     if (group.length === 0) continue;
 
-    // 计算权重（路线失败→直线×1.25，不再按 0km）
     const allExact = group.every(({ subject: s }) => s.scale.mode === "exact" && s.scale.value !== null && s.scale.value > 0 && s.scale.unit === group[0].subject.scale.unit);
     const weights = group.map(({ destination: d, subject: s }) => {
       const size = allExact ? s.scale.value! : s.scale.mode === "class" && s.scale.sizeClass ? SIZE_CLASS_WEIGHTS[s.scale.sizeClass] : DEFAULT_SIZE_WEIGHT;

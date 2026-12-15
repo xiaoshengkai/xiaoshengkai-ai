@@ -1,44 +1,63 @@
 import type { DeliveryDemandModel, StoreLocation, DemandDestinationKind } from './types';
 import { activeDemandSubjects, effectiveDistanceKm, destinationDistanceWeight } from './delivery-demand';
+import { resolveStudentCampus, pickCampusDeliveryDestination } from './school-affiliation';
 
 import { audiencePotentialSchema,DEFAULT_AUDIENCE_POTENTIAL } from './audience-assumptions';
 export { DEFAULT_AUDIENCE_POTENTIAL } from './audience-assumptions';
 export type { AudiencePotentialAssumptions } from './audience-assumptions';
 
-/** 只合并名称明确属于同一校区的附属POI；无校区标识不跨院校猜测归属。 */
-export function campusKey(name:string):string|null {
-  const compact=name.replace(/[\s（）()·]/g,'');
-  const match=compact.match(/^(.*?(?:大学|学院|高等专科学校)[A-Za-z]*)([\u4e00-\u9fffA-Za-z]{1,12}校区)/);
-  return match?`${match[1]}:${match[2]}`:null;
-}
-
 export function audiencePotential(location:StoreLocation,model:DeliveryDemandModel,input=DEFAULT_AUDIENCE_POTENTIAL){
   const assumptions=audiencePotentialSchema.parse(input);
   const warnings:string[]=[];
-  const groups=new Map<string,ReturnType<typeof activeDemandSubjects>>();
-  for(const row of activeDemandSubjects(model.destinations,model.subjects)){
-    const key=row.subject.kind==='students'?campusKey(row.subject.name):null;
-    const id=key?`campus:${key}`:row.subject.id;
-    groups.set(id,[...(groups.get(id)??[]),row]);
+  const students = resolveStudentCampus(model);
+  for (const x of students.excluded) {
+    const s = model.subjects.find(s => s.id === x.subjectId);
+    if (s) warnings.push(`${s.name}：${x.reason}`);
   }
-  const rows=[...groups.values()].flatMap(group=>{
-    const kind=group[0].subject.kind;
-    if(kind==='shoppers'){warnings.push(`${group[0].subject.name}：缺少可比客流资料，未纳入人口模型，请手动校正商圈份额`);return [];}
-    const exact=group.filter(r=>r.subject.scale.mode==='exact'&&(r.subject.scale.value??0)>0);
-    if(group.length>1)warnings.push(`${group.map(r=>r.subject.name).join(' / ')}：同校区只计一次规模，不累计楼栋人数`);
-    const row=[...(exact.length?exact:group)].sort((a,b)=>effectiveDistanceKm(location,a.destination)-effectiveDistanceKm(location,b.destination))[0];
-    const s=row.subject; const a=assumptions[kind];
-    const known=exact.length>0;
-    const sizes=exact.map(r=>r.subject.scale.value!);
-    if(new Set(sizes).size>1)warnings.push(`${s.name}：同校区存在数值规模冲突，暂用最近代表点数据，请归组核对`);
-    const scale=s.scale.mode==='class'?({small:.4,medium:1,large:2}[s.scale.sizeClass??'medium']):1;
-    const units=known?s.scale.value!:a.size*scale;
-    const people=kind==='residents'?units*assumptions.householdPeople:units;
-    const distance=effectiveDistanceKm(location,row.destination);
-    const decay=destinationDistanceWeight(distance);
-    const potential=people*a.youngShare*a.frequency*a.reachable*decay;
-    return [{id:s.id,name:s.name,kind,people,units,known,distance,potential,youngPeople:people*a.youngShare,groupSize:group.length}];
-  });
+  for (const x of students.unresolved) {
+    const s = model.subjects.find(s => s.id === x.subjectId);
+    if (s) warnings.push(`${s.name}：${x.reason}，未计入学生需求`);
+  }
+  const rows: {
+    id: string; name: string; kind: DemandDestinationKind; people: number; units: number;
+    known: boolean; distance: number; potential: number; youngPeople: number; groupSize: number;
+  }[] = [];
+
+  // 学生：按“大学 + 校区”聚合，每校区只计一次规模，配送点取校门/主入口
+  for (const unit of students.units) {
+    const subjects = unit.subjectIds.map(id => model.subjects.find(s => s.id === id)!).filter(Boolean);
+    const exact = subjects.filter(s => s.scale.mode === 'exact' && (s.scale.value ?? 0) > 0);
+    const carrier = exact.length ? exact[0] : subjects[0];
+    const known = exact.length > 0;
+    const sizes = exact.map(s => s.scale.value!);
+    if (new Set(sizes).size > 1) warnings.push(`${unit.university}${unit.campus ? '·' + unit.campus : ''}：同校区存在数值规模冲突，请核对`);
+    if (subjects.length > 1) warnings.push(`${unit.university}${unit.campus ? '·' + unit.campus : ''}：同校同校区 ${subjects.length} 个主体只计一次规模，不累计学院/楼栋`);
+    const a = assumptions.students;
+    const scale = carrier.scale.mode === 'class' ? ({ small: .4, medium: 1, large: 2 }[carrier.scale.sizeClass ?? 'medium']) : 1;
+    const units = known ? carrier.scale.value! : a.size * scale;
+    const people = units;
+    const delivery = pickCampusDeliveryDestination(model, unit, location);
+    const distance = effectiveDistanceKm(location, delivery);
+    const decay = destinationDistanceWeight(distance);
+    const potential = people * a.youngShare * a.frequency * a.reachable * decay;
+    rows.push({ id: unit.key, name: `${unit.university}${unit.campus ? '·' + unit.campus : ''}`, kind: 'students', people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: subjects.length });
+  }
+
+  // 居民/办公/商圈：维持按主体逐个计算
+  for (const row of activeDemandSubjects(model.destinations, model.subjects)) {
+    const kind = row.subject.kind;
+    if (kind === 'students') continue;
+    if (kind === 'shoppers') { warnings.push(`${row.subject.name}：缺少可比客流资料，未纳入人口模型，请手动校正商圈份额`); continue; }
+    const s = row.subject; const a = assumptions[kind];
+    const known = s.scale.mode === 'exact' && (s.scale.value ?? 0) > 0;
+    const scale = s.scale.mode === 'class' ? ({ small: .4, medium: 1, large: 2 }[s.scale.sizeClass ?? 'medium']) : 1;
+    const units = known ? s.scale.value! : a.size * scale;
+    const people = kind === 'residents' ? units * assumptions.householdPeople : units;
+    const distance = effectiveDistanceKm(location, row.destination);
+    const decay = destinationDistanceWeight(distance);
+    const potential = people * a.youngShare * a.frequency * a.reachable * decay;
+    rows.push({ id: s.id, name: s.name, kind, people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: 1 });
+  }
   const scores={students:0,residents:0,workers:0,shoppers:0,other:0};
   for(const row of rows)scores[row.kind]+=row.potential;
   const total=Object.values(scores).reduce((a,b)=>a+b,0);

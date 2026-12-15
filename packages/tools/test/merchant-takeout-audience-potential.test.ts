@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { audiencePotential,DEFAULT_AUDIENCE_POTENTIAL,campusKey } from '../merchant-takeout/lib/audience-potential';
+import { audiencePotential,DEFAULT_AUDIENCE_POTENTIAL } from '../merchant-takeout/lib/audience-potential';
+import { campusToken, resolveStudentCampus } from '../merchant-takeout/lib/school-affiliation';
 import { createLocationDraft } from '../merchant-takeout/client/components/location-editor';
 import { createDemandSubjects } from '../merchant-takeout/lib/delivery-demand';
 import type { DeliveryDemandModel, DemandDestination } from '../merchant-takeout/lib/types';
@@ -27,8 +28,10 @@ test('同校区增加学院楼栋不增加人口，不同校区保持独立',()=
   const before=audiencePotential(location,model).scores.students;
   const extra={...model.destinations[0],id:'extra',name:'大学A(绍兴校区)产业学院3号楼'};
   model.destinations.push(extra);model.subjects.push(...createDemandSubjects([extra]));
-  assert.equal(campusKey(extra.name),campusKey('大学A(绍兴校区)'));
+  assert.equal(campusToken(extra.name),campusToken('大学A(绍兴校区)'));
   assert.equal(audiencePotential(location,model).scores.students,before);
+  assert.equal(resolveStudentCampus(model).units.length,1);
   extra.name='大学A(杭州校区)';model.subjects.at(-1)!.name=extra.name;
   assert.ok(audiencePotential(location,model).scores.students>before);
+  assert.equal(resolveStudentCampus(model).units.length,2);
 });

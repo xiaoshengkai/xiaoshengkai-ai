@@ -32,6 +32,14 @@
 - 第 4 关顶部「从其他店铺复制菜单」：读取来源店已保存的物料/商品/购物篮，整菜单覆盖当前店（`applyCopiedMenu` 深拷贝三者并清空客群购物篮偏好与确认态）。引用 ID 原样保留（与 `copyStore` 一致），不改变选址、成本、人员、平台规则、销量与报告；菜单变化使证据指纹失效，既有年度预测标记待重算。来源无商品时禁用确认，不新增服务端接口，复用列表/详情 GET 与自动保存 PUT。复制后客群购物篮偏好需重新确认。
 - 第 6 关长文本块（开店前证据与可行性、可调整情景假设、客群建议依据与提示）统一改为 `<details>` 默认收起，内容与计算不变。
 
+## 大学/校区学生需求归属（2026-12-15）
+
+- 学生需求以“大学 + 校区”为最小单元：`school-affiliation.ts` 从 POI 名称/地址提取大学主名与校区（别名字典 `绍兴文理学院→绍兴大学`，可扩展），同一大学同校区的学院/书院/楼栋/教工宿舍只计一次规模（默认 8000 人/校区），不再按每个学院各算 8000。
+- 多校区（南山/河西/河东）为独立配送点：每个校区一个代表点，优先校门/主入口 POI，其次校区主 POI，其次距店最近成员；学院楼内部坐标不再作为学生配送点。校区判定顺序：名称 `XX校区` → 地址校区标识 → 就近校区主 POI 锚点 → 单校区；无法判定或跨校区混并标「校区待核对」，不自动计入。
+- 非学历机构（老年大学/社区大学/成教/函授/考级/实习基地等）不计入学生需求，POI 搜索分类时一并排除；泛化无父校的「XX学院」不自动按独立大学计入，需人工指定归属。
+- `audiencePotential` 学生按校区单元聚合需求；`allocateAudienceDestinations`/距离分布/配送利润/地图共用同一校区级代表点，地图不再展示学生学院成员点。主体编辑提供自动归属展示、手动大学/校区覆盖与「不计入学生需求」标记，以及「同校同校区归并建议」一键合并；计算层即使未手动合并也会自动去重。
+- 主体新增可选 `affiliation`（旧数据兼容，无迁移）；学生归属、排除与合并的变化使证据指纹失效，需重新推导距离分布并确认后重新生成预测。
+
 - exchange 抛错不代表未交换。apply/rollback 在尝试交换前持久化父目录独立 journal（原子替换、文件与父目录 fsync），保存 root/staging/backup、sourceHash/targetHash、phase 和来源 manifest；不向 source 注入准备信息。
 - 恢复以目录 hash 为准：root=target、staging=source 时收尾（apply 写 backup manifest 后 rename）；root=source、staging=target 时可重试；root=target、backup=source 且 staging 不存在时仅清 journal。其他状态中止并保留全部文件，禁止凭 phase 或异常盲删 staging。
 - `--recover --dir DIR --stopped-confirm` 可幂等恢复 apply/rollback；apply 在检查 changed 前检测 journal。锁仅在 `kill(pid, 0)` 明确返回 ESRCH 后接管；活进程、权限不足、无效 PID 均拒绝，stale 接管串行化。

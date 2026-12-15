@@ -322,7 +322,9 @@ test("动画间隔按相对最大占比变化，小占比仍有差异且在 3..3
 test("300 居民经真实分配到地图仍全有动画，四种颜色均不丢失", () => {
   const destinations = [
     ...Array.from({ length: 300 }, (_, i) => allocation({ id: `r-${i}`, kind: "residents" }).destination),
-    ...(["students", "workers", "shoppers"] as const).map((kind) => allocation({ id: kind, kind }).destination),
+    allocation({ id: "students", kind: "students", name: "绍兴大学南山校区" }).destination,
+    allocation({ id: "workers", kind: "workers" }).destination,
+    allocation({ id: "shoppers", kind: "shoppers" }).destination,
   ];
   const routes = buildDeliveryMapRoutes(origin, allocateAudienceDestinations({ students: 58, residents: 30, workers: 8, shoppers: 4, other: 0, confirmed: true }, destinations, origin, createDemandSubjects(destinations)));
   assert.equal(routes.length, 303);

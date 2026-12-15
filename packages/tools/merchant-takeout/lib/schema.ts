@@ -71,6 +71,12 @@ export const demandSubjectSchema = z.strictObject({
     sizeClass: nullable(z.enum(["small", "medium", "large"])), value: nullable(nonnegative),
     unit: z.enum(["households", "people", "class"]), basis: z.enum(["default", "estimated", "verified"]),
   }),
+  affiliation: z.strictObject({
+    university: z.string().min(1).optional(),
+    campus: z.string().nullable().optional(),
+    studentExcluded: z.boolean().optional(),
+    confirmed: z.boolean().optional(),
+  }).optional(),
   evidence: z.array(subjectEvidenceSchema).max(12).optional(),
 }).superRefine((s, ctx) => {
   if (!s.destinationIds.includes(s.representativeDestinationId) || new Set(s.destinationIds).size !== s.destinationIds.length)

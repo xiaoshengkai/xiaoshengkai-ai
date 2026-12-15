@@ -97,7 +97,8 @@ export function buildDeliveryMapRoutes(
   allocations: DestinationAllocation[],
   destinations: DemandDestination[] = [],
 ): DeliveryMapRoute[] {
-  const rows = [...allocations, ...destinations.filter(d => !allocations.some(a => a.destination.id === d.id)).map(destination => ({ destination, totalOrderShare: 0, withinGroupShare: 0 }))];
+  // 学生已按校区聚合成一个配送点；非代表成员（学院/楼栋）不再作为流量点展示
+  const rows = [...allocations, ...destinations.filter(d => !allocations.some(a => a.destination.id === d.id) && d.kind !== "students").map(destination => ({ destination, totalOrderShare: 0, withinGroupShare: 0 }))];
   const pointKey = (point: { name: string; lng: number; lat: number }) => JSON.stringify([point.name, point.lng, point.lat]);
   const seen = new Set(rows.map(row => pointKey(row.destination)));
   for (const { destination } of [...rows]) {

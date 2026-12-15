@@ -11,6 +11,11 @@ function fixture(){
   const model:DeliveryDemandModel={modelVersion:2,locationId:'loc',radiusKm:3,destinations,subjects:createDemandSubjects(destinations),basketPreferences:null,preferencesConfirmed:false,analyzedAt:null,distanceMix:{within1Km:100,within2Km:0,within2_5Km:0,from2_5To4Km:0,beyond4Km:0,confirmed:false}};
   return {location,model};
 }
+test('默认月频次为大学生2.5、居民1.2、办公1.5',()=>{
+  assert.equal(DEFAULT_AUDIENCE_POTENTIAL.students.frequency,2.5);
+  assert.equal(DEFAULT_AUDIENCE_POTENTIAL.residents.frequency,1.2);
+  assert.equal(DEFAULT_AUDIENCE_POTENTIAL.workers.frequency,1.5);
+});
 test('大学与小区不同人口口径，真实规模覆盖假设，年龄和配送可达性影响潜力',()=>{
   const {location,model}=fixture();
   const first=audiencePotential(location,model);

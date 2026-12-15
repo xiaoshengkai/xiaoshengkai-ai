@@ -235,7 +235,7 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 市场容量预测（2026-12-11）
 
-- 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`forecastEvidenceKey`为evidence-v4。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。
+- 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`forecastEvidenceKey`为evidence-v5。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。
 
 - `lib/capacity-advice.ts`生成成熟期获取份额三档（sharesPercent 0–100）并严格校验、按份额×区域需求换算月单；`server/capacity-advice.ts`接收`{storeId,evidenceKey}`，readStore后检查模式/需求，模型成功后重读检查指纹，仅返回建议。ai-chat薄路由注入getWorkflowModel(pro)，包exports单独暴露server子路径。`market-capacity-panel`先保存再估算，展示份额/月单/营业日日均/依据/限制/缺失/产能提示，采用使用最新store函数式更新与指纹检查。
 

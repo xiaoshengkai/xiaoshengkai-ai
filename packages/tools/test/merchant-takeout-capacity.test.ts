@@ -52,7 +52,7 @@ test('同校区附属主体不复制人数，未知规模明确标记，算法�
   assert.equal(marketCapacity(s).baseline, before);
   s.deliveryDemand!.subjects.forEach(x => { x.scale.mode = 'default'; x.scale.value = null; });
   assert.ok(marketCapacity(s).unknown > 0);
-  assert.match(forecastEvidenceKey(s), /^evidence-v4:/);
+  assert.match(forecastEvidenceKey(s), /^evidence-v5:/);
 });
 
 test('容量产能封顶、参数变化重新确认，v5保存兼容且旧算法预测失效', async () => {

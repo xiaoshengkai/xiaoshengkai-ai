@@ -104,7 +104,7 @@ function LevelBody({
           }
         /></details>
       )}
-          {selectedLocation && <details className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} /></details>}
+          {selectedLocation && <details open className="brutal p-3"><summary className="cursor-pointer text-sm font-bold">配送覆盖分析 · {store.deliveryDemand?.subjects.length ?? 0} 个主体 · {store.deliveryDemand?.distanceMix.confirmed ? '已确认' : '待确认'}</summary><DeliveryDemandPanel store={store} onChange={onChange} saveStatus={saveStatus} saveError={saveError} onRetrySave={onRetrySave} /></details>}
         </div>
       );
     case 3:

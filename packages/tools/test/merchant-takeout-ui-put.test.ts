@@ -418,3 +418,20 @@ test("需求主体搜索匹配成员 POI 名并返回所属主体", () => {
   assert.match(rendered, /绍兴大学南山校区仲申书院/);
   assert.match(rendered, /匹配成员 POI/);
 });
+
+test("需求主体批量选择支持取消全选，跨类型禁用合并并显示原因", () => {
+  const store = deliveryStore();
+  const d = store.deliveryDemand!;
+  d.destinations[0] = { ...d.destinations[0], name: "绍兴大学南山校区", kind: "students" };
+  d.subjects = createDemandSubjects(d.destinations);
+  const render = editor(() => DemandSubjectEditor({ model: d, origin: store.locations[0], onChange: () => {} }));
+  click(render, `全选当前筛选（${d.subjects.length}）`);
+  const first = nodes(render()).find(n => n.props?.["aria-label"] === "批量选择 绍兴大学南山校区");
+  assert.equal(first.props.checked, true);
+  const mergeBtn = nodes(render()).find(n => n.type === "button" && text(n).trim() === "合并所选同类主体");
+  assert.equal(mergeBtn.props.disabled, true);
+  assert.match(text(render()), /只能合并同类型主体/);
+  click(render, "取消全选");
+  const boxes = nodes(render()).filter(n => String(n.props?.["aria-label"] ?? "").startsWith("批量选择 "));
+  assert.ok(boxes.length > 0 && boxes.every(b => b.props.checked === false));
+});

@@ -3,6 +3,7 @@
  * 从 annual-forecast.ts 独立出来，确保报告看板可被客户端 import。
  */
 import type { MerchantStore, AnnualForecastConfig, AnnualSalesForecast } from "./types";
+import { capacityFlow } from './demand-flow';
 
 /** 只记录预测依据，不含采用后写回的 sales/annualForecast 或更新时间。 */
 export function forecastEvidenceKey(store: MerchantStore): string {
@@ -10,13 +11,13 @@ export function forecastEvidenceKey(store: MerchantStore): string {
   const value = JSON.stringify([profile,store.locations.find(l=>l.selected),store.deliveryDemand,store.materials,store.products,store.baskets,store.activities,store.platformRules,store.staffing,store.costs,store.loss,store.tax]);
   let hash = 2166136261;
   for (let i=0;i<value.length;i++) hash = Math.imul(hash ^ value.charCodeAt(i),16777619);
-  return `evidence-v5:${(hash>>>0).toString(16)}`;
+  return `evidence-v6:${(hash>>>0).toString(16)}`;
 }
 
 export type ForecastScenario = "conservative" | "baseline" | "optimistic";
 
 export function forecastConfigMatchesStore(store: MerchantStore, config: AnnualForecastConfig): boolean {
-  const audience = store.profile.audience;
+  const audience = store.profile.marketCapacity?.mode === 'capacity' ? capacityFlow(store).audience : store.profile.audience;
   const forecastAudience = config.audience;
   const hours = store.profile.businessHours ?? [];
   const forecastHours = config.businessHours ?? [];

@@ -246,14 +246,14 @@ export function pickCampusDeliveryDestination(
   origin: { lng: number; lat: number },
 ): DemandDestination {
   const ids = new Set(unit.subjectIds.flatMap((id) => model.subjects.find((s) => s.id === id)?.destinationIds ?? []));
-  const members = model.destinations.filter((d) => ids.has(d.id));
+  const members = model.destinations.filter((d) => ids.has(d.id) && d.enabled).sort((a, b) => a.id.localeCompare(b.id));
   const gate = members.find((d) => isCampusGate(d.name));
   if (gate) return gate;
   const main = members.find((d) => isCampusMainPoint(d.name, unit.university, unit.campus));
   if (main) return main;
   const sorted = members
     .filter((d) => Number.isFinite(d.lng) && Number.isFinite(d.lat))
-    .sort((a, b) => distanceKm(origin, a) - distanceKm(origin, b));
+    .sort((a, b) => distanceKm(origin, a) - distanceKm(origin, b) || a.id.localeCompare(b.id));
   return sorted[0] ?? members[0];
 }
 

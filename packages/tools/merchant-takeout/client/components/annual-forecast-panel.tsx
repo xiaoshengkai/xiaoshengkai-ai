@@ -13,6 +13,7 @@ import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from "../../lib/fore
 import { forecastEvidenceKey, isForecastStale, buildScenarioStore } from "../../lib/forecast-utils";
 import { forecastBlockers } from '../../lib/market-capacity';
 import MarketCapacityPanel from './market-capacity-panel';
+import { capacityFlow } from '../../lib/demand-flow';
 
 const HOURS: { key: BusinessHour; label: string }[] = [
   { key: "lunch", label: "午市" },
@@ -69,7 +70,7 @@ export default function AnnualForecastPanel({
 
   const openMonth = store.profile.openMonth ?? "";
   const businessHours = store.profile.businessHours ?? [];
-  const audience = store.profile.audience;
+   const audience = store.profile.marketCapacity?.mode === 'capacity' ? capacityFlow(store).audience : store.profile.audience;
   const audienceReady = !!audience?.confirmed;
   const evidence = comparableEvidence(store);
   const blockers = forecastBlockers(store);

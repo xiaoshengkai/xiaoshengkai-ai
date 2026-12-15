@@ -20,6 +20,7 @@ export function audiencePotential(location:StoreLocation,model:DeliveryDemandMod
   }
   const rows: {
     id: string; name: string; kind: DemandDestinationKind; people: number; units: number;
+    destination: DeliveryDemandModel['destinations'][number];
     known: boolean; distance: number; potential: number; youngPeople: number; groupSize: number;
   }[] = [];
 
@@ -27,7 +28,9 @@ export function audiencePotential(location:StoreLocation,model:DeliveryDemandMod
   for (const unit of students.units) {
     const subjects = unit.subjectIds.map(id => model.subjects.find(s => s.id === id)!).filter(Boolean);
     const exact = subjects.filter(s => s.scale.mode === 'exact' && (s.scale.value ?? 0) > 0);
-    const carrier = exact.length ? exact[0] : subjects[0];
+    // 冲突时取较小精确值；同档按稳定ID选取，不依赖列表顺序。
+    const carrier = [...(exact.length ? exact : subjects)].sort((a, b) =>
+      (exact.length ? a.scale.value! - b.scale.value! : 0) || a.id.localeCompare(b.id))[0];
     const known = exact.length > 0;
     const sizes = exact.map(s => s.scale.value!);
     if (new Set(sizes).size > 1) warnings.push(`${unit.university}${unit.campus ? '·' + unit.campus : ''}：同校区存在数值规模冲突，请核对`);
@@ -40,7 +43,7 @@ export function audiencePotential(location:StoreLocation,model:DeliveryDemandMod
     const distance = effectiveDistanceKm(location, delivery);
     const decay = destinationDistanceWeight(distance);
     const potential = people * a.youngShare * a.frequency * a.reachable * decay;
-    rows.push({ id: unit.key, name: `${unit.university}${unit.campus ? '·' + unit.campus : ''}`, kind: 'students', people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: subjects.length });
+    rows.push({ destination: delivery, id: unit.key, name: `${unit.university}${unit.campus ? '·' + unit.campus : ''}`, kind: 'students', people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: subjects.length });
   }
 
   // 居民/办公/商圈：维持按主体逐个计算
@@ -56,7 +59,7 @@ export function audiencePotential(location:StoreLocation,model:DeliveryDemandMod
     const distance = effectiveDistanceKm(location, row.destination);
     const decay = destinationDistanceWeight(distance);
     const potential = people * a.youngShare * a.frequency * a.reachable * decay;
-    rows.push({ id: s.id, name: s.name, kind, people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: 1 });
+    rows.push({ destination: row.destination, id: s.id, name: s.name, kind, people, units, known, distance, potential, youngPeople: people * a.youngShare, groupSize: 1 });
   }
   const scores={students:0,residents:0,workers:0,shoppers:0,other:0};
   for(const row of rows)scores[row.kind]+=row.potential;

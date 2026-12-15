@@ -477,6 +477,8 @@ export function invalidateChangedDeliveryModel(previous: MerchantStore, next: Me
     return samePlace && next.deliveryDemand ? { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) } : invalidateDeliveryModel(next);
   }
   const facts = (store: MerchantStore) => JSON.stringify(store.deliveryDemand && [store.deliveryDemand.subjects, store.deliveryDemand.destinations, store.deliveryDemand.radiusKm]);
+  if (next.profile.marketCapacity?.mode === 'capacity' && next.deliveryDemand && JSON.stringify(previous.profile.audiencePotential) !== JSON.stringify(next.profile.audiencePotential))
+    return { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) };
   return previous.deliveryDemand && next.deliveryDemand && facts(previous) !== facts(next)
     ? { ...next, deliveryDemand: invalidateSubjectAnalysis(next.deliveryDemand) } : next;
 }
@@ -501,6 +503,7 @@ export function applyDeliveryAnalysis(
   distanceMix: DeliveryDistanceMix,
   analyzedAt = Date.now(),
   subjects: DemandSubject[] = store.deliveryDemand?.subjects ?? [],
+  flow?: { audience: AudienceMix; allocations: DestinationAllocation[] },
 ): MerchantStore {
   if (subjects.some(s => s.scale.mode === "exact" && !(s.scale.value !== null && s.scale.value > 0))) {
     throw new Error("确认分析时精确规模必须大于 0");
@@ -509,10 +512,10 @@ export function applyDeliveryAnalysis(
   const previous = store.deliveryDemand?.locationId === locationId ? store.deliveryDemand : null;
   if (distanceMix.confirmed && poiSearchBlocksConfirm(previous?.poiSearch)) throw new Error("POI 搜索未完成或尚未接受样本");
   const location = store.locations.find(l => l.id === locationId);
-  const audience = store.profile.audience;
-  if (distanceMix.confirmed && (!location || !audience?.confirmed)) throw new Error("确认分析需要选址和已确认客群");
+  const audience = flow?.audience ?? store.profile.audience;
+  if (distanceMix.confirmed && (!location || !audience?.confirmed)) throw new Error("确认分析需要选址和有效客群需求");
   const derived = distanceMix.confirmed && location && audience
-    ? { ...deriveDistanceMix(audience, allocateAudienceDestinations(audience, destinations, location, subjects), location, previous?.distanceMix), confirmed: true }
+    ? { ...deriveDistanceMix(audience, flow?.allocations ?? allocateAudienceDestinations(audience, destinations, location, subjects), location, previous?.distanceMix), confirmed: true }
     : distanceMix;
   return {
     ...store,
@@ -604,6 +607,8 @@ export function destinationDistanceWeight(routeDistanceKm: number): number {
 
 export interface DestinationAllocation {
   destination: DemandDestination;
+  subject?: DemandSubject;
+  distanceKm?: number;
   /** 同类组内占比 0~1 */
   withinGroupShare: number;
   /** 占总订单比例 0~1 */
@@ -879,7 +884,7 @@ export function deriveDistanceMix(
 
   // 已定位目的地
   for (const alloc of allocations) {
-    addAt(effectiveDistanceKm(center, alloc.destination), alloc.totalOrderShare);
+    addAt(alloc.distanceKm ?? effectiveDistanceKm(center, alloc.destination), alloc.totalOrderShare);
   }
 
   // "other" 客群
@@ -932,15 +937,14 @@ export function demandCoverage(destinations: DemandDestination[], subjects: Dema
   return { routeCoverage: r2(routeCoverage), scaleCoverage: r2(scaleCoverage), basisCounts, warnings };
 }
 
-export function buildDemandSupport(audience: AudienceMix, destinations: DemandDestination[], subjects: DemandSubject[], center: { lng: number; lat: number }, monthlyOrders: number) {
-  const allocations = allocateAudienceDestinations(audience, destinations, center, subjects);
+export function buildDemandSupport(audience: AudienceMix, destinations: DemandDestination[], subjects: DemandSubject[], center: { lng: number; lat: number }, monthlyOrders: number, allocations = allocateAudienceDestinations(audience, destinations, center, subjects)) {
   const rows = allocations.flatMap(a => {
     // 学生按校区聚合后配送点可能是校区主 POI/校门，不一定是主体代表点；按成员回退匹配
-    const subject = subjects.find(s => s.representativeDestinationId === a.destination.id)
+    const subject = a.subject ?? subjects.find(s => s.representativeDestinationId === a.destination.id)
       ?? subjects.find(s => s.destinationIds.includes(a.destination.id));
     if (!subject) return [];
     return [{ subject,
-      orders: monthlyOrders * a.totalOrderShare, share: a.totalOrderShare, distanceKm: effectiveDistanceKm(center, a.destination) }];
+      orders: monthlyOrders * a.totalOrderShare, share: a.totalOrderShare, distanceKm: a.distanceKm ?? effectiveDistanceKm(center, a.destination) }];
   }).sort((a, b) => b.share - a.share);
   const audiences = (["students", "residents", "workers", "shoppers", "other"] as const).map(kind => {
     const group = rows.filter(r => r.subject.kind === kind);

@@ -1,4 +1,5 @@
 "use client";
+import { capacityFlow } from '../../lib/demand-flow';
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Search, MapPin, Loader2, Trash2, Plus, CheckCircle2, AlertTriangle, Navigation, RotateCw } from "lucide-react";
@@ -112,10 +113,11 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     if(saveStatus==='conflict'){toast.error(saveError||'店铺已在其他标签页更新，请选择加载最新版本或覆盖保存');setConfirmationRequested(false);}
   },[saveStatus,saveError,confirmationRequested]);
 
-  const audience = store.profile.audience;
+  const capacityMode = store.profile.marketCapacity?.mode === 'capacity';
+  const audience = capacityMode ? capacityFlow(store).audience : store.profile.audience;
   const busy = searching || routing;
   const locationSignature = `${location?.id ?? ""}:${location?.name ?? ""}:${location?.address ?? ""}:${location?.lng ?? ""}:${location?.lat ?? ""}:${radiusKm}`;
-  const inputSignature = `${locationSignature}:${audience?.students ?? ""}:${audience?.residents ?? ""}:${audience?.workers ?? ""}:${audience?.shoppers ?? ""}:${audience?.other ?? ""}:${audience?.confirmed ?? ""}`;
+  const inputSignature = capacityMode ? `${locationSignature}:capacity:${JSON.stringify(store.profile.audiencePotential)}` : `${locationSignature}:${audience?.students ?? ""}:${audience?.residents ?? ""}:${audience?.workers ?? ""}:${audience?.shoppers ?? ""}:${audience?.other ?? ""}:${audience?.confirmed ?? ""}`;
   const previousLocationSignature = useRef(locationSignature);
   const previousInputSignature = useRef(inputSignature);
 
@@ -431,13 +433,14 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
       setDestinations(updated);
       const fallback = demand?.distanceMix;
       const defaultAudience = { students: 0, workers: 0, residents: 0, shoppers: 0, other: 100, confirmed: true };
-      const allocs = allocateAudienceDestinations(
+      const capacity = capacityMode ? capacityFlow({ ...store, deliveryDemand: draftModel(updated) }) : null;
+      const allocs = capacity?.allocations ?? allocateAudienceDestinations(
         audience ?? defaultAudience,
         updated,
         location ? { lng: location.lng, lat: location.lat } : undefined,
         subjects,
       );
-      const mix = deriveDistanceMix(audience ?? defaultAudience, allocs, location, fallback);
+      const mix = deriveDistanceMix(capacity?.audience ?? audience ?? defaultAudience, allocs, location, fallback);
       setDerivedMix(mix);
       setAllocations(allocs);
       const summary = routeResult.summary;
@@ -464,8 +467,9 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     const sizesComplete = subjects.every(s => s.scale.mode !== "exact" || (s.scale.value !== null && s.scale.value > 0));
     const disabledRep = hasDisabledDemandRepresentative(destinations, subjects);
     const completion = routeAnalysisPhase({ pending }, blockedPoi, destinations, subjects);
-    const allocs = allocateAudienceDestinations(audience, destinations, location, subjects);
-    const nextMix = deriveDistanceMix(audience, allocs, location, demand?.distanceMix);
+    const capacity = capacityMode ? capacityFlow({ ...store, deliveryDemand: draftModel() }) : null;
+    const allocs = capacity?.allocations ?? allocateAudienceDestinations(audience, destinations, location, subjects);
+    const nextMix = deriveDistanceMix(capacity?.audience ?? audience, allocs, location, demand?.distanceMix);
     const sig = createDeliveryAnalysisSignature(location, radiusKm, destinations, audience, subjects);
     setAllocations(allocs);
     setDerivedMix(nextMix);
@@ -487,7 +491,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     }
     const analyzedAt = Date.now();
     onChange(current => deliveryInputs(current) === deliveryInputs(store)
-      ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...nextMix, confirmed: true }, analyzedAt, subjects) : current);
+      ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...nextMix, confirmed: true }, analyzedAt, subjects, capacity ?? undefined) : current);
     setConfirmationRequested(true);
     toast("已重新推导距离分布并自动确认，等待保存…");
   };
@@ -518,7 +522,7 @@ export default function DeliveryDemandPanel({ store, onChange,saveStatus,saveErr
     }
     const analyzedAt = Date.now();
     onChange(current => deliveryInputs(current) === deliveryInputs(store)
-      ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...derivedMix, confirmed: true }, analyzedAt, subjects) : current);
+      ? applyDeliveryAnalysis(current, location.id, radiusKm, destinations, { ...derivedMix, confirmed: true }, analyzedAt, subjects, capacityMode ? capacityFlow({ ...current, deliveryDemand: draftModel() }) : undefined) : current);
     setConfirmationRequested(true);
     toast("模型已确认，等待保存…");
   }, [location, radiusKm, derivedMix, analysisSignature, destinations, subjects, audience, demand, store, onChange, invalidateAnalysis, poiSearch,saveStatus]);

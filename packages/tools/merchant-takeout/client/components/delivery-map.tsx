@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigation } from "lucide-react";
 import type { MerchantStore, DemandDestinationKind } from "../../lib/types";
 import { allocateAudienceDestinations, currentDeliveryDemand } from "../../lib/delivery-demand";
+import { demandFlow } from '../../lib/demand-flow';
 import {
   buildDeliveryMapRoutes,
   buildMapSignature,
@@ -47,10 +48,10 @@ export default function DeliveryMap({ store }: { store: MerchantStore }) {
     if (!location || !audience) return [];
     return buildDeliveryMapRoutes(
       { lng: location.lng, lat: location.lat },
-      allocateAudienceDestinations(audience, destinations, { lng: location.lng, lat: location.lat }, demand?.subjects),
+      demandFlow(store).allocations,
       destinations,
     );
-  }, [location, audience, destinations, demand?.subjects]);
+  }, [store, location, audience, destinations, demand?.subjects]);
   const mapSignature = location ? buildMapSignature(location, routes) : "";
   const rows = useMemo(() => buildDeliveryStaticRows(routes), [routes]);
 

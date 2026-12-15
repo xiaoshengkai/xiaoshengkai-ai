@@ -20,8 +20,8 @@ import type {
   RentPaymentMonths,
 } from "./types";
 import { merchantDeliveryServiceFee, capDeliveryFee, computeDeliveryFee, computePriceCharge } from "./delivery";
-import { currentDeliveryDistanceMix,allocateAudienceDestinations,deriveDistanceMix } from "./delivery-demand";
-import { monthlyAudienceMix } from './seasonality';
+import { currentDeliveryDistanceMix,deriveDistanceMix } from "./delivery-demand";
+import { demandFlow } from './demand-flow';
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -609,13 +609,12 @@ export function calculateSimulation(
     const sale=store.sales.find(s=>s.monthIndex===p.monthIndex);
     const demand=store.deliveryDemand;
     const location=store.locations.find(l=>l.selected);
-    const base=store.annualForecast?.config.audience??store.profile.audience;
     let monthStore=store;
-    if(sale?.calendarMonth&&demand?.distanceMix.confirmed&&location&&demand.locationId===location.id){
-      const mix=monthlyAudienceMix(base,Number(sale.calendarMonth.split('-')[1]));
-      const allocations=allocateAudienceDestinations(mix,demand.destinations,location,demand.subjects);
-      const distanceMix=deriveDistanceMix(mix,allocations,location,demand.distanceMix);
-      monthStore={...store,deliveryDemand:{...demand,distanceMix:{...distanceMix,confirmed:true}}};
+    const frozen = store.annualForecast?.months.find(m => m.monthIndex === p.monthIndex)?.demandFlow;
+    if(sale?.calendarMonth&&(frozen || demand?.distanceMix.confirmed)&&location&&(frozen || demand?.locationId===location.id)){
+      const { audience: mix, allocations } = demandFlow(store, Number(sale.calendarMonth.split('-')[1]), p.monthIndex);
+      const distanceMix=deriveDistanceMix(mix,allocations,location,demand?.distanceMix);
+      monthStore={...store,deliveryDemand:{modelVersion:2, locationId:location.id, radiusKm:location.deliveryRadius, destinations:[], subjects:[], basketPreferences:null, preferencesConfirmed:false, analyzedAt:null, ...demand,distanceMix:{...distanceMix,confirmed:true}}};
     }
     const result = calculateMonth(monthStore, {
       naturalOrders: p.naturalOrders,

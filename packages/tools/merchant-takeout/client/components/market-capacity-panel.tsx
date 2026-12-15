@@ -9,6 +9,7 @@ import { forecastEvidenceKey } from '../../lib/forecast-utils';
 import { BASE } from '../../../client/base';
 import { merchantErrorMessage, useMerchantApi } from './api';
 import { DEFAULT_FORECAST_ASSUMPTIONS } from '../../lib/forecast-evidence';
+import { operatingDays } from '../../lib/demand-flow';
 
 export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { store: MerchantStore; onChange: Dispatch<SetStateAction<MerchantStore>>; onFlushSave?: () => Promise<MerchantStore | undefined> }) {
   const api = useMerchantApi();
@@ -22,7 +23,9 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
   const config = store.profile.marketCapacity ?? { mode: 'competitor' as const, shareLow: null, shareBase: null, shareHigh: null, confirmed: false };
   const capacity = marketCapacity(store);
   const evidence = comparableEvidence(store);
-  const update = (patch: Partial<typeof config>) => onChange({ ...store, profile: { ...store.profile, marketCapacity: { ...config, ...patch } } });
+   const update = (patch: Partial<typeof config>) => onChange({ ...store,
+     ...(patch.mode === 'capacity' && store.deliveryDemand ? { deliveryDemand: { ...store.deliveryDemand, analyzedAt: null, distanceMix: { ...store.deliveryDemand.distanceMix, confirmed: false } } } : {}),
+     profile: { ...store.profile, marketCapacity: { ...config, ...patch } } });
   const valid = config.shareLow !== null && config.shareBase !== null && config.shareHigh !== null && config.shareLow <= config.shareBase && config.shareBase <= config.shareHigh;
   const confirmed = config.confirmed && config.reviewedKey === capacityReviewKey(store);
   const suggestionStale = !!suggestion && suggestion.evidenceKey !== currentKey;
@@ -55,10 +58,10 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
     {config.mode === 'capacity' && <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">区域目标客群月需求（情景）</p><strong className="text-2xl">{Math.round(capacity.total).toLocaleString()}</strong><p className="text-xs">有效主体 {capacity.rows.length} 个；其中 {capacity.unknown} 个是假设规模</p></div>
-        <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">本店成熟期月单（季节/爬坡前）</p><strong className="text-2xl">{config.shareBase === null ? '待填份额' : Math.round(capacity.baseline).toLocaleString()}</strong><p className="text-xs">未扣产能上限，价格系数在年度公式另计</p></div>
+        <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">本店成熟期月单（季节/爬坡前）</p><strong className="text-2xl">{config.shareBase === null ? '待填份额' : Math.round(capacity.baseline * operatingDays(store) / 30).toLocaleString()}</strong><p className="text-xs">按{operatingDays(store)}天营业，未扣产能上限，价格系数另计</p></div>
         <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">三档情景范围（非置信区间）</p><strong>{Math.round(capacity.conservative).toLocaleString()}–{Math.round(capacity.optimistic).toLocaleString()}</strong><p className="text-xs">未知规模0.5–2倍、行为参数0.75–1.25倍的敏感性，再乘对应本店份额</p></div>
       </div>
-      <p className="text-xs">公式：人数（居民户数×每户人数）×目标年龄比例×品类月频次×可服务比例×距离衰减×本店获取份额。请先在客群假设里核对频次和规模；不是大学/小区POI数量乘固定订单。</p>
+      <p className="text-xs">公式：人数（居民户数×每户人数）×目标年龄比例×品类月频次×可服务比例×距离衰减×本店获取份额。此处为30天营业基准，年度预测再按有效营业天数/30折算。客群及主体分配由同一需求自动推导。</p>
       <button type="button" disabled={busy || capacity.total <= 0} className="brutal-btn bg-blue px-3 py-2 font-bold text-white disabled:opacity-50" onClick={() => void estimate()}>{busy ? '正在估算，请稍候…' : 'AI 估算本店获取份额'}</button>
       <p className="text-xs">先保存当前编辑，再用店铺和竞店资料估算。只生成情景建议，不修改已有份额；预览后点击采用，仍需核对并确认。</p>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

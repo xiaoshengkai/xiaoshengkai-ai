@@ -5,6 +5,7 @@ import { marketCapacity } from './market-capacity';
 import { comparableEvidence, DEFAULT_FORECAST_ASSUMPTIONS } from './forecast-evidence';
 import { basketPriceAcceptance } from './market-menu';
 import { DEFAULT_AUDIENCE_POTENTIAL } from './audience-assumptions';
+import { operatingDays } from './demand-flow';
 
 const sharesPercentSchema = z.strictObject({ low: z.number().finite().nonnegative().max(100), base: z.number().finite().nonnegative().max(100), high: z.number().finite().nonnegative().max(100) });
 const adviceSchema = z.strictObject({ sharesPercent: sharesPercentSchema, basis: z.array(z.string().trim().min(1).max(1000)).min(1).max(12),
@@ -42,7 +43,9 @@ export async function requestCapacityAdvice(call: (budget: number) => Promise<Ad
 }
 
 export async function generateCapacityAdvice(store: MerchantStore, getWorkflowModel: GetWorkflowModel): Promise<CapacityAdvice> {
-  const market = marketCapacity(store);
+  const rawMarket = marketCapacity(store);
+  const days = operatingDays(store);
+  const market = { ...rawMarket, total: rawMarket.total * days / 30, rows: rawMarket.rows.map(r => ({ ...r, potential: r.potential * days / 30 })) };
   if (market.total <= 0 || !market.rows.length) throw new Error('区域需求不足，请先完成选址、有效主体和品类购买频次。');
   const evidence = comparableEvidence(store);
   const assumptions = store.profile.forecastAssumptions ?? DEFAULT_FORECAST_ASSUMPTIONS;
@@ -53,7 +56,7 @@ export async function generateCapacityAdvice(store: MerchantStore, getWorkflowMo
     demand: market.total, subjects: market.rows.length, unknownScale: market.unknown,
     byAudience: ['students', 'residents', 'workers'].map(kind => ({ kind, demand: market.rows.filter(r => r.kind === kind).reduce((n, r) => n + r.potential, 0) })),
     largestSubjects: market.rows.slice(0, 12).map(r => ({ name: r.name, people: r.people, known: r.known, distance: r.distance, potential: r.potential })),
-    demandAssumptions: store.profile.audiencePotential ?? DEFAULT_AUDIENCE_POTENTIAL, warnings: market.warnings.slice(0, 12),
+    demandAssumptions: store.profile.audiencePotential ?? DEFAULT_AUDIENCE_POTENTIAL, demandDayBasis: `频次以30天营业为基准，需求已折算${days}天，不再扣营业天数`, warnings: market.warnings.slice(0, 12),
     competitors: evidence.included.map(c => ({ name: c.name, orders: c.monthlyOrders, distance: c.distance, kind: c.sample?.confirmed.orderKind ?? 'manual' })).slice(0, 30),
     excluded: evidence.excluded.slice(0, 12), price: basketPriceAcceptance(store),
     products: store.products.slice(0, 30).map(p => ({ name: p.name, price: p.price })),

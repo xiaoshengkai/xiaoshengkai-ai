@@ -6,7 +6,6 @@
  * 按订单权重排序输出 P10/P50/P90 + 加权平均，以及全年保守/基准/乐观情景。
  * 不做随机 Monte Carlo；全部确定性可测试。
  */
-import { monthlyAudienceMix } from './seasonality';
 import type {
   MerchantStore,
   StoreBasket,
@@ -16,6 +15,7 @@ import type {
 } from "./types";
 import { calculateBasket, buildPhases, calculateSimulation } from "./calculate";
 import { allocateAudienceDestinations, currentDeliveryDemand, effectiveDistanceKm } from "./delivery-demand";
+import { demandFlow } from './demand-flow';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -130,10 +130,11 @@ function timeBands(rules: MerchantStore["platformRules"]): Array<{ fee: number; 
  * 不可算时返回 null。
  */
 export function calculateProfitDistribution(store: MerchantStore): ProfitDistribution | null {
-  if (store.deliveryDemand?.modelVersion === 2 && !store.deliveryDemand.distanceMix.confirmed) return null;
+  const frozen = store.annualForecast?.months.every(m => !!m.demandFlow);
+  if (!frozen && store.deliveryDemand?.modelVersion === 2 && !store.deliveryDemand.distanceMix.confirmed) return null;
   const location = store.locations.find((l) => l.selected);
   if (!location) return null;
-  const audience = store.profile.audience;
+  const audience = frozen ? store.annualForecast!.months[0].demandFlow!.audience : demandFlow(store).audience;
   if (!audience || !audience.confirmed) return null;
   if (store.baskets.length === 0) return null;
 
@@ -162,9 +163,9 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
   for (let monthIdx = 0; monthIdx < sim.months.length; monthIdx++) {
     const sale=store.sales.find(s=>s.monthIndex===phases[monthIdx].monthIndex);
     const month=sale?.calendarMonth?Number(sale.calendarMonth.split('-')[1]):null;
-    const base=store.annualForecast?.config.audience??audience;
-    const mix=month?monthlyAudienceMix(base,month):base;
-    allocations=allocateAudienceDestinations(mix,destinations,center,demand?.subjects);
+    const flow = demandFlow(store, month ?? undefined, phases[monthIdx].monthIndex);
+    const mix = flow.audience;
+    allocations = flow.allocations;
     otherShare=Math.max(0,mix.other)/100;
     const monthResult = sim.months[monthIdx].result;
     const monthOrders = monthResult.totalOrders;
@@ -202,7 +203,7 @@ export function calculateProfitDistribution(store: MerchantStore): ProfitDistrib
           if (comboWeight <= 0) continue;
 
           const routeKm = alloc.destination.routeDistanceKm;
-          const effectiveKm = effectiveDistanceKm(center, alloc.destination);
+          const effectiveKm = alloc.distanceKm ?? effectiveDistanceKm(center, alloc.destination);
           const scenario = {
             routeDistanceKm: Number.isFinite(effectiveKm) && effectiveKm > 0 ? effectiveKm : fallbackKm,
             timeChargeFee: band.fee,

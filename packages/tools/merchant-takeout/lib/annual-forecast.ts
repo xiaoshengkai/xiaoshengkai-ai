@@ -25,6 +25,7 @@ import { calculateSimulation, buildPhases } from "./calculate";
 import { buildDemandSupport } from "./delivery-demand";
 import { forecastEvidenceKey } from "./forecast-utils";
 import { marketCapacity, forecastBlockers } from './market-capacity';
+import { capacityFlow, operatingDays } from './demand-flow';
 
 const r2 = (n: number) => Math.round(n);
 
@@ -81,7 +82,7 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
     const aud = market ? (market.total > 0 ? monthlyMarket!.total / market.total : 1) : weightedAudienceFactor(audience, calendarNum);
     const cat = categoryFactor(category, calendarNum);
     const factor = ramp * aud * cat * hours * priceAcc.factor;
-    const tags = seasonTags(calendarNum, category, audience ?? { students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false });
+    const tags = seasonTags(calendarNum, category, capacityMode ? capacityFlow(store).audience : audience);
     const reasons = [
       ...(market?.warnings ?? evidence.warnings),
       ...(tags.length > 0 ? [`${cal} 属于${tags.join("、")}`] : []),
@@ -89,12 +90,15 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
       ...(priceAcc.reason ? [priceAcc.reason] : []),
     ];
 
-    const capacity = assumptions.dailyCapacity === null ? Infinity : assumptions.dailyCapacity * assumptions.operatingDays;
+    const days = operatingDays(store, cal);
+    const dayFactor = days / 30;
+    const capacity = assumptions.dailyCapacity === null ? Infinity : assumptions.dailyCapacity * days;
     const budget = !capacityMode && store.profile.promotionBudgetCap > 0 ? Math.min(assumptions.promotionBudget, store.profile.promotionBudgetCap) : 0;
     const baselinePromo = assumptions.incrementalCostBase ? Math.floor(budget / assumptions.incrementalCostBase) : 0;
-    const baseline = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.baseline * ramp * cat * priceAcc.factor : base.baseline * factor * assumptions.captureBase)));
-    const conservative = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.conservative * ramp * cat * priceAcc.factor : base.conservative * factor * assumptions.captureLow)));
-    const optimistic = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.optimistic * ramp * cat * priceAcc.factor : base.optimistic * factor * assumptions.captureHigh)));
+    const baseline = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.baseline * ramp * cat * priceAcc.factor * dayFactor : base.baseline * factor * assumptions.captureBase)));
+    const conservative = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.conservative * ramp * cat * priceAcc.factor * dayFactor : base.conservative * factor * assumptions.captureLow)));
+    const optimistic = Math.min(capacity, Math.max(0, r2(monthlyMarket ? monthlyMarket.optimistic * ramp * cat * priceAcc.factor * dayFactor : base.optimistic * factor * assumptions.captureHigh)));
+    if (capacityMode) reasons.push(`品类频次按30天营业基准，本月有效营业${days}天，系数${dayFactor.toFixed(3)}`);
     reasons.push(capacityMode ? `市场容量模式：按各类人口需求×本店份额逐月求和；不叠加竞店capture或时段1.1；推广净增未验证，保持0。` : `新店相对竞店获客水平假设 ${assumptions.captureLow}/${assumptions.captureBase}/${assumptions.captureHigh}（非实测）`);
     if (assumptions.dailyCapacity) reasons.push(`月产能上限 ${capacity} 单（${assumptions.operatingDays}天）`);
     if (budget) reasons.push(`推广预算 ${budget} 元，增量成本假设 ${assumptions.incrementalCostLow ?? '?'}/${assumptions.incrementalCostBase ?? '?'}/${assumptions.incrementalCostHigh ?? '?'} 元/单；须为扣除自然挤占后的增量成本，不另算复购`);
@@ -112,6 +116,7 @@ export function buildAnnualMonths(store: MerchantStore, config: AnnualForecastCo
       categoryFactor: cat,
       seasonTags: tags,
       reasons,
+      ...(capacityMode ? { demandFlow: capacityFlow(store, calendarNum) } : {}),
     };
   });
 }
@@ -256,7 +261,7 @@ export async function predictAnnualForecast(
       evidenceKey: forecastEvidenceKey(store),
       createdAt: Date.now(),
       sourceUpdatedAt: store.updatedAt,
-      config,
+      config: store.profile.marketCapacity?.mode === 'capacity' ? { ...config, audience: capacityFlow(store).audience } : config,
       months,
       confidence: conf.confidence,
       score: conf.score,

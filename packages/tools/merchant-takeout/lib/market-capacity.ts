@@ -41,6 +41,6 @@ export function forecastBlockers(store: MerchantStore): string[] {
   const missing: string[] = [];
   if ([config.shareLow, config.shareBase, config.shareHigh].some(n => n === null) || (config.shareLow !== null && config.shareBase !== null && config.shareHigh !== null && !(config.shareLow <= config.shareBase && config.shareBase <= config.shareHigh))) missing.push('请填写递增的三档本店获取份额（不是相对竞店销量的比例）。');
   if (!config.confirmed || config.reviewedKey !== capacityReviewKey(store)) missing.push('请确认主体独立性、规模假设与本店获取份额；主体或参数变更后需重新确认。');
-  if (!marketCapacity(store).rows.length) missing.push('配送范围内没有有效人口主体，请先完成选址和主体资料。');
+  if (!(marketCapacity(store).total > 0)) missing.push('配送范围内没有正需求的有效人口主体，请先完成选址、主体资料和购买频次。');
   return missing;
 }

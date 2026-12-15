@@ -3,29 +3,28 @@
 import type { MerchantStore } from "../../lib/types";
 import { buildDemandSupport, currentDeliveryDemand } from "../../lib/delivery-demand";
 import { buildPhases, calculateSimulation } from "../../lib/calculate";
-import { monthlyAudienceMix } from '../../lib/seasonality';
 import { isForecastStale } from '../../lib/forecast-utils';
+import { demandFlow } from '../../lib/demand-flow';
 
 const labels:Record<string,string>={students:'大学生',residents:'居民',workers:'上班族',shoppers:'商圈客流',other:'其他'};
 const colors:Record<string,string>={students:'#2563eb',residents:'#16a34a',workers:'#ea580c',shoppers:'#9333ea',other:'#64748b'};
 export default function DemandSupportPanel({ store }: { store: MerchantStore }) {
   const demand = currentDeliveryDemand(store);
   const location = store.locations.find(l => l.selected);
-  const audience = store.profile.audience;
+  const audience = store.annualForecast?.months[0].demandFlow?.audience ?? demandFlow(store).audience;
   const ready=!!demand&&!!location&&!!audience?.confirmed&&!!store.sales.length;
   const months=ready?calculateSimulation(store,buildPhases(store)).months:[];
   return <details className="brutal bg-card p-4 text-xs">
     <summary className="cursor-pointer font-bold text-sm">需求支撑明细 <span className="font-normal text-muted-foreground ml-2">仅拆解现有订单，不调整销量 · 点击展开</span></summary>
     {!ready?<p className="mt-3 text-muted-foreground">需要选址、主体、已确认客群和月订单后才能查看。</p>:<div className="mt-4 space-y-3">
-      {!demand!.distanceMix.confirmed&&<p className="rounded bg-orange-soft p-2 text-orange">主体模型待重新确认，以下为草稿订单拆解。</p>}
-      {store.annualForecast&&isForecastStale(store)&&<p className="text-orange">预测依据已变化：客群基准沿用已采用预测快照，路线主体为当前资料，仅作旧预测拆解，请重新生成。</p>}
+       {!demand!.distanceMix.confirmed&&<p className="rounded bg-orange-soft p-2 text-orange">主体模型待重新确认，以下为草稿订单拆解。</p>}
+       {store.annualForecast&&isForecastStale(store)&&<p className="text-orange">预测依据已变化，请重新生成。新预测沿用生成时的主体与路线快照；无分配快照的历史预测使用当前主体拆解。</p>}
       {months.map((month,index)=>{
         const sale=store.sales.find(s=>s.monthIndex===month.monthIndex) ?? store.sales[index];
         const calendar=sale?.calendarMonth;
         const monthNum=calendar?Number(calendar.split('-')[1]):null;
-        const base=store.annualForecast?.config.audience??audience!;
-        const mix=monthNum?monthlyAudienceMix(base,monthNum):base;
-        const support=buildDemandSupport(mix,demand!.destinations,demand!.subjects,location!,month.result.totalOrders);
+        const { audience: mix, allocations } = demandFlow(store, monthNum ?? undefined, month.monthIndex);
+        const support=buildDemandSupport(mix,demand!.destinations,demand!.subjects,location!,month.result.totalOrders, allocations);
         return <details key={index} className="border border-border p-3" open={index===0}>
           <summary className="cursor-pointer font-bold">{calendar??`第 ${index+1} 月`}{monthNum&&[1,2,7,8].includes(monthNum)?' · 寒暑假情景':''} <span className="ml-2 font-mono text-primary">{Math.round(month.result.totalOrders).toLocaleString('zh-CN')} 单</span></summary>
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">

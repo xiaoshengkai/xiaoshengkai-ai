@@ -4,6 +4,7 @@
  * 「已通关」只代表用户主动点击过通关且当前资料仍满足最低条件，不构成经营成功暗示。
  */
 import type { MerchantStore, MerchantLevelId } from "./types";
+import { capacityFlow } from './demand-flow';
 import { hasCompleteMenu } from "./materials";
 import {
   getReportReadiness,
@@ -124,7 +125,7 @@ export const LEVELS: LevelMeta[] = [
     accent: "bg-lime-soft",
     checks: [
       { label: "计划开业月已选", test: (s) => !!(s.profile.openMonth && s.profile.openMonth.trim() !== "") },
-      { label: "客群构成已确认", test: (s) => !!s.profile.audience && s.profile.audience.confirmed },
+      { label: "客群需求已就绪", test: (s) => s.profile.marketCapacity?.mode === 'capacity' ? capacityFlow(s).audience.confirmed : !!s.profile.audience && s.profile.audience.confirmed },
       { label: "营业时段已选择", test: (s) => (s.profile.businessHours?.length ?? 0) > 0 },
       { label: "年度预测 12 个月完整", test: (s) => s.sales.length === 12 && s.sales.every((p) => p.naturalOrders > 0) },
       { label: "订单损失参数已确认", test: (s) => s.loss.confirmed === true },

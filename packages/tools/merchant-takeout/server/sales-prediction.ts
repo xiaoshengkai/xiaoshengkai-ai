@@ -17,6 +17,8 @@ import { z } from "zod";
 import { annualForecastDraftSchema } from "../lib/schema";
 import { comparableEvidence } from "../lib/forecast-evidence";
 import { forecastBlockers } from '../lib/market-capacity';
+import { capacityFlow } from '../lib/demand-flow';
+import { isDeepStrictEqual } from 'node:util';
 import { parseJsonRequest, persistedDataErrorResponse } from "./request";
 
 const configSchema = z.strictObject({
@@ -49,8 +51,9 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
         const storeId = body.storeId;
         const store = readStore(storeId);
         if (!store) return NextResponse.json({ ok: false, error: "店铺不存在" }, { status: 404 });
+        const capacityMode = store.profile.marketCapacity?.mode === 'capacity';
         const audience = store.profile.audience;
-        if (!audience?.confirmed || !isMixComplete(audience) || !store.profile.businessHours?.length) {
+        if ((!capacityMode && (!audience?.confirmed || !isMixComplete(audience))) || (capacityMode && !capacityFlow(store).audience.confirmed) || !store.profile.businessHours?.length) {
           return NextResponse.json({ ok: false, error: "请先确认合计 100% 的客群构成并选择营业时段" }, { status: 400 });
         }
 
@@ -60,13 +63,15 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
           if (store.annualForecast?.id === forecast.id) return NextResponse.json({ok:true,forecast,store});
-          if (!forecast.evidenceKey?.startsWith('evidence-v5:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
+          if (!forecast.evidenceKey?.startsWith('evidence-v6:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
           if (!forecast.evidenceKey && forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
           if (forecast.evidenceKey && forecast.evidenceKey !== forecastEvidenceKey(store)) return NextResponse.json({ ok: false, error: "采样或测算依据已变化，请重新生成" }, { status: 409 });
           if (forecast.evidenceKey) {
             const expected = buildAnnualMonths(store, forecast.config);
+            if (capacityMode && forecast.months.some((m, i) => !isDeepStrictEqual(m.demandFlow, expected[i].demandFlow)))
+              return NextResponse.json({ ok: false, error: '主体分配快照与当前需求不一致，请重新生成' }, { status: 400 });
             if (forecast.months.some((m,i)=>['baseline','conservative','optimistic','promotionBudget','promotionOrders'].some(k=>m[k as keyof typeof m] !== expected[i][k as keyof typeof m])))
               return NextResponse.json({ ok:false,error:"预测数值与当前证据或情景假设不一致，请重新生成" },{status:400});
           }

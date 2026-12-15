@@ -160,6 +160,16 @@ const forecastMonthSchema = z.strictObject({
   categoryFactor: nonnegative,
   seasonTags: z.array(z.string()),
   reasons: z.array(z.string()),
+  demandFlow: z.strictObject({
+    audience: audienceSchema,
+    allocations: z.array(z.strictObject({
+      destination: demandDestinationSchema,
+      subject: demandSubjectSchema.optional(),
+      distanceKm: nonnegative.optional(),
+      withinGroupShare: ratio,
+      totalOrderShare: ratio,
+    })),
+  }).refine(flow => isTotal(flow.allocations.map(a => a.totalOrderShare), 1), { message: '主体分配快照份额须合计100%' }).optional(),
 }).refine((value) => value.conservative <= value.baseline && value.baseline <= value.optimistic, {
   message: "预测区间顺序无效",
 });

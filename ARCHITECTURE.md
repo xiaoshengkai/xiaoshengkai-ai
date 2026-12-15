@@ -235,6 +235,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 市场容量预测（2026-12-11）
 
+- 2026-12-15 统一主体分配：`lib/demand-flow.ts` 从 `audience-potential` 的范围内有效需求推导客群和目的地份额；地图/覆盖分析预览当前需求，年度预测每月保存 `demandFlow`（客群、主体规模、目的地及有效距离）快照，经营配送成本、利润分布和需求支撑优先消费同一快照。旧预测无此可选字段，沿用旧口径。`schema.ts` strict 校验快照，采用接口复算并深比较。品类频次以30天营业为基准，年度需求及产能均用当月有效营业天数；证据版本为 evidence-v6。
+
 - 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`forecastEvidenceKey`为evidence-v5。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。
 
 - `lib/capacity-advice.ts`生成成熟期获取份额三档（sharesPercent 0–100）并严格校验、按份额×区域需求换算月单；`server/capacity-advice.ts`接收`{storeId,evidenceKey}`，readStore后检查模式/需求，模型成功后重读检查指纹，仅返回建议。ai-chat薄路由注入getWorkflowModel(pro)，包exports单独暴露server子路径。`market-capacity-panel`先保存再估算，展示份额/月单/营业日日均/依据/限制/缺失/产能提示，采用使用最新store函数式更新与指纹检查。

@@ -79,7 +79,9 @@ export async function PUT(req: NextRequest) {
     if (poiSearchBlocksConfirm(next.deliveryDemand.poiSearch)) return invalidStore([{ path: ["deliveryDemand", "poiSearch"], message: "POI 搜索不完整时确认需先接受样本" }]);
     try {
       const d = next.deliveryDemand;
-      const derived = applyDeliveryAnalysis(next, d.locationId, d.radiusKm, d.destinations, d.distanceMix, d.analyzedAt ?? Date.now(), d.subjects).deliveryDemand!.distanceMix;
+      const { capacityFlow } = await import('../lib/demand-flow');
+      const flow = next.profile.marketCapacity?.mode === 'capacity' ? capacityFlow(next) : undefined;
+      const derived = applyDeliveryAnalysis(next, d.locationId, d.radiusKm, d.destinations, d.distanceMix, d.analyzedAt ?? Date.now(), d.subjects, flow).deliveryDemand!.distanceMix;
       if (JSON.stringify(derived) !== JSON.stringify(d.distanceMix)) return invalidStore([{ path: ["deliveryDemand", "distanceMix"], message: "确认前必须按当前主体重新推导距离分布" }]);
     } catch { return invalidStore([{ path: ["deliveryDemand"], message: "确认分析需要已确认客群与有效主体规模" }]); }
   }

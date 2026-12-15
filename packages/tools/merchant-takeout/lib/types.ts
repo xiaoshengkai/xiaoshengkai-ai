@@ -283,6 +283,7 @@ export interface AnnualForecastMonth {
   categoryFactor: number; // 品类季节系数
   seasonTags: string[]; // 淡旺季标注
   reasons: string[]; // 解释
+  demandFlow?: NonNullable<V5MerchantStore['annualForecast']>['months'][number]['demandFlow'];
 }
 
 /** 年度预测配置（生成预测时的约束快照） */

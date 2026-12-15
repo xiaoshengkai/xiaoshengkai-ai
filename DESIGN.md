@@ -27,7 +27,10 @@
 - v5兼容新增可选sample.sources与menuSamples；旧记录无需迁移，已存在非合法字段仍按strict schema拒绝。来源图上限由6扩为12，菜单单批最多360项，识别草稿仍不自动落盘。
 - 主页面紧凑竞店列表，编辑/列表核对/补菜单使用单层原生dialog抽屉，手机全屏；焦点约束、Escape和关闭按钮共用未提交确认。确认后走宿主saveNow的CAS保存队列，成功才关闭，失败保留核对草稿并显示重试文案。关闭无论是否保存成功都不暗中覆盖旧记录。
 
-## 离线 merchant-takeout v5 事务恢复
+## 菜单复制（2026-12-15）
+
+- 第 4 关顶部「从其他店铺复制菜单」：读取来源店已保存的物料/商品/购物篮，整菜单覆盖当前店（`applyCopiedMenu` 深拷贝三者并清空客群购物篮偏好与确认态）。引用 ID 原样保留（与 `copyStore` 一致），不改变选址、成本、人员、平台规则、销量与报告；菜单变化使证据指纹失效，既有年度预测标记待重算。来源无商品时禁用确认，不新增服务端接口，复用列表/详情 GET 与自动保存 PUT。复制后客群购物篮偏好需重新确认。
+- 第 6 关长文本块（开店前证据与可行性、可调整情景假设、客群建议依据与提示）统一改为 `<details>` 默认收起，内容与计算不变。
 
 - exchange 抛错不代表未交换。apply/rollback 在尝试交换前持久化父目录独立 journal（原子替换、文件与父目录 fsync），保存 root/staging/backup、sourceHash/targetHash、phase 和来源 manifest；不向 source 注入准备信息。
 - 恢复以目录 hash 为准：root=target、staging=source 时收尾（apply 写 backup manifest 后 rename）；root=source、staging=target 时可重试；root=target、backup=source 且 staging 不存在时仅清 journal。其他状态中止并保留全部文件，禁止凭 phase 或异常盲删 staging。

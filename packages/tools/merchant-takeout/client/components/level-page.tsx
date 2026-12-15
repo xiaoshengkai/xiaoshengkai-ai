@@ -14,6 +14,7 @@ import CostEditor from "./cost-editor";
 import StaffEditor from "./staff-editor";
 import MaterialEditor from "./material-editor";
 import ProductEditor from "./product-editor";
+import MenuCopyPanel from "./menu-copy-panel";
 import MenuAssistantPanel from "./menu-assistant-panel";
 import BasketEditor from "./basket-editor";
 import DeliveryDemandPanel from "./delivery-demand-panel";
@@ -28,6 +29,7 @@ import { ReferenceProvider } from "./reference-context";
 import BasketWaterfallPanel from "./basket-waterfall-panel";
 import { invalidateChangedDeliveryModel } from "../../lib/delivery-demand";
 import { sanitizeBasketPreferences } from "../../lib/client-state";
+import { applyCopiedMenu } from "../../lib/materials";
 
 interface LevelPageProps {
   store: MerchantStore;
@@ -115,6 +117,7 @@ function LevelBody({
     case 4:
       return (
         <div className="space-y-4">
+          <MenuCopyPanel store={store} onApply={(source) => onChange(invalidateChangedDeliveryModel(store, applyCopiedMenu(store, source)))} />
           <MaterialEditor materials={store.materials} products={store.products} onChange={(materials) => set({ materials })} />
           <ProductEditor
             storeId={store.id}

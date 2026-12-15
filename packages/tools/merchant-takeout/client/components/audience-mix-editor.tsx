@@ -60,11 +60,14 @@ export default function AudienceMixEditor({
       </button>
 
       {inferred.basis.length > 0 && (
-        <ul className="space-y-0.5 text-[11px] text-muted-foreground">
-          {inferred.basis.map((b) => (
-            <li key={b}>· {b}</li>
-          ))}
-        </ul>
+        <details className="brutal p-3 text-xs">
+          <summary className="font-bold cursor-pointer">客群建议依据与提示（{inferred.basis.length} 条）</summary>
+          <ul className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
+            {inferred.basis.map((b) => (
+              <li key={b}>· {b}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">

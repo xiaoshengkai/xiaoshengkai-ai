@@ -187,3 +187,18 @@ export function hasCompleteMenu(store: Pick<MerchantStore, "products" | "materia
   const materials = store?.materials ?? [];
   return products.every((p) => validateProductRecipe(p, materials).valid);
 }
+
+/** 整菜单覆盖复制：深拷贝来源的物料/商品/购物篮，清空客群购物篮偏好（菜单变更后偏好须重做）。 */
+export function applyCopiedMenu(
+  current: MerchantStore,
+  source: Pick<MerchantStore, "materials" | "products" | "baskets">,
+): MerchantStore {
+  const demand = current.deliveryDemand;
+  return {
+    ...current,
+    materials: structuredClone(source.materials),
+    products: structuredClone(source.products),
+    baskets: structuredClone(source.baskets),
+    ...(demand ? { deliveryDemand: { ...demand, basketPreferences: null, preferencesConfirmed: false } } : {}),
+  };
+}

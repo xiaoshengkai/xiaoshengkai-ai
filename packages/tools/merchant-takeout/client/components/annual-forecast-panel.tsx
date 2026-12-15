@@ -162,17 +162,17 @@ export default function AnnualForecastPanel({
   return (
     <div className="space-y-4">
       <MarketCapacityPanel store={store} onChange={onUpdate} onFlushSave={onFlushSave} />
-      <section className="brutal p-3 text-xs space-y-1">
+      <details className="brutal p-3 text-xs space-y-1">
+        <summary className="font-bold cursor-pointer">开店前证据与可行性</summary>
         {store.annualForecast && isForecastStale(store) && <p className="text-orange">已采用预测的算法版本、采样或测算依据发生变化，请重新生成；已有销量未被自动改写。</p>}
-        <h4 className="font-bold">开店前证据与可行性</h4>
         <p>可比样本 {evidence.included.length} 家 · 成熟竞店月售情景 P25 / 中位 / P75：{evidence.conservative} / {evidence.baseline} / {evidence.optimistic} 单（非准确率或置信区间）</p>
         {evidence.basis.map(x=><p key={x}>{x}</p>)}
         {evidence.excluded.map(x=><p key={x} className="text-orange">未用作锚点：{x}</p>)}
         {evidence.warnings.map(x=><p key={x} className="text-muted-foreground">{x}</p>)}
         <p>竞店数据仅作周边经营参照，新预测统一采用市场容量推演。利润、资金与保本分析请前往经营结算。</p>
-      </section>
-      <section className="brutal p-3 text-xs space-y-2">
-        <h4 className="font-bold">可调整情景假设（不是 AI 已验证的数据）</h4>
+      </details>
+      <details className="brutal p-3 text-xs space-y-2">
+        <summary className="font-bold cursor-pointer">可调整情景假设（不是 AI 已验证的数据）</summary>
         {capacityMode && <p>容量模式不使用下方capture三档，也不叠加投放订单；仅共用日产能和营业天数。市场获取份额在上方单独确认。</p>}
         <p>竞店总月售包含其老客和推广；以下比例是本店相对竞店的基础获客水平。默认 30% / 50% / 80% 仅为待校正的压力情景，不是行业统计。</p>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -184,7 +184,7 @@ export default function AnnualForecastPanel({
         </div>
         <p>推广成本必须指净增订单成本，已扣除自然单挤占；未填写则不生成推广订单。预算上限未设置时不启用投放。产能未知时只提示，不凭人员数量推算。</p>
         {!capacityMode && assumptions.promotionBudget>0 && <p>推广敏感性：相同预算 ¥{assumptions.promotionBudget}，低/基准/高成本对应约 {[assumptions.incrementalCostLow,assumptions.incrementalCostBase,assumptions.incrementalCostHigh].map(c=>c ? Math.floor(assumptions.promotionBudget/c):'未知').join(' / ')} 单净增（封顶前）。</p>}
-      </section>
+      </details>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="text-xs text-muted-foreground block mb-1">计划开业月份</label>

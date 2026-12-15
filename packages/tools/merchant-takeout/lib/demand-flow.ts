@@ -3,9 +3,23 @@ import { audiencePotential } from './audience-potential';
 import { audienceFactor, monthlyAudienceMix } from './seasonality';
 import { allocateAudienceDestinations, currentDeliveryDemand, type DestinationAllocation } from './delivery-demand';
 
+export function forecastFlow(store: MerchantStore, monthIndex?: number): { audience: AudienceMix; allocations: DestinationAllocation[] } | undefined {
+  const f = store.annualForecast;
+  const m = f?.months.find(m => m.monthIndex === monthIndex);
+  if (m?.demandFlow) return m.demandFlow;
+  if (!m?.demandWeights || !f?.demandSnapshot) return undefined;
+  const audience = m.demandWeights.audience;
+  return { audience, allocations: f.demandSnapshot.map((a, i) => {
+    const share = m.demandWeights!.shares[i];
+    return { ...a, destination: { ...a.destination, amapId: null, address: '', lng: 0, lat: 0, enabled: true, sizeMode: 'default', exactSize: null, sizeClass: null, childPois: null,
+      routeStatus: null, routeDistanceKm: null, routeDurationMin: null, routeFetchedAt: null, routeErrorKind: null, routeError: null, routePath: null, routeDistanceSource: null },
+      totalOrderShare: share, withinGroupShare: audience[a.destination.kind] > 0 ? share / (audience[a.destination.kind] / 100) : 0 };
+  }) };
+}
+
 /** 容量模式唯一分配来源；指定经营月时优先读取已采用快照。 */
 export function capacityFlow(store: MerchantStore, month?: number, monthIndex?: number): { audience: AudienceMix; allocations: DestinationAllocation[] } {
-  const snapshot = monthIndex === undefined ? undefined : store.annualForecast?.months.find(m => m.monthIndex === monthIndex)?.demandFlow;
+  const snapshot = forecastFlow(store, monthIndex);
   if (snapshot) return snapshot;
   const location = store.locations.find(l => l.selected);
   const demand = currentDeliveryDemand(store);
@@ -30,7 +44,7 @@ export function capacityFlow(store: MerchantStore, month?: number, monthIndex?: 
 
 /** 历史预测保留旧口径；新容量预测与当前容量预览使用主体需求。 */
 export function demandFlow(store: MerchantStore, month?: number, monthIndex?: number) {
-  const snapshot = monthIndex === undefined ? undefined : store.annualForecast?.months.find(m => m.monthIndex === monthIndex)?.demandFlow;
+  const snapshot = forecastFlow(store, monthIndex);
   if (snapshot) return snapshot;
   if (store.profile.marketCapacity?.mode === 'capacity' && (monthIndex === undefined || !store.annualForecast)) return capacityFlow(store, month);
   const base = store.annualForecast?.config.audience ?? store.profile.audience;

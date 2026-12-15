@@ -27,7 +27,8 @@ export function audiencePotential(location:StoreLocation,model:DeliveryDemandMod
   // 学生：按“大学 + 校区”聚合，每校区只计一次规模，配送点取校门/主入口
   for (const unit of students.units) {
     const subjects = unit.subjectIds.map(id => model.subjects.find(s => s.id === id)!).filter(Boolean);
-    const exact = subjects.filter(s => s.scale.mode === 'exact' && (s.scale.value ?? 0) > 0);
+    const exact = subjects.filter(s => !unit.splitSubjectIds?.includes(s.id) && s.scale.mode === 'exact' && (s.scale.value ?? 0) > 0);
+    if (unit.splitSubjectIds?.length) warnings.push(`${unit.university}·${unit.campus}：原主体跨校区，按成员独立识别；未将跨校区总人数复制到每个校区，请分校区核对规模`);
     // 冲突时取较小精确值；同档按稳定ID选取，不依赖列表顺序。
     const carrier = [...(exact.length ? exact : subjects)].sort((a, b) =>
       (exact.length ? a.scale.value! - b.scale.value! : 0) || a.id.localeCompare(b.id))[0];

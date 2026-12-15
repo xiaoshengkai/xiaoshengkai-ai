@@ -19,7 +19,8 @@ import { comparableEvidence } from "../lib/forecast-evidence";
 import { forecastBlockers } from '../lib/market-capacity';
 import { capacityFlow } from '../lib/demand-flow';
 import { isDeepStrictEqual } from 'node:util';
-import { parseJsonRequest, persistedDataErrorResponse } from "./request";
+import { compactForecast } from '../lib/forecast-snapshot';
+import { parseJsonRequest, persistedDataErrorResponse, jsonResponse } from "./request";
 
 const configSchema = z.strictObject({
   openMonth: z.string(),
@@ -63,14 +64,16 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
             return NextResponse.json({ ok: false, error: "预测数据无效" }, { status: 400 });
           }
           if (store.annualForecast?.id === forecast.id) return NextResponse.json({ok:true,forecast,store});
-          if (!forecast.evidenceKey?.startsWith('evidence-v6:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
+          if (!forecast.evidenceKey?.startsWith('evidence-v7:')) return NextResponse.json({ ok: false, error: '预测算法版本已更新，请重新生成；原有销量保留。' }, { status: 409 });
           if (!forecast.evidenceKey && forecast.sourceUpdatedAt !== store.updatedAt) {
             return NextResponse.json({ ok: false, error: "预测配置已过期，请重新生成" }, { status: 409 });
           }
           if (forecast.evidenceKey && forecast.evidenceKey !== forecastEvidenceKey(store)) return NextResponse.json({ ok: false, error: "采样或测算依据已变化，请重新生成" }, { status: 409 });
           if (forecast.evidenceKey) {
             const expected = buildAnnualMonths(store, forecast.config);
-            if (capacityMode && forecast.months.some((m, i) => !isDeepStrictEqual(m.demandFlow, expected[i].demandFlow)))
+            const compact = compactForecast(forecast);
+            const expectedCompact = compactForecast({ ...forecast, months: expected, demandSnapshot: undefined });
+            if (capacityMode && !isDeepStrictEqual({ snapshot: compact.demandSnapshot, weights: compact.months.map(m => m.demandWeights) }, { snapshot: expectedCompact.demandSnapshot, weights: expectedCompact.months.map(m => m.demandWeights) }))
               return NextResponse.json({ ok: false, error: '主体分配快照与当前需求不一致，请重新生成' }, { status: 400 });
             if (forecast.months.some((m,i)=>['baseline','conservative','optimistic','promotionBudget','promotionOrders'].some(k=>m[k as keyof typeof m] !== expected[i][k as keyof typeof m])))
               return NextResponse.json({ ok:false,error:"预测数值与当前证据或情景假设不一致，请重新生成" },{status:400});
@@ -83,7 +86,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
           }
           const applied = applyAnnualForecast(store, forecast);
           const written = writeStore(applied, store.updatedAt);
-          return NextResponse.json({ ok: true, forecast, store: written });
+          return jsonResponse(req, { ok: true, forecast: compactForecast(forecast), store: written });
         }
 
         const config = parseConfig(body.config);
@@ -96,7 +99,7 @@ export function createSalesPredictionHandlers(getWorkflowModel: GetWorkflowModel
         const blockers = forecastBlockers(store);
         if (blockers.length) return NextResponse.json({ ok: false, error: blockers.join(' ') }, { status: 400 });
         const forecast = await predictAnnualForecast(store, config, getWorkflowModel);
-        return NextResponse.json({ ok: true, forecast });
+        return jsonResponse(req, { ok: true, forecast: compactForecast(forecast) });
       } catch (error) {
         const dataError = persistedDataErrorResponse(error);
         if (dataError) return dataError;

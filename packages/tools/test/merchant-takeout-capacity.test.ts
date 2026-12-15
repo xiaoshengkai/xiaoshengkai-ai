@@ -15,6 +15,31 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
+import { compactForecast } from '../merchant-takeout/lib/forecast-snapshot';
+import { computeConfidence } from '../merchant-takeout/lib/predict-sales';
+
+test('主三档只改变份额，人口压力测试单列；假设人口不评高可信', () => {
+  const s = fixture();
+  s.deliveryDemand!.subjects[0].scale = { mode: 'default', value: null, unit: 'people', sizeClass: null, basis: 'default' };
+  const market = marketCapacity(s);
+  assert.equal(market.conservative, market.total * .01);
+  assert.equal(market.optimistic, market.total * .03);
+  assert.ok(market.stressLow < market.conservative);
+  assert.ok(market.stressHigh > market.optimistic);
+  assert.equal(computeConfidence(s, true).confidence, 'low');
+});
+
+test('紧凑快照去除路线重复，往返保留月度分配', async () => {
+  const s = fixture();
+  const draft = await predictAnnualForecast(s, { openMonth: s.profile.openMonth, audience: s.profile.audience, businessHours: s.profile.businessHours });
+  const compact = compactForecast(draft);
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(draft).length);
+  assert.ok(compact.demandSnapshot);
+  assert.ok(compact.months.every(m => !m.demandFlow));
+  const applied = applyAnnualForecast(s, compact);
+  assert.deepEqual(capacityFlow(applied, 3, 1).audience, capacityFlow(s, 3).audience);
+  assert.equal(capacityFlow(applied, 3, 1).allocations[0].distanceKm, capacityFlow(s, 3).allocations[0].distanceKm);
+});
 
 test('容量采用接口接受自动占比与快照，拒绝改写快照', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'capacity-flow-'));
@@ -34,7 +59,7 @@ test('容量采用接口接受自动占比与快照，拒绝改写快照', async
     assert.equal((await send(bad)).status, 400);
     const response = await send(draft);
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
-    assert.deepEqual(readStore(s.id)!.annualForecast!.months[0].demandFlow, draft.months[0].demandFlow);
+    assert.deepEqual(readStore(s.id)!.annualForecast!.demandSnapshot, compactForecast(draft).demandSnapshot);
   } finally {
     delete process.env.MERCHANT_TAKEOUT_DIR;
     rmSync(dir, { recursive: true, force: true });
@@ -142,7 +167,7 @@ test('同校区附属主体不复制人数，未知规模明确标记，算法�
   assert.equal(marketCapacity(s).baseline, before);
   s.deliveryDemand!.subjects.forEach(x => { x.scale.mode = 'default'; x.scale.value = null; });
   assert.ok(marketCapacity(s).unknown > 0);
-  assert.match(forecastEvidenceKey(s), /^evidence-v6:/);
+  assert.match(forecastEvidenceKey(s), /^evidence-v7:/);
 });
 
 test('容量产能封顶、参数变化重新确认，v5保存兼容且旧算法预测失效', async () => {

@@ -21,7 +21,7 @@ import type {
 } from "./types";
 import { merchantDeliveryServiceFee, capDeliveryFee, computeDeliveryFee, computePriceCharge } from "./delivery";
 import { currentDeliveryDistanceMix,deriveDistanceMix } from "./delivery-demand";
-import { demandFlow } from './demand-flow';
+import { demandFlow, forecastFlow } from './demand-flow';
 import { foodieCardAmounts } from "./foodie-card";
 import { calculateProductCost, validateProductRecipe, hasCompleteMenu } from "./materials";
 
@@ -610,7 +610,7 @@ export function calculateSimulation(
     const demand=store.deliveryDemand;
     const location=store.locations.find(l=>l.selected);
     let monthStore=store;
-    const frozen = store.annualForecast?.months.find(m => m.monthIndex === p.monthIndex)?.demandFlow;
+    const frozen = forecastFlow(store, p.monthIndex);
     if(sale?.calendarMonth&&(frozen || demand?.distanceMix.confirmed)&&location&&(frozen || demand?.locationId===location.id)){
       const { audience: mix, allocations } = demandFlow(store, Number(sale.calendarMonth.split('-')[1]), p.monthIndex);
       const distanceMix=deriveDistanceMix(mix,allocations,location,demand?.distanceMix);

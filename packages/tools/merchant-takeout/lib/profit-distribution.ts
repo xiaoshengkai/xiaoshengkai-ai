@@ -15,7 +15,7 @@ import type {
 } from "./types";
 import { calculateBasket, buildPhases, calculateSimulation } from "./calculate";
 import { allocateAudienceDestinations, currentDeliveryDemand, effectiveDistanceKm } from "./delivery-demand";
-import { demandFlow } from './demand-flow';
+import { demandFlow, forecastFlow } from './demand-flow';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -130,11 +130,11 @@ function timeBands(rules: MerchantStore["platformRules"]): Array<{ fee: number; 
  * 不可算时返回 null。
  */
 export function calculateProfitDistribution(store: MerchantStore): ProfitDistribution | null {
-  const frozen = store.annualForecast?.months.every(m => !!m.demandFlow);
+  const frozen = store.annualForecast?.months.every(m => !!forecastFlow(store, m.monthIndex));
   if (!frozen && store.deliveryDemand?.modelVersion === 2 && !store.deliveryDemand.distanceMix.confirmed) return null;
   const location = store.locations.find((l) => l.selected);
   if (!location) return null;
-  const audience = frozen ? store.annualForecast!.months[0].demandFlow!.audience : demandFlow(store).audience;
+  const audience = frozen ? forecastFlow(store, 1)!.audience : demandFlow(store).audience;
   if (!audience || !audience.confirmed) return null;
   if (store.baskets.length === 0) return null;
 

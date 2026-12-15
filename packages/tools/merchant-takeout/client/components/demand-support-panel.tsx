@@ -4,14 +4,14 @@ import type { MerchantStore } from "../../lib/types";
 import { buildDemandSupport, currentDeliveryDemand } from "../../lib/delivery-demand";
 import { buildPhases, calculateSimulation } from "../../lib/calculate";
 import { isForecastStale } from '../../lib/forecast-utils';
-import { demandFlow } from '../../lib/demand-flow';
+import { demandFlow, forecastFlow } from '../../lib/demand-flow';
 
 const labels:Record<string,string>={students:'大学生',residents:'居民',workers:'上班族',shoppers:'商圈客流',other:'其他'};
 const colors:Record<string,string>={students:'#2563eb',residents:'#16a34a',workers:'#ea580c',shoppers:'#9333ea',other:'#64748b'};
 export default function DemandSupportPanel({ store }: { store: MerchantStore }) {
   const demand = currentDeliveryDemand(store);
   const location = store.locations.find(l => l.selected);
-  const audience = store.annualForecast?.months[0].demandFlow?.audience ?? demandFlow(store).audience;
+  const audience = forecastFlow(store, 1)?.audience ?? demandFlow(store).audience;
   const ready=!!demand&&!!location&&!!audience?.confirmed&&!!store.sales.length;
   const months=ready?calculateSimulation(store,buildPhases(store)).months:[];
   return <details className="brutal bg-card p-4 text-xs">

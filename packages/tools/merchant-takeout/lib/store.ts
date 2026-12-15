@@ -10,6 +10,7 @@ import { getEffectiveCompletedLevels } from "./game";
 import { merchantStoreV5Schema, type V5MerchantStore } from "./schema";
 import type { MerchantStore, MerchantStoreSummary } from "./types";
 import { InvalidPersistedDataError, persistedDataIssues } from "./data-error";
+import { compactForecast } from './forecast-snapshot';
 
 // ponytail: MERCHANT_TAKEOUT_DIR 测试缝隙，默认指向仓库 data/merchant-takeout/stores
 const DIR = process.env.MERCHANT_TAKEOUT_DIR || path.resolve(process.cwd(), "..", "..", "data", "merchant-takeout", "stores");
@@ -40,7 +41,8 @@ export class InvalidMerchantStoreError extends InvalidPersistedDataError {
 function readV5(p: string): MerchantStore {
   const id = path.basename(p, ".json");
   try {
-    return merchantStoreV5Schema.parse(JSON.parse(readFileSync(p, "utf-8")));
+    const store = merchantStoreV5Schema.parse(JSON.parse(readFileSync(p, "utf-8")));
+    return store.annualForecast ? { ...store, annualForecast: compactForecast(store.annualForecast) } : store;
   } catch (error) {
     throw new InvalidMerchantStoreError(id, persistedDataIssues(error));
   }

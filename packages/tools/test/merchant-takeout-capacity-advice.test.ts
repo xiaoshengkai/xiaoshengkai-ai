@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCapacityAdvice } from '../merchant-takeout/lib/capacity-advice';
-import { adoptCapacityShares } from '../merchant-takeout/lib/market-capacity';
+import { adoptCapacityShares, capacityReviewKey } from '../merchant-takeout/lib/market-capacity';
 import { createEmptyStore } from '../merchant-takeout/lib/defaults';
 import { forecastEvidenceKey } from '../merchant-takeout/lib/forecast-utils';
 import { requestCapacityAdvice } from '../merchant-takeout/lib/capacity-advice';
@@ -51,15 +51,15 @@ test('拒绝空输出、零需求、逆序、负数和超过100%的份额，不�
   assert.throws(() => parseCapacityAdvice(JSON.stringify({ ...output, basis: [] }), 30000));
 });
 
-test('采用仅填份额并撤确认，保留销量；手工编辑或资料变化拒绝旧建议', () => {
+test('采用份额同时确认，保留销量；手工编辑或资料变化拒绝旧建议', () => {
   const store = createEmptyStore('采用份额');
   store.profile.marketCapacity = { mode: 'capacity', shareLow: 0, shareBase: 0, shareHigh: 0, confirmed: true, reviewedKey: 'old' };
   const key = forecastEvidenceKey(store);
   const shares = { low: .01, base: .02, high: .03 };
   const result = adoptCapacityShares(store, key, shares);
   assert.equal(result.profile.marketCapacity?.shareBase, .02);
-  assert.equal(result.profile.marketCapacity?.confirmed, false);
-  assert.equal(result.profile.marketCapacity?.reviewedKey, undefined);
+  assert.equal(result.profile.marketCapacity?.confirmed, true);
+  assert.equal(result.profile.marketCapacity?.reviewedKey, capacityReviewKey(result));
   assert.equal(result.sales, store.sales);
   assert.equal(result.annualForecast, store.annualForecast);
   const edited = { ...store, profile: { ...store.profile, marketCapacity: { ...store.profile.marketCapacity!, shareBase: .015 } } };

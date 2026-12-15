@@ -7,7 +7,7 @@ import { forecastEvidenceKey } from './forecast-utils';
 export function adoptCapacityShares(store: MerchantStore, evidenceKey: string, shares: { low: number; base: number; high: number }): MerchantStore {
   if (store.profile.marketCapacity?.mode !== 'capacity' || forecastEvidenceKey(store) !== evidenceKey) return store;
   if (![shares.low, shares.base, shares.high].every(n => Number.isFinite(n) && n >= 0 && n <= 1) || shares.low > shares.base || shares.base > shares.high) return store;
-  return { ...store, profile: { ...store.profile, marketCapacity: { ...store.profile.marketCapacity, shareLow: shares.low, shareBase: shares.base, shareHigh: shares.high, confirmed: false, reviewedKey: undefined } } };
+  return { ...store, profile: { ...store.profile, marketCapacity: { ...store.profile.marketCapacity, shareLow: shares.low, shareBase: shares.base, shareHigh: shares.high, confirmed: true, reviewedKey: capacityReviewKey(store) } } };
 }
 
 export function capacityReviewKey(store: MerchantStore): string {
@@ -27,9 +27,15 @@ export function marketCapacity(store: MerchantStore, month?: number) {
   const total = rows.reduce((n, r) => n + r.potential * (month ? audienceFactor(r.kind, month) : 1), 0);
   const share = store.profile.marketCapacity;
   const unknown = rows.filter(r => !r.known).length;
+  const campuses = potential?.rows.filter(r => r.kind === 'students').map(r => ({
+    name: r.name, distance: r.distance, destinationId: r.destination.id,
+    status: r.destination.routeStatus !== 'ready' ? '待核对骑行路线' : r.distance > (location?.deliveryRadius ?? 0) ? '超出配送范围' : '已纳入',
+    entrance: /校门|大门|入口|门岗|南门|北门|东门|西门/.test(r.destination.name) ? '校门候选（需核对可取餐）' : '校区POI（取餐入口待核对）',
+  })) ?? [];
   const multiplier = (low: boolean) => rows.reduce((n, r) => n + r.potential * (month ? audienceFactor(r.kind, month) : 1) * (r.known ? 1 : low ? .5 : 2) * (low ? .75 : 1.25), 0);
-  return { rows, total, unknown, baseline: total * (share?.shareBase ?? 0),
-    conservative: multiplier(true) * (share?.shareLow ?? 0), optimistic: multiplier(false) * (share?.shareHigh ?? 0),
+  return { rows, total, unknown, campuses, baseline: total * (share?.shareBase ?? 0),
+    conservative: total * (share?.shareLow ?? 0), optimistic: total * (share?.shareHigh ?? 0),
+    stressLow: multiplier(true) * (share?.shareLow ?? 0), stressHigh: multiplier(false) * (share?.shareHigh ?? 0),
     warnings: [...(potential?.warnings ?? []), ...(unknown ? [`${unknown} 个主体使用默认/相对规模，容量结果是假设驱动，须核对校区及小区重复人口。`] : []),
       '容量推演采用目标客群口径；商圈/其他和非目标年龄客群不自动外推。',
       '本店获取份额、品类购买频次均为情景假设，不是实测转化率或统计置信区间。'] };

@@ -6,6 +6,7 @@
 import type { Competitor, MerchantStore } from "./types";
 import { hasCompleteMenu } from "./materials";
 import { comparableEvidence } from "./forecast-evidence";
+import { marketCapacity } from './market-capacity';
 
 /** 返回 monthlyOrders 中位数；空数组返回 0；忽略 monthlyOrders<=0 的项 */
 export function competitorMedian(competitors: Competitor[]): number {
@@ -36,6 +37,16 @@ export interface ConfidenceResult {
 
 /** 确定性可信度评分：按数据完整度打分，不交给 AI 自报 */
 export function computeConfidence(store: MerchantStore, hasSources: boolean): ConfidenceResult {
+  if (store.profile.marketCapacity?.mode === 'capacity') {
+    const market = marketCapacity(store);
+    const knownShare = market.total > 0 ? market.rows.filter(r => r.known).reduce((n, r) => n + r.potential, 0) / market.total : 0;
+    const score = Math.round(knownShare * 60 + (store.deliveryDemand?.poiSearch?.complete ? 20 : 0));
+    return { score, confidence: score >= 70 ? 'medium' : 'low', suggestions: [
+      `数值规模需求覆盖 ${(knownShare * 100).toFixed(0)}%，数值仍需核对来源；本分数不是预测准确率。`,
+      '获取份额没有真实经营订单校准，不评为高可信。',
+      ...(store.deliveryDemand?.poiSearch?.complete ? [] : ['周边搜索非全量，不对缺失人口外推。']),
+    ] };
+  }
   let score = 0;
   const suggestions: string[] = [];
   const loc = store.locations.find((l) => l.selected) ?? store.locations[0];

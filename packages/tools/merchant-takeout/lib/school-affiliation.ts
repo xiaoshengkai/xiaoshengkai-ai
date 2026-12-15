@@ -20,6 +20,7 @@ export const STUDENT_EXCLUDE_KEYWORDS = [
   "老年大学", "社区大学", "社区学院", "社区教育", "成人教育", "成教", "函授",
   "自考", "继续教育", "考级", "考点", "考试中心", "实习基地", "教学点",
   "培训中心", "开放大学", "党校",
+  "技术转移中心",
 ];
 
 /** 无法从名称判断归属的“泛化学院”词头（需人工指定校区/大学） */
@@ -53,7 +54,9 @@ export function universityRoot(text: string): string | null {
     }
   }
   if (best < 0) return null;
-  while (end < s.length && /[A-Za-z0-9]/.test(s[end])) end++;
+  if (!/^[A-Za-z0-9]+(?:区|期|号楼|栋)/.test(s.slice(end))) {
+    while (end < s.length && /[A-Za-z0-9]/.test(s[end])) end++;
+  }
   return s.slice(0, end);
 }
 
@@ -196,6 +199,8 @@ export interface StudentCampusUnit {
   university: string;
   campus: string | null;
   subjectIds: string[];
+  destinationIds?: string[];
+  splitSubjectIds?: string[];
   confidence: StudentAffiliation["confidence"];
 }
 
@@ -215,13 +220,33 @@ export function resolveStudentCampus(model: DemandModelLike): StudentCampusResol
     if (s.kind !== "students") continue;
     const rep = model.destinations.find((d) => d.id === s.representativeDestinationId);
     if (!rep || !rep.enabled) continue;
+    // 归组只表示编辑关系，不能让跨校区成员静默变成同一个校区。
+    const members = model.destinations.filter(d => s.destinationIds.includes(d.id) && d.enabled);
+    const explicit = new Set(members.map(d => campusToken(d.name) ?? campusToken(d.address)).filter(Boolean));
+    if (explicit.size > 1 && !s.affiliation?.studentExcluded) {
+      for (const d of members) {
+        const member = { ...s, name: d.name, destinationIds: [d.id], representativeDestinationId: d.id,
+          affiliation: s.affiliation?.university ? { ...s.affiliation, campus: undefined } : undefined };
+        const a = studentAffiliation(member, model, anchors);
+        if (a.excluded || a.unresolved) continue;
+        const key = `${a.university}|${a.campus ?? '本校'}`;
+        const unit = units.get(key) ?? { key, university: a.university!, campus: a.campus, subjectIds: [], destinationIds: [], splitSubjectIds: [], confidence: a.confidence };
+        if (!unit.subjectIds.includes(s.id)) unit.subjectIds.push(s.id);
+        unit.destinationIds = [...new Set([...(unit.destinationIds ?? []), d.id])];
+        unit.splitSubjectIds = [...new Set([...(unit.splitSubjectIds ?? []), s.id])];
+        units.set(key, unit);
+      }
+      continue;
+    }
     const a = studentAffiliation(s, model, anchors);
     if (a.excluded) { excluded.push({ subjectId: s.id, reason: a.excludedReason ?? "非学历机构不计入" }); continue; }
     if (a.unresolved) { unresolved.push({ subjectId: s.id, reason: a.unresolvedReason ?? "无法确定校区" }); continue; }
     const key = `${a.university}|${a.campus ?? "本校"}`;
     const existing = units.get(key);
-    if (existing) existing.subjectIds.push(s.id);
-    else units.set(key, { key, university: a.university!, campus: a.campus, subjectIds: [s.id], confidence: a.confidence });
+    if (existing) {
+      existing.subjectIds.push(s.id);
+      existing.destinationIds = [...new Set([...(existing.destinationIds ?? []), ...members.map(d => d.id)])];
+    } else units.set(key, { key, university: a.university!, campus: a.campus, subjectIds: [s.id], destinationIds: members.map(d => d.id), confidence: a.confidence });
   }
   return { units: [...units.values()], excluded, unresolved };
 }
@@ -245,9 +270,10 @@ export function pickCampusDeliveryDestination(
   unit: StudentCampusUnit,
   origin: { lng: number; lat: number },
 ): DemandDestination {
-  const ids = new Set(unit.subjectIds.flatMap((id) => model.subjects.find((s) => s.id === id)?.destinationIds ?? []));
+  const ids = new Set(unit.destinationIds ?? unit.subjectIds.flatMap((id) => model.subjects.find((s) => s.id === id)?.destinationIds ?? []));
   const members = model.destinations.filter((d) => ids.has(d.id) && d.enabled).sort((a, b) => a.id.localeCompare(b.id));
-  const gate = members.find((d) => isCampusGate(d.name));
+  const ridingDistance = (d: DemandDestination) => d.routeStatus === 'ready' ? d.routeDistanceKm : Infinity;
+  const gate = members.filter((d) => isCampusGate(d.name)).sort((a, b) => ridingDistance(a) - ridingDistance(b) || a.id.localeCompare(b.id))[0];
   if (gate) return gate;
   const main = members.find((d) => isCampusMainPoint(d.name, unit.university, unit.campus));
   if (main) return main;

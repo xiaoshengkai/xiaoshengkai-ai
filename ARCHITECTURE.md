@@ -235,6 +235,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 市场容量预测（2026-12-11）
 
+- 2026-12-15 后续修正：`forecast-snapshot.ts#compactForecast` 将旧12月完整分配转换为一次性 `demandSnapshot` 主体/有效距离与每月 `demandWeights`；仅在各月主体事实一致时转换。`store#readV5` 校验原记录后内存压缩、不读时写盘，下次正常保存落盘；`demand-flow#forecastFlow` 统一恢复旧/新快照用于财务。`jsonResponse` 改异步gzip，避免同步压缩阻塞。客群卡片、校园覆盖列表显示跨校区与骑行范围，算法指纹evidence-v7。
+
 - 2026-12-15 统一主体分配：`lib/demand-flow.ts` 从 `audience-potential` 的范围内有效需求推导客群和目的地份额；地图/覆盖分析预览当前需求，年度预测每月保存 `demandFlow`（客群、主体规模、目的地及有效距离）快照，经营配送成本、利润分布和需求支撑优先消费同一快照。旧预测无此可选字段，沿用旧口径。`schema.ts` strict 校验快照，采用接口复算并深比较。品类频次以30天营业为基准，年度需求及产能均用当月有效营业天数；证据版本为 evidence-v6。
 
 - 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`forecastEvidenceKey`为evidence-v5。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。

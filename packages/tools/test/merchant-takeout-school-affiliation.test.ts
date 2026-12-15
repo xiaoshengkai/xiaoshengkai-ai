@@ -20,6 +20,7 @@ function poi(id: string, name: string, kind: DemandDestinationKind, lng = 120.01
 }
 
 test("学校主名/校区/别名/排除识别", () => {
+  assert.equal(universityRoot('绍兴职业技术学院I区'), '绍兴职业技术学院');
   assert.equal(normalizeSchoolText("绍兴文理学院南山校区"), "绍兴大学南山校区");
   assert.equal(universityRoot("绍兴大学南山校区建功书院"), "绍兴大学");
   assert.equal(universityRoot("绍兴文理学院商学院"), "绍兴大学");
@@ -30,6 +31,21 @@ test("学校主名/校区/别名/排除识别", () => {
   assert.equal(isCampusMainPoint("绍兴大学(南山校区)", "绍兴大学", "南山校区"), true);
   assert.equal(isCampusMainPoint("绍兴大学南山校区建功书院", "绍兴大学", "南山校区"), false);
   assert.equal(isCampusGate("绍兴大学南门"), true);
+});
+
+test('跨校区归组按成员拆成独立需求单元，技术转移中心排除', () => {
+  const destinations = ['南山', '河西', '河东'].map((c, i) => poi(String(i), `绍兴大学${c}校区`, 'students'));
+  destinations.push(poi('tech', '浙江大学绍兴技术转移中心', 'students'));
+  const model = { destinations, subjects: createDemandSubjects(destinations) };
+  const merged = { ...model, subjects: [{ ...model.subjects[0], destinationIds: ['0', '1', '2'] }, model.subjects[3]] };
+  const resolution = resolveStudentCampus(merged);
+  assert.equal(resolution.units.length, 3);
+  assert.equal(resolution.excluded.length, 1);
+  const location = createLocationDraft({ name: '店', address: '', lng: 120, lat: 30 }, true, 'loc');
+  const demand = { ...merged, modelVersion: 2 as const, locationId: 'loc', radiusKm: 3 } as Parameters<typeof audiencePotential>[1];
+  const rows = audiencePotential(location, demand).rows;
+  assert.equal(rows.length, 3);
+  assert.equal(new Set(rows.map(r => r.destination.id)).size, 3);
 });
 
 test("同校区多学院归为一个单元，不同校区独立，非学历与泛化学院不计入", () => {

@@ -26,6 +26,7 @@ import { buildDemandSupport } from "./delivery-demand";
 import { forecastEvidenceKey } from "./forecast-utils";
 import { marketCapacity, forecastBlockers } from './market-capacity';
 import { capacityFlow, operatingDays } from './demand-flow';
+import { compactForecast } from './forecast-snapshot';
 
 const r2 = (n: number) => Math.round(n);
 
@@ -310,7 +311,8 @@ export async function predictAnnualForecast(
 
 /** 采用年度预测：写 12 个月基准到 store.sales（预算 0 时强制新增订单为 0） */
 export function applyAnnualForecast(store: MerchantStore, forecast: AnnualForecastDraft): MerchantStore {
-  const valid = parseAnnualForecast(forecast);
+  const parsed = parseAnnualForecast(forecast);
+  const valid = parsed ? compactForecast(parsed) : null;
   if (!valid) throw new Error("预测数据无效");
   const months = valid.months.map((m) => ({ ...m, promotionOrders: m.promotionBudget > 0 ? m.promotionOrders : 0 }));
   const sales = months.map((m) => ({

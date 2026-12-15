@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { gzipSync } from "node:zlib";
+import { gzip } from "node:zlib";
+import { promisify } from 'node:util';
 import type { z } from "zod";
 import { InvalidPersistedDataError } from "../lib/data-error";
 
-export function jsonResponse(req: Request, data: unknown, init?: ResponseInit): NextResponse {
+const gzipAsync = promisify(gzip);
+export async function jsonResponse(req: Request, data: unknown, init?: ResponseInit): Promise<NextResponse> {
   const body = JSON.stringify(data);
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
   if ((req.headers.get("accept-encoding") ?? "").includes("gzip")) {
     headers.set("Content-Encoding", "gzip");
-    return new NextResponse(gzipSync(body), { ...init, headers });
+    headers.set('Vary', 'Accept-Encoding');
+    return new NextResponse(await gzipAsync(body), { ...init, headers });
   }
   return new NextResponse(body, { ...init, headers });
 }

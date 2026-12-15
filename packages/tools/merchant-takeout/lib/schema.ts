@@ -160,6 +160,7 @@ const forecastMonthSchema = z.strictObject({
   categoryFactor: nonnegative,
   seasonTags: z.array(z.string()),
   reasons: z.array(z.string()),
+  demandWeights: z.strictObject({ audience: audienceSchema, shares: z.array(ratio) }).refine(v => isTotal(v.shares, 1), { message: '月度主体份额须合计1' }).optional(),
   demandFlow: z.strictObject({
     audience: audienceSchema,
     allocations: z.array(z.strictObject({
@@ -185,6 +186,11 @@ const annualForecastBaseSchema = z.strictObject({
       .refine((hours) => new Set(hours).size === hours.length, { message: "营业时段不能重复" }),
   }),
   months: z.array(forecastMonthSchema).length(12),
+  demandSnapshot: z.array(z.strictObject({
+    destination: z.strictObject({ id, name: z.string(), kind: z.enum(['students', 'residents', 'workers', 'shoppers']) }),
+    subject: demandSubjectSchema.optional(),
+    distanceKm: nonnegative,
+  })).optional(),
   confidence: z.enum(["low", "medium", "high"]),
   basis: z.array(z.string()),
   sources: z.array(z.string()),
@@ -192,6 +198,8 @@ const annualForecastBaseSchema = z.strictObject({
   missing: z.array(z.string()),
 }).refine((value) => value.months.every((entry, index) => entry.monthIndex === index + 1), {
   message: "年度预测必须按 1..12 月排列",
+}).refine(value => !value.demandSnapshot || value.months.every(m => !!m.demandWeights && m.demandWeights.shares.length === value.demandSnapshot!.length), {
+  message: '快照主体与月度权重长度必须一致',
 }).refine((value) => value.months.every((entry, index) => {
   const [year, monthValue] = value.config.openMonth.split("-").map(Number);
   const date = new Date(Date.UTC(year, monthValue - 1 + index, 1));

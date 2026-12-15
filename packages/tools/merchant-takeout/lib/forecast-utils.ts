@@ -11,7 +11,7 @@ export function forecastEvidenceKey(store: MerchantStore): string {
   const value = JSON.stringify([profile,store.locations.find(l=>l.selected),store.deliveryDemand,store.materials,store.products,store.baskets,store.activities,store.platformRules,store.staffing,store.costs,store.loss,store.tax]);
   let hash = 2166136261;
   for (let i=0;i<value.length;i++) hash = Math.imul(hash ^ value.charCodeAt(i),16777619);
-  return `evidence-v6:${(hash>>>0).toString(16)}`;
+  return `evidence-v7:${(hash>>>0).toString(16)}`;
 }
 
 export type ForecastScenario = "conservative" | "baseline" | "optimistic";

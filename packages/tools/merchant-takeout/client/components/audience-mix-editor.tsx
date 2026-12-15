@@ -1,112 +1,67 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Sparkles } from "lucide-react";
-import type { MerchantStore, StoreProfile, AudienceBucket } from "../../lib/types";
-import { canConfirmAudience, inferAudienceMix, normalizeAudience } from "../../lib/audience";
-import NumberField from "./number-field";
-import { audiencePotential,DEFAULT_AUDIENCE_POTENTIAL } from '../../lib/audience-potential';
+import { GraduationCap, House, BriefcaseBusiness, ChevronDown, Sparkles } from 'lucide-react';
+import type { MerchantStore, StoreProfile, AudienceBucket } from '../../lib/types';
+import { canConfirmAudience, inferAudienceMix, normalizeAudience } from '../../lib/audience';
+import { DEFAULT_AUDIENCE_POTENTIAL } from '../../lib/audience-potential';
 import { capacityFlow } from '../../lib/demand-flow';
+import { marketCapacity } from '../../lib/market-capacity';
+import NumberField from './number-field';
 
-const BUCKETS: { key: AudienceBucket; label: string }[] = [
-  { key: "students", label: "大学生" },
-  { key: "workers", label: "上班族" },
-  { key: "residents", label: "居民" },
-  { key: "shoppers", label: "商圈客流" },
-  { key: "other", label: "其他" },
+const buckets: { key: AudienceBucket; label: string; color: string }[] = [
+  { key: 'students', label: '大学生', color: '#2563eb' }, { key: 'residents', label: '居民', color: '#059669' },
+  { key: 'workers', label: '上班族', color: '#d97706' }, { key: 'shoppers', label: '商圈', color: '#9333ea' }, { key: 'other', label: '其他', color: '#64748b' },
 ];
+const kinds = [
+  { key: 'students', name: '大学生', unit: '人 / 校区', icon: GraduationCap },
+  { key: 'residents', name: '居民', unit: '入住户 / 小区', icon: House },
+  { key: 'workers', name: '上班族', unit: '人 / 办公主体', icon: BriefcaseBusiness },
+] as const;
+const inputClass = 'min-w-0 w-full rounded-lg border border-border/20 bg-background px-3 py-2 text-sm tabular-nums outline-none focus:border-blue focus:ring-2 focus:ring-blue/20';
 
-export default function AudienceMixEditor({
-  store,
-  onChange,
-}: {
-  store: MerchantStore;
-  onChange: (profile: StoreProfile) => void;
-}) {
-  const loc = store.locations.find((l) => l.selected) ?? store.locations[0];
-  const assumptions=store.profile.audiencePotential??DEFAULT_AUDIENCE_POTENTIAL;
-  const inferred = inferAudienceMix(loc, store.profile.category, store.deliveryDemand ?? undefined,assumptions);
-  const potential=loc&&store.deliveryDemand?.locationId===loc.id?audiencePotential(loc,store.deliveryDemand,assumptions):null;
+export default function AudienceMixEditor({ store, onChange }: { store: MerchantStore; onChange: (profile: StoreProfile) => void }) {
+  const loc = store.locations.find(l => l.selected) ?? store.locations[0];
+  const assumptions = store.profile.audiencePotential ?? DEFAULT_AUDIENCE_POTENTIAL;
   const capacityMode = store.profile.marketCapacity?.mode === 'capacity';
-  const audience = capacityMode ? capacityFlow(store).audience : store.profile.audience ?? {
-    students: 0, workers: 0, residents: 0, shoppers: 0, other: 0, confirmed: false,
-  };
-
-  const total = BUCKETS.reduce((s, b) => s + (audience[b.key] || 0), 0);
+  const market = marketCapacity(store);
+  const flow = capacityFlow(store);
+  const audience = capacityMode ? flow.audience : store.profile.audience;
+  const inferred = inferAudienceMix(loc, store.profile.category, store.deliveryDemand ?? undefined, assumptions);
+  const total = buckets.reduce((n, b) => n + audience[b.key], 0);
   const complete = canConfirmAudience(audience);
-
-  const setBucket = (key: AudienceBucket, value: number) => {
-    onChange({ ...store.profile, audience: normalizeAudience({ ...audience, [key]: value }) });
-  };
-  const applyInfer = () => {
-    onChange({ ...store.profile, audience: { ...inferred.audience, confirmed: false } });
-  };
-  const toggleConfirmed = () => {
-    onChange({ ...store.profile, audience: normalizeAudience({ ...audience, confirmed: !audience.confirmed }) });
-  };
-
-  return (
-    <div className="space-y-3">
-      <details className="brutal p-3 text-xs space-y-2" open><summary className="font-bold cursor-pointer">目标人群与品类需求假设（可修改，非已核实统计）</summary>
-        <p>一所大学不再与一个小区等权。真实人数优先；未知规模只用于情景计算，不填回主体资料。品类月频次按30天营业基准，年度预测再按当月有效营业天数折算。参数针对当前品类「{store.profile.category}」，更换品类请重新校正频次。</p>
-        <div className="overflow-auto"><table className="w-full text-left"><thead><tr><th>类型</th><th>中档规模</th><th>目标年龄比例</th><th>品类月频次（次/月）</th><th>可服务比例</th></tr></thead><tbody>{(['students','residents','workers'] as const).map(kind=><tr key={kind}><th>{kind==='students'?'大学校区(人)':kind==='residents'?'小区(入住户)':'办公主体(人)'}</th>{(['size','youngShare','frequency','reachable'] as const).map(key=><td key={key}><input aria-label={`${kind}-${key}`} type="number" min="0" max={key==='youngShare'||key==='reachable'?1:undefined} step={key==='size'?100:key==='frequency'?0.1:.05} value={assumptions[kind][key]} onChange={e=>{const value=Number(e.target.value);if(!Number.isFinite(value)||(key==='size'&&value<=0)||value<0||((key==='youngShare'||key==='reachable')&&value>1))return;onChange({...store.profile,audiencePotential:{...assumptions,[kind]:{...assumptions[kind],[key]:value}}});}} className="w-24 border-2 border-border bg-card p-1"/></td>)}</tr>)}</tbody></table></div>
-        <p className="text-[11px] text-muted-foreground">频次换算：大学生 {assumptions.students.frequency} 次/月 ≈ 每 {assumptions.students.frequency > 0 ? Math.round(30 / assumptions.students.frequency) : "—"} 天 1 次 · 居民 {assumptions.residents.frequency} 次/月 ≈ 每 {assumptions.residents.frequency > 0 ? Math.round(30 / assumptions.residents.frequency) : "—"} 天 1 次 · 办公 {assumptions.workers.frequency} 次/月 ≈ 每 {assumptions.workers.frequency > 0 ? Math.round(30 / assumptions.workers.frequency) : "—"} 天 1 次</p>
-        <label>每入住户人数假设<input aria-label="每户人数假设" type="number" min="0.1" step="0.1" value={assumptions.householdPeople} onChange={e=>{const n=Number(e.target.value);if(n>0)onChange({...store.profile,audiencePotential:{...assumptions,householdPeople:n}});}} className="ml-2 w-20 border-2 border-border bg-card"/></label>
-        <p>默认校区8000人、小区500户、办公500人；默认月频次大学生 2.5、居民 1.2、办公 1.5（可按实际调整）；大学目标年龄比例95%均为待核对起始假设，不是搜索所得。小/中/大规模乘0.4/1/2。校园配送限制反映在可服务比例中，假期由年度季节模型处理，不重复扣减。商圈客流、其他及非目标年龄消费者不自动推算，采用后请人工校正。</p>
-      </details>
-      {potential&&<details className="brutal p-3 text-xs"><summary className="font-bold cursor-pointer">建议预览与敏感性（未采用不会修改现有占比）</summary>{(['students','residents','workers'] as const).map(k=><p key={k}>{BUCKETS.find(b=>b.key===k)?.label}：基准 {potential.ranges[k].base.toFixed(1)}% · 敏感性 {potential.ranges[k].low}–{potential.ranges[k].high}%</p>)}<p>未知规模按0.5–2倍、行为参数按0.75–1.25倍计算独立边界；不是统计置信区间，各范围不相加。</p><h4 className="font-bold">影响最大的主体</h4>{potential.rows.slice(0,10).map(r=><p key={r.id}>{r.name} · {r.known?'数值规模':'假设规模'} {Math.round(r.people)}人 · 目标年龄约{Math.round(r.youngPeople)}人 · 距离{r.distance.toFixed(2)}km · 相对需求{r.potential.toFixed(0)}</p>)}</details>}
-      {!capacityMode && <button
-        type="button"
-        onClick={applyInfer}
-        className="brutal-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue text-white"
-      >
-        <Sparkles className="w-3.5 h-3.5" /> 按周边主体生成客群建议
-      </button>}
-      {capacityMode && <p className="text-xs">容量模式：以下占比由配送范围内主体需求自动推导；修改人口、频次或可服务比例即可调整，月度分配另按季节变化。</p>}
-
-      {inferred.basis.length > 0 && (
-        <details className="brutal p-3 text-xs">
-          <summary className="font-bold cursor-pointer">客群建议依据与提示（{inferred.basis.length} 条）</summary>
-          <ul className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
-            {inferred.basis.map((b) => (
-              <li key={b}>· {b}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-        {BUCKETS.map((b) => (
-          <div key={b.key}>
-            <label className="text-[11px] text-muted-foreground block mb-0.5">{b.label}（%）</label>
-            {capacityMode ? <p className="font-mono">{audience[b.key].toFixed(1)}%</p> : <NumberField
-              value={audience[b.key] || 0}
-              onChange={(v) => setBucket(b.key, v)}
-              max={100}
-            />}
-          </div>
-        ))}
-      </div>
-
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className={`font-mono font-bold ${complete ? "text-lime" : "text-orange"}`}>合计 {total}%</span>
-        <span className="text-muted-foreground">占比合计需为 100%</span>
-      </div>
-
-      {!capacityMode && <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
-        <input type="checkbox" checked={audience.confirmed} disabled={!complete} onChange={toggleConfirmed} className="accent-foreground disabled:cursor-not-allowed" />
-        我已结合实际情况确认客群构成
-      </label>}
-
-      {!complete && (
-        <div className="flex items-center gap-2 text-[11px] text-orange">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> 客群占比合计不是 100%，无法生成预测
-        </div>
-      )}
-      {complete && audience.confirmed && (
-        <div className="flex items-center gap-2 text-[11px] text-lime">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> 客群构成已确认
-        </div>
-      )}
+  return <section className="space-y-5 text-foreground">
+    <div className="rounded-2xl border border-border/15 bg-card p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-bold">客群构成</h3><span className="rounded-full bg-blue/10 px-3 py-1 text-xs text-muted-foreground">{capacityMode ? '由范围内主体需求自动推导' : '手动客群情景'}</span></div>
+      <div className="my-4 flex h-3 overflow-hidden rounded-full bg-muted" aria-label="客群需求占比">{buckets.map(b => <div key={b.key} style={{ width: `${audience[b.key]}%`, backgroundColor: b.color }} />)}</div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">{buckets.map(b => <div key={b.key} className="min-w-0"><div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: b.color }} />{b.label}</div>{capacityMode ? <p className="text-2xl font-semibold tabular-nums">{audience[b.key].toFixed(1)}<span className="ml-1 text-xs font-normal text-muted-foreground">%</span></p> : <NumberField value={audience[b.key]} max={100} onChange={v => onChange({ ...store.profile, audience: normalizeAudience({ ...audience, [b.key]: v }) })} />}</div>)}</div>
+      <div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-border/10 pt-3 text-xs text-muted-foreground"><span>{capacityMode ? '调整下方人口、频次和可服务比例，结果自动更新。' : '占比合计需为100%。'}</span><span className="tabular-nums">合计 {total.toFixed(1)}%</span></div>
+      {!complete && <p role="status" className="mt-2 text-xs text-orange">{capacityMode ? '暂无有效需求，请核对主体和参数。' : '客群占比合计需为100%。'}</p>}
+      {!capacityMode && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs"><button type="button" className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-blue px-3 py-2 font-semibold text-white" onClick={() => onChange({ ...store.profile, audience: { ...inferred.audience, confirmed: false } })}><Sparkles className="h-4 w-4" />按主体生成建议</button><label className="flex items-center gap-2"><input type="checkbox" checked={audience.confirmed} disabled={!complete} onChange={e => onChange({ ...store.profile, audience: { ...audience, confirmed: e.target.checked } })} />确认客群构成</label></div>}
     </div>
-  );
+
+    <div><div className="mb-3"><h3 className="text-sm font-bold">需求参数 <span className="ml-2 text-xs font-normal text-muted-foreground">{store.profile.category || '当前品类'}</span></h3><p className="mt-1 text-xs leading-5 text-muted-foreground">情景假设，不是已核实人口；月购买频次以30天营业为基准。</p></div>
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">{kinds.map(({ key: kind, name, unit, icon: Icon }) => <div key={kind} className="min-w-0 rounded-xl border border-border/15 bg-card p-4">
+        <div className="mb-4 flex items-center gap-3"><span className="rounded-lg bg-muted p-2"><Icon className="h-5 w-5" /></span><div><h4 className="text-sm font-semibold">{name}</h4><p className="text-xs text-muted-foreground">{unit}</p></div></div>
+        <div className="grid grid-cols-2 gap-3">{(['size', 'youngShare', 'frequency', 'reachable'] as const).map(key => {
+          const percent = key === 'youngShare' || key === 'reachable';
+          const label = { size: '未知规模假设', youngShare: '目标年龄比例', frequency: '品类月频次', reachable: '可服务比例' }[key];
+          return <label key={key} className="min-w-0 text-xs text-muted-foreground"><span className="mb-1.5 block">{label} · {percent ? '%' : key === 'frequency' ? '次/月' : kind === 'residents' ? '户' : '人'}</span><input aria-label={`${kind}-${key}`} type="number" min={key === 'size' ? 1 : 0} max={percent ? 100 : undefined} step={key === 'size' ? 100 : percent ? 1 : .1} value={percent ? Number((assumptions[kind][key] * 100).toFixed(6)) : assumptions[kind][key]} className={inputClass} onChange={e => {
+            const n = Number(e.target.value), value = percent ? n / 100 : n;
+            if (!Number.isFinite(value) || value < 0 || key === 'size' && value <= 0 || percent && value > 1) return;
+            onChange({ ...store.profile, audiencePotential: { ...assumptions, [kind]: { ...assumptions[kind], [key]: value } } });
+          }} /></label>;
+        })}</div>
+        <p className="mt-3 text-xs text-muted-foreground">{assumptions[kind].frequency > 0 ? `约每 ${Math.round(30 / assumptions[kind].frequency)} 天购买一次该品类` : '当前频次为0，不产生需求'}</p>
+        {kind === 'residents' && <label className="mt-3 flex items-center justify-between gap-3 border-t border-border/10 pt-3 text-xs text-muted-foreground">每入住户人数<input aria-label="每户人数假设" type="number" min="0.1" step="0.1" className={`${inputClass} max-w-24`} value={assumptions.householdPeople} onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0) onChange({ ...store.profile, audiencePotential: { ...assumptions, householdPeople: n } }); }} /></label>}
+      </div>)}</div>
+    </div>
+
+    {!!market.campuses.length && <details className="rounded-xl border border-border/15 bg-card p-4" open><summary className="cursor-pointer text-sm font-semibold">校园覆盖核对 <span className="ml-2 text-xs font-normal text-muted-foreground">{market.campuses.length} 个已识别校园</span></summary><div className="mt-3 divide-y divide-border/10">{market.campuses.map(c => <div key={c.name} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"><div className="min-w-0"><p className="font-medium">{c.name}</p><p className="mt-1 text-muted-foreground">{c.entrance}</p></div><div className="flex items-center gap-3"><span className="tabular-nums">骑行 {c.distance.toFixed(2)}km</span><span className={`rounded-full px-2 py-1 ${c.status === '已纳入' ? 'bg-lime/10 text-lime' : 'bg-orange/10 text-orange'}`}>{c.status}</span></div></div>)}</div><p className="mt-2 text-xs leading-5 text-muted-foreground">按校门／取餐点骑行距离与配送上限核对。校区POI只是暂用点；路线缺失时距离为估算，不代表已核实可配送。</p></details>}
+
+    <details className="rounded-xl border border-border/15 bg-card p-4"><summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold"><ChevronDown className="h-4 w-4" />主体贡献与计算依据</summary><div className="mt-4 space-y-4 text-xs">
+      <div className="divide-y divide-border/10">{market.rows.slice(0, 5).map(r => <div key={r.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words font-medium">{r.name}</p><p className="mt-1 text-muted-foreground">{r.known ? '数值规模' : '假设规模'} · {Math.round(r.people).toLocaleString()}人 · {r.distance.toFixed(2)}km</p></div><span className="shrink-0 tabular-nums">{Math.round(r.potential).toLocaleString()} 次/月</span></div>)}</div>
+      <p className="leading-6 text-muted-foreground">人数 × 目标年龄比例 × 品类频次 × 可服务比例 × 距离衰减。真实数值优先；小／中／大规模按0.4／1／2折算。假期由季节模型处理，不重复扣减；商圈与其他客流缺少数据时不外推。</p>
+      <details><summary className="cursor-pointer font-medium">资料提醒 · {market.warnings.length}条</summary><ul className="mt-2 space-y-2 leading-5 text-muted-foreground">{market.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>
+    </div></details>
+  </section>;
 }

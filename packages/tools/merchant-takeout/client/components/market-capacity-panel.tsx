@@ -59,7 +59,7 @@ export default function MarketCapacityPanel({ store, onChange, onFlushSave }: { 
         <div className="border-2 border-border bg-white p-3 text-black"><p className="text-xs">三档情景范围（非置信区间）</p><strong>{Math.round(capacity.conservative).toLocaleString()}–{Math.round(capacity.optimistic).toLocaleString()}</strong><p className="text-xs">未知规模0.5–2倍、行为参数0.75–1.25倍的敏感性，再乘对应本店份额</p></div>
       </div>
       <p className="text-xs">公式：人数（居民户数×每户人数）×目标年龄比例×品类月频次×可服务比例×距离衰减×本店获取份额。请先在客群假设里核对频次和规模；不是大学/小区POI数量乘固定订单。</p>
-      <button type="button" disabled={busy || capacity.total <= 0} className="brutal-btn bg-white px-3 py-2 font-bold text-black disabled:opacity-40" onClick={() => void estimate()}>{busy ? '正在估算，请稍候…' : 'AI 估算本店获取份额'}</button>
+      <button type="button" disabled={busy || capacity.total <= 0} className="brutal-btn bg-blue px-3 py-2 font-bold text-white disabled:opacity-50" onClick={() => void estimate()}>{busy ? '正在估算，请稍候…' : 'AI 估算本店获取份额'}</button>
       <p className="text-xs">先保存当前编辑，再用店铺和竞店资料估算。只生成情景建议，不修改已有份额；预览后点击采用，仍需核对并确认。</p>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {suggestion && <div className="space-y-3 border-2 border-border bg-white p-3 text-black">

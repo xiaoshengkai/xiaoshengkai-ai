@@ -28,7 +28,7 @@
     "./merchant-takeout/server/npc-chat": "./merchant-takeout/server/npc-chat.ts"
   },
   "scripts": {
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --import ./test/isolate-data.mjs --test test/*.test.ts"
   },
   "dependencies": {
     "@app/shared": "*",

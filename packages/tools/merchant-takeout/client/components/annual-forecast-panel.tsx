@@ -32,8 +32,8 @@ function ForecastResultDetails({ store, forecast }: { store: MerchantStore; fore
         const total = monthly.reduce((n, m) => n + m.orders, 0);
         const sorted = [...monthly].sort((a, b) => a.orders - b.orders);
         const days = monthly.reduce((n, m) => n + (/^[0-9]{4}-[0-9]{2}$/.test(m.month) ? new Date(Number(m.month.slice(0, 4)), Number(m.month.slice(5)), 0).getDate() : 30), 0);
-        return <div key={scenario} className={`min-w-0 rounded-xl border p-4 sm:p-5 space-y-4 ${scenario === 'baseline' ? 'border-primary bg-primary/5 ring-1 ring-primary/20' : 'border-border bg-card'}`}>
-          <div className="flex justify-between items-center gap-2"><strong className="text-sm">{['保守', '基准', '较好'][i]}情景</strong>{scenario === 'baseline' && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">主要参考</span>}</div>
+        return <div key={scenario} className={`brutal min-w-0 p-4 space-y-4 ${scenario === 'baseline' ? 'bg-yellow-soft' : 'bg-card'}`}>
+          <div className="flex justify-between items-center gap-2"><strong className="text-sm">{['保守', '基准', '较好'][i]}情景</strong>{scenario === 'baseline' && <span className="brutal-chip bg-primary px-2 py-0.5 text-[11px] text-primary-foreground">主要参考</span>}</div>
           <div><p className="text-[11px] text-muted-foreground mb-1">全年预计订单</p><p className="text-3xl font-bold tabular-nums">{Math.round(total).toLocaleString('zh-CN')}<span className="text-xs font-normal ml-1">单</span></p></div>
           <dl className="border-t border-border pt-3 space-y-2 text-muted-foreground"><div className="flex justify-between"><dt>日均（自然日）</dt><dd className="text-foreground tabular-nums">{(total / (days || 365)).toFixed(1)} 单</dd></div><div className="flex justify-between gap-2"><dt>峰值月</dt><dd className="text-foreground">{sorted.at(-1)?.month} · {Math.round(sorted.at(-1)?.orders ?? 0)} 单</dd></div><div className="flex justify-between gap-2"><dt>低谷月</dt><dd className="text-foreground">{sorted[0]?.month} · {Math.round(sorted[0]?.orders ?? 0)} 单</dd></div></dl>
         </div>;

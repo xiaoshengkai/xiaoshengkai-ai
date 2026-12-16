@@ -38,7 +38,7 @@ export default function StorePage() {
   }, [api, id]);
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="merchant-ui flex flex-col h-full">
       <div className="flex-1 overflow-auto">
         {notFound ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">

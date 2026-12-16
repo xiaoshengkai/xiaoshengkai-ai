@@ -193,14 +193,14 @@ export default function ProductEditor({ storeId, materials, products, baskets, o
 
   return (
     <div className="brutal bg-card p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-foreground">菜单商品（单品 / 套餐自动判断）</h3>
           <p className="text-[11px] text-muted-foreground mt-0.5">
             成本由配方自动计算：修改物料价格，全部菜单同步更新；2 种以上食材或有任选选项即套餐
           </p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5 flex-wrap sm:justify-end">
           {products.length > 1 && (
             <>
               <button

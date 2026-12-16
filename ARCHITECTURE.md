@@ -28,7 +28,7 @@ tasks/scheduler.js（常驻 cron 进程，独立于 ai-chat）
 ## 目录结构
 
 ```
-ai-engineer-journey/
+xiaoshengkai-ai/
 ├── package.json                # npm workspaces 根配置
 ├── .env / .env.example         # 共享环境变量
 ├── DESIGN.md                   # 设计决策 / 规范 / 部署
@@ -76,7 +76,6 @@ ai-engineer-journey/
     │   │   │   ├── multimodal/  # 附件处理：attachment / image / video(仅 stripVideos) / pipeline / preprocess(vision 逐图描述→内联替换消息占位符，附公网原图 URL：本地图按需注册媒体库 kind=chat-upload，供模型调图生图工具) / modality-detector / multimodal-config / mime
     │   │   │   ├── rag/         # retrieve.ts / vector-store.ts / chroma-server.ts
     │   │   │   ├── settings/    # store / init / dispatcher / types
-    │   │   │   ├── merchant-takeout/ # 外卖开店模拟器：types（领域模型）/ defaults（空店铺）/ store（店铺 JSON 文件存储）
     │   │   │   ├── services/    # manager.ts：packages/services/* 清单扫描 + 启停/健康检查（服务监控）
     │   │   │   ├── mcp-client.ts
     │   │   │   ├── modes.ts           # chat/plan/build 模式：MODE_INFO（状态+行为指令）+ WRITE_TOOLS/filterToolsByMode（工具权限）+ buildToolsSection（按模式拼工具清单）
@@ -233,25 +232,42 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ## 外卖开店模拟器（merchant-takeout 工具）
 
-### 市场容量预测（2026-12-11）
+### 当前模块职责
 
-- 后续性能与核对：`store.ts` 用文件inode/size/mtimeNs/ctimeNs绑定最多16项严格校验结果，返回structuredClone防调用方污染；写盘改紧凑JSON，更新/删除清缓存。详情GET带private/no-cache ETag与Server-Timing；`?view=market-review`仅返回跨店容量摘要。`market-review.ts`提供同口径比较与实际自然订单反推份额，`market-review-panel`负责预览及显式采用、不重写销量；主体可选pickupDestinationId绑定已核对入口。
+实现全部位于 `packages/tools/merchant-takeout/`；`ai-chat` 只提供页面/API 薄路由与模型注入，已无 `src/lib/merchant-takeout`。
 
-- 发布：prod在`.next-prod-staging`构建，10分钟超时且保留旧运行目录；启动校验`/api/version`运行revision，失败恢复上一构建。deploy要求干净master，状态缺失/非零/运行revision不符均失败，不能以旧服务冒烟代替新版本证明。
+| 层 | 职责 |
+|---|---|
+| `client/page.tsx` / `store-page.tsx` | 店铺列表、加载与错误态；详情挂载工作台 |
+| `client/components/workbench.tsx` | URL 视图、六关/3D/结果编排；串行自动保存与 CAS 冲突处理 |
+| `client/components/*editor*` / `*panel*` | 草稿编辑、计算预览和明确采用；竞店抽屉由原生 dialog portal 挂载 |
+| `lib/schema.ts` / `types.ts` | strict v5 持久化真源及推导类型 |
+| `lib/store.ts` / `snapshots.ts` / `*-store.ts` | 店铺、快照、报告、助手会话的校验和原子存储 |
+| `lib/audience-potential.ts` / `school-affiliation.ts` | 人口情景、大学校区去重和代表入口 |
+| `lib/demand-flow.ts` / `market-capacity.ts` | 容量需求、客群/目的地统一分配及门禁 |
+| `lib/annual-forecast.ts` / `forecast-snapshot.ts` | 确定性年度预测及紧凑历史需求快照 |
+| `lib/calculate.ts` / `delivery.ts` | 财务与配送计费，优先消费已采用预测快照 |
+| `server/*.ts` | strict 请求边界、可信资料读取、模型调用和依据/采用校验 |
 
-- 2026-12-15 后续修正：`forecast-snapshot.ts#compactForecast` 将旧12月完整分配转换为一次性 `demandSnapshot` 主体/有效距离与每月 `demandWeights`；仅在各月主体事实一致时转换。`store#readV5` 校验原记录后内存压缩、不读时写盘，下次正常保存落盘；`demand-flow#forecastFlow` 统一恢复旧/新快照用于财务。`jsonResponse` 改异步gzip，避免同步压缩阻塞。客群卡片、校园覆盖列表显示跨校区与骑行范围，算法指纹evidence-v7。
+UI 复用宿主 `globals.css` 的主题 token 与 `brutal*` 类。`.merchant-ui` 覆盖列表、详情与 portal 竞店抽屉，统一 details 指示、焦点、小手和禁用态，不作用于其他工具。
 
-- 2026-12-15 统一主体分配：`lib/demand-flow.ts` 从 `audience-potential` 的范围内有效需求推导客群和目的地份额；地图/覆盖分析预览当前需求，年度预测每月保存 `demandFlow`（客群、主体规模、目的地及有效距离）快照，经营配送成本、利润分布和需求支撑优先消费同一快照。旧预测无此可选字段，沿用旧口径。`schema.ts` strict 校验快照，采用接口复算并深比较。品类频次以30天营业为基准，年度需求及产能均用当月有效营业天数；证据版本为 evidence-v6。
+### 市场容量预测
 
-- 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`forecastEvidenceKey`为evidence-v5。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。
+- `store.ts` 用文件inode/size/mtimeNs/ctimeNs绑定最多16项严格校验结果，返回structuredClone防调用方污染；写盘改紧凑JSON，更新/删除清缓存。详情GET带private/no-cache ETag与Server-Timing；`?view=market-review`仅返回跨店容量摘要。`market-review.ts`提供同口径比较与实际自然订单反推份额，`market-review-panel`负责预览及显式采用、不重写销量；主体可选pickupDestinationId绑定已核对入口。
+
+- `forecast-snapshot.ts#compactForecast` 将旧12月完整分配转换为一次性 `demandSnapshot` 主体/有效距离与每月 `demandWeights`；仅在各月主体事实一致时转换。`store#readV5` 校验原记录后内存压缩、不读时写盘，下次正常保存落盘；`demand-flow#forecastFlow` 统一恢复旧/新快照用于财务。`jsonResponse` 异步gzip避免阻塞。当前算法指纹为evidence-v7。
+
+- `lib/demand-flow.ts` 从 `audience-potential` 的范围内有效需求推导客群和目的地份额；地图/覆盖分析预览当前需求，财务、利润分布和需求支撑优先消费同一预测快照。旧预测无此可选字段，沿用旧口径。`schema.ts` strict 校验快照，采用接口复算并深比较。品类频次以30天营业为基准，年度需求及产能均用当月有效营业天数。
+
+- 新生成入口统一容量模式，`market-capacity-panel`旧配置引导启用、竞店仅作经营参照；保留底层历史竞店公式供旧记录兼容。`capacity-advice#requestCapacityAdvice`按8000/16000预算最多两次，仅恢复空/截断/非法JSON，正常JSON仍严格验证，调用错误直接抛出，输出日志包含finishReason/usage/length。
 
 - `lib/capacity-advice.ts`生成成熟期获取份额三档（sharesPercent 0–100）并严格校验、按份额×区域需求换算月单；`server/capacity-advice.ts`接收`{storeId,evidenceKey}`，readStore后检查模式/需求，模型成功后重读检查指纹，仅返回建议。ai-chat薄路由注入getWorkflowModel(pro)，包exports单独暴露server子路径。`market-capacity-panel`先保存再估算，展示份额/月单/营业日日均/依据/限制/缺失/产能提示，采用使用最新store函数式更新与指纹检查。
 
 - `lib/market-capacity.ts`复用`audience-potential.ts`，计算范围内目标客群月需求、独立本店份额三档和未知规模敏感性；`capacityReviewKey`与`forecastBlockers`统一前后端确认门禁。
-- `annual-forecast.ts#buildAnnualMonths`支持capacity/competitor分支，容量逐类季节化、不重复时段/竞店capture/推广加成；`forecast-utils.ts`以evidence-v3标记算法升级失效，旧销量保留。
-- `client/components/market-capacity-panel.tsx`提供模式切换、无默认份额输入、成熟期需求/单量、主体核对和竞店参考，嵌入annual-forecast-panel；`schema.ts`扩展兼容可选profile.marketCapacity。
+- `annual-forecast.ts#buildAnnualMonths`支持capacity及历史competitor分支，容量逐类季节化、不重复时段/竞店capture/推广加成；`forecast-utils.ts`用当前依据指纹标记过期，旧销量保留。
+- `client/components/market-capacity-panel.tsx`提供旧配置主动启用、无默认份额输入、成熟期需求/单量、主体核对和竞店参考，嵌入annual-forecast-panel；`schema.ts`兼容可选profile.marketCapacity。
 
-### 竞店采样工作区（2026-12-11）
+### 竞店采样工作区
 
 - `lib/competitor-import.ts`：前后端图片限制（12张/单张8MB/总24MB）、完整分店名归组、来源与冲突、显式新增/更新、菜单合并纯函数。
 - `lib/competitor-sample.ts`：保留旧单店解析，新增list/menu小响应解析与专用视觉提示词；`server/competitor-sample.ts`按模式识别（menu校验目标竞店），只保存来源图片不写店铺；识别器工厂可注入测试。
@@ -266,9 +282,9 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 `lib/subject-evidence.ts` 定义主体规模证据与逐字正文/数字校验；`server/subject-evidence.ts` 从当前存储的选址/主体身份构造查询，复用 search-service 搜索/抓取，再由宿主注入模型提取候选。只返回候选不写规模；`subject-evidence-results.tsx` 核对后保存到 `subjects[].evidence`，只有同单位的入住户数/在校生/员工数允许明确采用规模，规划户数与年轻人口单独留为资料。主体管理分页20条、代表点真实骑行距离常驻，成员POI按需展开；黄金选址地址/成本分区折叠，高级POI表折叠分页；确认按钮常驻且重复点击不重写，保存提示消费宿主自动保存状态。
 
-`lib/competitor-sample.ts` 定义 strict 截图草稿（未知数值 null、月售原文/单位/下限、商品价原文、冲突）；`server/competitor-sample.ts` 接收同店 1–6 张截图（单张 8MB、合计24MB，sharp 解码及像素限制），复用 shared 视觉模型生成草稿，来源图存媒体库。`client/components/competitor-import.tsx` 对照图片编辑、显式新增/更新竞店及确认，识别本身不写店铺；采样的 observed/confirmed、平台/日期/token 随竞店存储，旧 v5 可选字段兼容。视觉模型常把数值写成字符串（`"2000"`/`"1000+"`），`parseCompetitorSample` 在 schema 校验前归一化：纯数字转 number、非纯数字置 null（原文留 orderText/priceText）。ai-chat 新增薄 API 委托 `competitor-sample`。
+`lib/competitor-sample.ts` 定义 strict 截图草稿与列表/菜单识别契约，视觉模型字符串数值在 schema 前归一化，原文保留。当前批量入口每批最多12张、逐图串行；旧同店识别模式仍兼容，限制见 handler。来源图存媒体库，识别本身不写店铺，核对提交才保存。
 
-`lib/forecast-evidence.ts` 筛同品类、范围内且订单口径可用的去重竞店，生成 P25/中位/P75 锚点、排除原因；`annual-forecast.ts` 叠加显式获客情景、季节/时段/价格假设、预算÷增量成本与产能上限，AI 只解释前五关证据，不改写销量；无可用样本不生成默认销量。`forecast-utils.ts#forecastEvidenceKey` 跟踪采样、主体、菜单、活动、经营输入变化，旧预测保留但标过期。`merchant-loading.tsx` 复用列表/详情骨架，`demand-subject-editor` 支持折叠/类型筛选/全选/批量调档，`delivery-map` 店铺常驻置顶标签与定位按钮。
+`lib/forecast-evidence.ts` 筛同品类、范围内且订单口径可用的去重竞店，提供经营参照及历史竞店预测锚点。新预测以容量公式为真源，AI解释证据、不改写销量。`forecast-utils.ts#forecastEvidenceKey` 跟踪资料变化，旧预测保留但标过期。`merchant-loading.tsx` 复用橙色加载环及状态文字；`demand-subject-editor` 支持折叠/筛选/全选/批量调档。
 
 ### 配送需求 model v2（顶层仍 strict v5）
 
@@ -540,6 +556,10 @@ corp-egress 服务                             @app/shared/egress.js
 - 配置/UI：设置页「网络出口」tab（开关 + 白名单增删改 + proxy + 连通性测试）；API `/api/settings/egress`(+`/test`)。
 - 端口：`config/network.json` 的 `corpSocks`(11080) / `corpHealth`(11081)。
 - **边界**：仅当 Mac 开机 + 公司网 + 隧道服务在线时生效（云服务器进内网只能借内网机器）；`workflows`/`tasks` 是独立子进程，不继承补丁（将来需内网时各自 `installEgress()`）。
+
+## 生产发布
+
+`scripts/deploy.sh` 要求干净 master，推送后通过服务器 pull（超时则 bundle）送达版本，启动 prod 并轮询状态。`scripts/prod.sh` 在 `.next-prod-staging` 隔离构建（10分钟超时），保留旧运行目录；启动校验 `/api/version` 的运行 revision，新版启动失败恢复上一构建。状态缺失、非零或 revision 不符均判失败，公网鉴权冒烟不能代替新版本证明。
 
 ## 登录鉴权
 

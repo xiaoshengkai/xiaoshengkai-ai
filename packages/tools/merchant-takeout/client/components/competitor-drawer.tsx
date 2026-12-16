@@ -23,7 +23,7 @@ export default function CompetitorDrawer({ title, onClose, children }: { title: 
   return createPortal(
     <dialog ref={ref} aria-labelledby="competitor-drawer-title" onCancel={e => { e.preventDefault(); closeRef.current(); }}
       onClick={e => { if (e.target === e.currentTarget) closeRef.current(); }}
-      className="fixed inset-0 m-0 ml-auto h-dvh max-h-dvh w-full max-w-full border-0 p-0 bg-transparent text-foreground backdrop:bg-black/50 sm:max-w-4xl">
+      className="merchant-ui fixed inset-0 m-0 ml-auto h-dvh max-h-dvh w-full max-w-full border-0 p-0 bg-transparent text-foreground backdrop:bg-black/50 sm:max-w-4xl">
       <div className="flex h-full flex-col border-l-2 border-border bg-card">
         <header className="flex items-center justify-between gap-3 border-b-2 border-border bg-yellow-soft px-4 py-3">
           <h3 id="competitor-drawer-title" className="text-base font-bold">{title}</h3>

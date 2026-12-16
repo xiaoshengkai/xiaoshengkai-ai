@@ -25,7 +25,7 @@ export default function ForecastEvidencePanel({ evidence }: { evidence: Evidence
     { title: '待补资料', description: '补齐后可减少测算不确定性', rows: missing, icon: AlertTriangle, color: 'text-orange', empty: '未列出待补资料，不代表资料已经完整' },
     { title: '情景假设', description: '这些条件尚未经过实际经营验证', rows: assumptions, icon: SlidersHorizontal, color: 'text-muted-foreground', empty: '暂无额外假设说明' },
   ];
-  return <details className="rounded-xl border border-border bg-card text-xs">
+  return <details className="brutal bg-card text-xs">
     <summary className="cursor-pointer px-4 py-3 font-bold text-foreground">
       测算依据与资料质量
       <span className="ml-2 inline-flex flex-wrap gap-2 font-normal text-[11px] text-muted-foreground">

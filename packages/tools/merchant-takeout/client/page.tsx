@@ -103,9 +103,9 @@ export default function MerchantTakeoutPage() {
   }, [api, selected, batchBusy, fetchStores]);
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="merchant-ui flex flex-col h-full">
       {/* 头部 */}
-      <div className="flex items-center justify-between px-4 py-3 border-b-2 border-border">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b-2 border-border">
         <div>
           <h2 className="text-lg font-bold text-foreground font-heading">外卖开店模拟器</h2>
           <p className="text-xs text-muted-foreground">从品类、选址到平台规则的 AI 外卖店数字沙盘</p>

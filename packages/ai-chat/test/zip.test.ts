@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { zipSync } from "../../ai-chat/src/lib/zip";
+import { zipSync } from "../src/lib/zip";
 
 test("zipSync: 生成合法 zip（本地头/EOCD），可被 unzip 读取", () => {
   const buf = zipSync([

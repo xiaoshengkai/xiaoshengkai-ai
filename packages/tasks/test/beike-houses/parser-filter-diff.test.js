@@ -4,9 +4,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseLi, parseListPage, parseDetailPage, elevatorText } from "./parser.js";
-import { applyFilters, isSuspiciousShrink, normalizeName, matchExact, verifyOwnership, isTrack2 } from "./filter.js";
-import { diffSnapshots, updateRegistry } from "./diff.js";
+import { parseLi, parseListPage, parseDetailPage, elevatorText } from "../../tasks/beike-houses/parser.js";
+import { applyFilters, isSuspiciousShrink, normalizeName, matchExact, verifyOwnership, isTrack2 } from "../../tasks/beike-houses/filter.js";
+import { diffSnapshots, updateRegistry } from "../../tasks/beike-houses/diff.js";
 // 旧快照过滤语义保留回归；现行25小区配置在 collection.test.js 验证。
 const config = {priceMax:99,minRooms:3,district:"越城区",room2:{group:"didang",pattern:"^御景华庭([一二三四五]期)?(北区|南区)?$"},groups:[
   {key:"didang",include:["金地·蘭悦","星尚·悦湖苑"],includePatterns:["^御景华庭([一二三四五]期)?(北区|南区)?$"]},

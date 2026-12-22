@@ -6,11 +6,13 @@
 import path from "node:path";
 import { createCapabilityHandler, loadActions } from "@app/shared/capability.js";
 import { handleList, handleRun, handleEdit } from "./lib/handlers.js";
+import { handleBeikeControl } from "./tasks/beike-houses/control/handler.js";
 
 const CUSTOM_HANDLERS = {
   list: handleList,
   run: handleRun,
   edit: handleEdit,
+  beikeControl: handleBeikeControl,
 };
 
 // ponytail: 本文件被 Next webpack 打包，沿用 process.cwd() = packages/ai-chat 约定

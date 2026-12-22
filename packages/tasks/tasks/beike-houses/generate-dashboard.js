@@ -268,6 +268,7 @@ td .title-link:hover{text-decoration:underline}
 .collection-drawer{position:fixed;inset:0 0 0 auto;width:min(960px,95vw);height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-left:3px solid var(--ink);padding:22px;background:var(--bg);color:var(--ink);overflow-y:auto}
 .collection-drawer::backdrop{background:rgba(0,0,0,.45)}.drawer-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.drawer-top h2{font:800 20px var(--font-title)}
 .drawer-close{border:2px solid var(--ink);background:var(--yellow);padding:8px 12px;font-weight:800;cursor:pointer}.collection-drawer .collection-panel{margin-right:6px}
+.control-box{border-top:2px solid var(--ink);padding:16px 18px;background:var(--muted)}.control-box p{font-size:12px;line-height:1.7;margin-bottom:10px}.control-box button{border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);background:var(--yellow);padding:9px 12px;font-weight:800;cursor:pointer}.control-box button:disabled{opacity:.55;cursor:wait;box-shadow:none}.control-box button:focus-visible{outline:3px solid #4D7CFE;outline-offset:3px}.control-result{margin-top:12px;font:12px var(--font-mono);overflow-wrap:anywhere}
 body:has(.collection-drawer[open]){overflow:hidden}
 @media(max-width:600px){.collection-drawer{width:100vw;padding:14px;border-left:0}.collection-toggle{margin-left:0}}
 .collection-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px;background:var(--yellow);border-bottom:3px solid var(--ink)}
@@ -311,6 +312,7 @@ body:has(.collection-drawer[open]){overflow:hidden}
      ${payload.verification ? `<div class="collection-alert" role="status"><span class="state-tag state-${payload.verification.ok ? "complete":"failed"}">手动验证${payload.verification.ok ? "成功":"失败"}</span><div class="alert-copy"><strong>${escapeHtmlText(payload.verification.name)}</strong><p>${escapeHtmlText(payload.verification.ok ? `HTTP ${payload.verification.httpStatus} · 页面解析 ${payload.verification.parsedCount} 套 · 符合条件 ${payload.verification.matchedCount} 套 · ${payload.verification.complete ? "完整":"部分数据"}` : `${payload.verification.code}：${payload.verification.error}`)}；本次实际请求 ${payload.verification.requests} 次。验证不会自动恢复定时采集。</p></div><time>${escapeHtmlText(formatTime(payload.verification.at))}</time></div>`:""}
      <div class="collection-overview"><div class="coverage-number">${completeCount}<small> / ${coverage.length} 小区</small></div><div class="coverage-copy"><p>${escapeHtmlText(payload.progress || "等待采集")}</p><div class="coverage-track" role="progressbar" aria-label="小区完整更新进度" aria-valuemin="0" aria-valuemax="${coverage.length || 1}" aria-valuenow="${completeCount}"><div class="coverage-fill" style="width:${coverage.length ? completeCount/coverage.length*100:0}%"></div></div></div></div>
      <p class="collection-note">未完成的小区保留历史数据及原始时间；仅对两次均完整的采集结果计算变化。</p>
+     <div class="control-box"><p>人工确认登录或安全验证已处理后，可恢复后续定时采集。此操作需登录，由 Mac 接收执行，不立即抓取房源。</p><button type="button" id="resume-collection">恢复定时采集</button><div class="control-result" id="control-result" role="status" aria-live="polite">打开抽屉后检查 Mac 接收状态。</div></div>
      <details class="coverage-details"><summary>查看 ${coverage.length} 个小区的更新明细</summary><div class="coverage-scroll"><table class="coverage-table"><thead><tr><th scope="col">小区</th><th scope="col">预算</th><th scope="col">状态</th><th scope="col">本次采集时间</th><th scope="col">沿用数据来源时间</th></tr></thead><tbody>${coverage.map(c=>`<tr><td>${escapeHtmlText(c.name)}</td><td>≤${c.priceMax}万</td><td><span class="state-tag state-${c.complete ? "complete" : ["failed","partial","retry"].includes(c.status) ? c.status : "pending"}">${escapeHtmlText(c.complete ? "完整更新" : statusLabels[c.status] || "待采集")}</span>${c.error ? `<span class="row-error">${escapeHtmlText(c.error)}</span>`:""}</td><td class="time-cell">${escapeHtmlText(formatTime(c.fetchedAt))}</td><td class="time-cell">${escapeHtmlText(formatTime(!c.complete ? c.previousFetchedAt : null))}</td></tr>`).join("")}</tbody></table></div></details>
    </section>
    </dialog>
@@ -328,10 +330,41 @@ body:has(.collection-drawer[open]){overflow:hidden}
    var payload = JSON.parse(document.getElementById("payload").textContent);
    var drawer = document.getElementById("collection-drawer");
    var openButton = document.getElementById("collection-open");
-   openButton.addEventListener("click", function(){ drawer.showModal(); });
+   openButton.addEventListener("click", function(){ drawer.showModal(); checkControl(); });
    document.getElementById("collection-close").addEventListener("click", function(){ drawer.close(); });
    drawer.addEventListener("click", function(event){ if(event.target === drawer){var rect=drawer.getBoundingClientRect();if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) drawer.close();} });
    drawer.addEventListener("close", function(){openButton.focus();});
+   var controlTimer=null;
+   var controlButton=document.getElementById("resume-collection");
+   var controlResult=document.getElementById("control-result");
+   var controlUrl="/ai/api/tasks/beike-control";
+   function showControl(data){
+     var command=data.command;
+     var labels={pending:"等待 Mac 接收（10分钟内有效）",running:"Mac 执行中；若长时间无回执，请人工检查，不自动重跑",succeeded:"Mac 已恢复：等待下一正常采集窗口，不立即抓取",failed:"恢复失败",expired:"指令已过期，未执行"};
+     controlResult.textContent=(command ? labels[command.status] || "未知指令状态" : "尚无恢复指令")+(command && command.error ? "："+command.error:"")+(data.lastMacSeenAt ? " · Mac 最近连接："+new Date(data.lastMacSeenAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"}):" · 尚未收到 Mac 连接");
+     controlButton.disabled=!!command && ["pending","running"].includes(command.status);
+   }
+   async function checkControl(){
+     if(!drawer.open)return;
+     try{
+       var response=await fetch(controlUrl,{cache:"no-store"});
+       if(response.status===401){controlResult.textContent="请先登录后再恢复采集。";controlButton.disabled=false;return;}
+       var data=await response.json();if(!response.ok || !data.ok)throw new Error(data.error || "状态读取失败");
+       showControl(data);
+     }catch(error){controlResult.textContent=error.message;}
+     finally{clearTimeout(controlTimer);if(drawer.open)controlTimer=setTimeout(checkControl,5000);}
+   }
+   drawer.addEventListener("close",function(){clearTimeout(controlTimer);});
+   controlButton.addEventListener("click",async function(){
+     if(!confirm("确认已人工处理登录或安全验证？仅恢复后续定时采集，不立即抓取。"))return;
+     controlButton.disabled=true;
+     try{
+       var response=await fetch(controlUrl,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"resume"})});
+       if(response.status===401){location.href="/ai/login";return;}
+       var data=await response.json();if(!response.ok || !data.ok)throw new Error(data.error || "提交失败");
+       showControl(data);checkControl();
+     }catch(error){controlResult.textContent=error.message;controlButton.disabled=false;}
+   });
 
   function renderGroups(containerId, groups) {
     var el = document.getElementById(containerId);

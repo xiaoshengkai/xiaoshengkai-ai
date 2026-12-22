@@ -58,7 +58,7 @@ export async function run({ now=new Date(), resume=false, publishOnly=false, ver
       writeJson("pause.json",null);
       pause=null;
     }
-    if((weekday===0||weekday===6) && !publishOnly && !verify) return {ok:true,skipped:"weekend"};
+    if((weekday===0||weekday===6) && !publishOnly && !verify && !resume) return {ok:true,skipped:"weekend"};
     let day=readJson(`progress/${date}.json`);
     if(!day) day={date,rulesKey:rulesKey(),results:{},windows:[],requests:0};
     if(day.rulesKey!==rulesKey()) throw new Error("当天规则已变化，拒绝自动重置已使用预算，请人工检查");

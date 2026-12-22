@@ -4,10 +4,10 @@ import { mkdirSync, writeFileSync, rmSync, mkdtempSync, readdirSync } from "node
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { processAttachments } from "../../ai-chat/src/lib/multimodal/pipeline";
-import { clearDescriptionCache } from "../../ai-chat/src/lib/multimodal/preprocess";
-import { IMAGE_MISSING_NOTE } from "../../ai-chat/src/lib/multimodal/attachment";
-import type { Message } from "../../ai-chat/src/lib/utils/types";
+import { processAttachments } from "../src/lib/multimodal/pipeline";
+import { clearDescriptionCache } from "../src/lib/multimodal/preprocess";
+import { IMAGE_MISSING_NOTE } from "../src/lib/multimodal/attachment";
+import type { Message } from "../src/lib/utils/types";
 
 const root = path.resolve(process.cwd(), "..", "..");
 const image = "test-multimodal.png";

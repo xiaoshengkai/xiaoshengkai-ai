@@ -7,10 +7,10 @@ description: 创建或修改定时任务。当用户说"创建定时任务""帮�
 
 ## 目录结构约定
 
-每个定时任务是一个独立目录，放在 `packages/tasks/<task-name>/` 下：
+每个定时任务是一个独立目录，放在 `packages/tasks/tasks/<task-name>/` 下：
 
 ```
-packages/tasks/<task-name>/
+packages/tasks/tasks/<task-name>/
 ├── task.json          # 任务元信息
 └── index.js           # 入口：export async function run()
 ```
@@ -31,7 +31,7 @@ packages/tasks/<task-name>/
 
 `task.json` 是身份证，建了基本不改。
 
-## 运行态配置（data/tasks/<name>.json）
+## 运行态配置（data/tasks/<name>/index.json）
 
 ```json
 {
@@ -55,7 +55,7 @@ packages/tasks/<task-name>/
 | lastStatus | 否 | 上次运行状态（scheduler 自动填写） |
 | lastError | 否 | 上次错误信息（scheduler 自动填写） |
 
-`data/tasks/<name>.json` 是运行态，全部字段可随时修改，状态由 scheduler 自动更新。
+`data/tasks/<name>/index.json` 是运行态，状态由 scheduler 自动更新。调度器优先使用 `crons` 数组，再读取单个 `cron`；切换为单个cron时清空旧crons，关闭任务设置 `enabled: false`、`cron: null`、`crons: []`。
 
 ## index.js 合约
 
@@ -69,7 +69,7 @@ export async function run() {
 
 // 子进程调用时自动执行（API 手动触发 / 直接 node 运行）
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  run();
+  run().catch(error => { console.error(error); process.exitCode = 1; });
 }
 ```
 
@@ -88,16 +88,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
 ## 创建步骤
 
-1. 在 `packages/tasks/` 下创建任务目录
+1. 在 `packages/tasks/tasks/` 下创建任务目录
 2. 创建 `task.json`（name，可选 html）
-3. 创建 `data/tasks/<name>.json`（description + cron + enabled，可选 until）
+3. 创建 `data/tasks/<name>/index.json`（description + cron + enabled，可选 until）
 4. 创建 `index.js` 实现 `export async function run()` + 自执行入口
 5. 如有 HTML 页面，创建原生 HTML 文件
-6. 告知用户重启 scheduler（`npm run tasks:start`）
+6. scheduler 自动检测运行配置变化并重新注册；新增任务确认现有调度进程已发现，不重复启动第二个scheduler。
 
 ## 日志
 
 任务执行日志自动写入 `logs/tasks/tasks-YYYY-MM-DD.log`，无需任务自己处理。
+
+## 能力边界与测试
+
+- `packages/tasks/lib/` 仅放通用编排；任务业务及专属HTTP处理器放 `tasks/<name>/`。同一职责有多个文件时建立如 `control/` 子目录，内部使用 `store.js`、`handler.js`、`worker.js`，不重复任务/职责前缀。`http.js`只挂载处理器。
+- 测试统一集中在包级 `packages/tasks/test/`，通用测试直接放该目录，任务测试放 `<name>/`，子职责可继续分目录。源码/扩展目录不混放测试，不创建空测试目录。
+- 文件名 `*.test.js`，使用 `node:test` 与 `node:assert/strict`；文件读写隔离临时目录，默认不访问真实网站、SSH、通知或运行数据。
+- `npm run test:tasks` 递归发现包内test测试，根 `npm run test`包含该门禁；贝壳子集用 `npm run test:beike-houses`。迁移测试必须同步导入路径、URL相对定位及执行入口，确认没有漏测。
+- Mac专属任务同时在入口和HTTP边界限制运行位置；公开展示页不等于有控制权限。独立LaunchAgent与服务器scheduler不能重复安排采集。
 
 ## 示例
 

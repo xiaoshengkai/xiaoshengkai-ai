@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeManifest, statusFromHealth, listServices } from "../../ai-chat/src/lib/services/manager.ts";
+import { normalizeManifest, statusFromHealth, listServices } from "../src/lib/services/manager";
 
 test("service health checks identify the internal caller", async (t) => {
   const urls: string[] = [];

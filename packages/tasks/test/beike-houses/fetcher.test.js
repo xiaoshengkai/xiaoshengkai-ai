@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { acquireRunLock } from "./run-lock.js";
+import { acquireRunLock } from "../../tasks/beike-houses/run-lock.js";
 
 test("HTTP classification never falls back; redirects counted, malformed pages not empty success", () => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"beike-fetch-"));
@@ -12,7 +12,7 @@ test("HTTP classification never falls back; redirects counted, malformed pages n
     fs.writeFileSync(path.join(dir,"cookies.json"),'{"version":2,"cookies":[]}');
     execFileSync(process.execPath,["--input-type=module","-e",`
       import assert from "node:assert/strict";
-      import {fetchCommunity} from ${JSON.stringify(new URL("./fetcher.js",import.meta.url).href)};
+      import {fetchCommunity} from ${JSON.stringify(new URL("../../tasks/beike-houses/fetcher.js",import.meta.url).href)};
       let requests=0, time=2000000000000;
       const c={id:"123",priceMax:105,minRooms:3};
       const run=(fetchImpl,budget=10)=>fetchCommunity(c,budget,()=>requests++,{fetchImpl,sleep:async ms=>{time+=ms},now:()=>time});
@@ -58,7 +58,7 @@ test("entry persists pause across days and can finalize/publish without website 
       import assert from "node:assert/strict";
       import fs from "node:fs";
       import path from "node:path";
-      import { run } from ${JSON.stringify(new URL("./index.js",import.meta.url).href)};
+      import { run } from ${JSON.stringify(new URL("../../tasks/beike-houses/index.js",import.meta.url).href)};
       let calls=0;
       globalThis.fetch=async()=>{ calls++; return new Response("",{status:403}); };
       const first=await run({now:new Date("2026-12-22T10:00:00+08:00")});

@@ -8,7 +8,7 @@ import {
   WEB_TOOLS,
   MODE_INFO,
   buildToolsSection,
-} from "../../ai-chat/src/lib/modes";
+} from "../src/lib/modes";
 
 const ALL = {
   readFile: {},

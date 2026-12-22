@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-22 — 任务能力边界和测试目录统一
+
+- 贝壳恢复控制代码集中`tasks/beike-houses/control/`（store/handler/worker/cli/install），业务处理器移出公共lib；相关测试集中`packages/tasks/test/beike-houses/control/`。
+- tasks测试全部归入包级test，扩展目录不混测试，旧test.js重命名；递归发现测试并新增test:tasks接入根test门禁，保留贝壳子集命令。
+- ai-chat的tests统一为test，shared/test中6个ai-chat专属TS测试归回所属包，调整导入与test:mm入口；更新任务Skill中的目录、配置、crons优先级、能力边界和测试约定。
+
+## 2026-12-22 — 页面恢复定时采集指令
+
+- 采集详情抽屉新增需登录的“恢复定时采集”按钮及等待Mac/执行中/成功/失败/过期状态，不立即抓取。受保护API校验同源与固定操作，指令10分钟有效、重复点击去重与2分钟冷却。
+- Mac每分钟经SSH接收固定resume指令，持久化执行意图/回执，断网只补回执，执行结果未知不自动重跑；不开放端口、不上传Cookie。新增安装脚本，须服务器上线后再安装接收器。
+
 ## 2026-12-22 — 修复安全验证页面误判
 
 - 实测金地·蘭悦响应HTTP200、正常列表标题和房源容器；两处captcha仅存在script内，被全文正则误判为安全验证。登录模块名也有同类误判风险。

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 test("pause polling notifies once across worker restarts; failure stays retryable; no learning alarms", async () => {
-  const source=fs.readFileSync(new URL("background.js",import.meta.url),"utf8");
+  const source=fs.readFileSync(new URL("../../tasks/daily-reminder-am/extension/background.js",import.meta.url),"utf8");
   const stored={}, notifications=[], alarms=[], tabs=[];
   let fail=false;
   const chrome={

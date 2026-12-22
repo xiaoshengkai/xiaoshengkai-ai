@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseNoteIframeSrc } from "../../ai-chat/src/lib/utils/note-src";
+import { parseNoteIframeSrc } from "../src/lib/utils/note-src";
 
 test("parseNoteIframeSrc: 相对 / basePath / 绝对 / 带端口 / 尾斜杠 / query", () => {
   assert.equal(parseNoteIframeSrc("/note/abc123"), "abc123");

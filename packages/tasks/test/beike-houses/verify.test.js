@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {verifyCommunity} from "./verify.js";
+import {verifyCommunity} from "../../tasks/beike-houses/verify.js";
 
 test("manual verification requires risk confirmation, honors retry-after and daily budget",async()=>{
   const day={requests:0,results:{},paused:{code:"CAPTCHA",reason:"verification"}};

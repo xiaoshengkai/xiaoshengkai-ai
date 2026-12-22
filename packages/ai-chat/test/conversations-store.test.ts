@@ -8,7 +8,7 @@ import path from "node:path";
 process.env.CONVERSATIONS_DIR = mkdtempSync(path.join(tmpdir(), "conv-store-"));
 
 const { writeConversation, renameConversation, readConversation } = await import(
-  "../../ai-chat/src/app/api/conversations/_lib/store"
+  "../src/app/api/conversations/_lib/store"
 );
 
 test.after(() => {

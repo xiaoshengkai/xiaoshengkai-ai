@@ -7,6 +7,10 @@
 
 ## 包拓扑
 
+### 测试归属
+
+测试统一使用包级`test/`（非`tests/`）。`tasks/test/<任务名>/`集中任务测试，控制子职责放`beike-houses/control/`测试子目录；`tasks/lib/`仅通用实现。`tasks/test/run.js`递归发现`.test.js`，`npm run test:tasks`纳入根`npm run test`门禁，`test:beike-houses`跑子集。ai-chat的7个TS测试归入`packages/ai-chat/test/`，`test:mm`通过tsx执行；原shared/test中的ai-chat专属测试已迁回。shared内历史工作流测试本轮未迁移。测试默认使用临时数据与模拟外部边界，不调用生产SSH/网站/通知。
+
 ```
 npm workspaces（根 package.json，packages/*）
 
@@ -450,6 +454,8 @@ logs/
 > **日志页**：侧栏「日志」→ `(main)/logs`。`/api/logs` 三种形态：`?list=1` 列分组文件、`?group&file&tail=N` 取尾部行（≤2000）、`?group&file&download=1` 附件流式下载；分组 app/tasks/services/workflows/backup，路径白名单防穿越。原 right-panel 的临时「运行日志」块已移除（集中到日志页）。
 
 ## 贝壳房源跟踪（beike-houses 任务）
+
+恢复按钮位于采集抽屉：受Next全局登录保护的`GET/POST /api/tasks/beike-control`由`tasks/beike-houses/control/handler.js`处理，`store.js`提供单槽指令存储（data/beike-control/command.json、独占锁、原子写）。POST同源校验，仅接受resume，10分钟过期、2分钟冷却、pending/running不重复投递。Mac `control/worker.js`经已有SSH调用服务器`control/cli.js claim/ack`，校验白名单/ID/期限后调用run(resume)，持久化执行意图与回执防重复；running不自动接管，崩溃状态未知需人工检查。`control/install.sh`安装每分钟LaunchAgent，不开放Mac端口、不传Cookie。恢复后独立发布页面，不进行采集；公开页未登录仅可看静态内容，控制API仍401。
 
 浏览器提醒复用 `tasks/daily-reminder-am/extension/`（“开盛任务提醒”1.2）：MV3 alarms每5分钟fetch服务器公开dashboard的内嵌JSON `pause`，不访问贝壳；notification成功后storage.local保存事件at+code去重，点击打开页面。popup显示检查时间/暂停/通知失败。Chrome关闭时不工作，启动后检查最新已发布事件；上传失败时依赖Mac原生通知。金融学习/复盘扩展时钟已移除，daily-reminder-am运行配置禁用。扩展需手动加载/更新，修改仓库不等于浏览器已生效。
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cookieHeader } from "./cookies.js";
+import { cookieHeader } from "../../tasks/beike-houses/cookies.js";
 
 const cookie = (over={}) => ({name:"example",value:"fake=value",domain:".ke.com",path:"/",expires:-1,session:true,secure:true,...over});
 test("cookie selection respects domain/path boundaries, expiry, and duplicate names",()=>{

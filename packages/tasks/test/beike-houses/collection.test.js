@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { config } from "./config.js";
-import { windowKey, collectWindow, summarizeDay, rulesKey } from "./collection.js";
-import { applyFilters } from "./filter.js";
+import { config } from "../../tasks/beike-houses/config.js";
+import { windowKey, collectWindow, summarizeDay, rulesKey } from "../../tasks/beike-houses/collection.js";
+import { applyFilters } from "../../tasks/beike-houses/filter.js";
 
 const at = (s) => new Date(`${s}+08:00`);
 const house = (id, totalPrice = 70) => ({ id, totalPrice, rooms: 3, unitPrice: 7000 });

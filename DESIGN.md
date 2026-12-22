@@ -547,6 +547,10 @@ MiniMax 返回的图片链接包含三个绑定校验的参数：
 
 **发布成功标准**：隔离构建且限时，失败保留旧服务；新版启动失败恢复上一构建。发布状态缺失、退出非零或运行 revision 不符都失败，旧版本冒烟成功不能替代新版本验证。具体构建目录及版本接口见 `ARCHITECTURE.md`。
 
+**小内存机预构建兜底**：服务器构建中断时可在同一提交的本地干净工作区执行 `BUILD_DIR=.next-prod-staging npm run build`，将产物同步到服务器同名目录，写入该提交完整 SHA 到目录内 `REVISION`，再于服务器仓库根执行 `PREBUILT_RELEASE=1 PROXY_BIND=0.0.0.0 bash scripts/prod.sh`。此入口只跳过 build，仍执行备份、test/typecheck、产物 revision 校验、切换和启动自检；完成后运行 `npm run deploy:smoke` 并核对公网 `/ai/api/version`。预构建目录名必须一致（Next 产物包含构建目录引用），原生运行依赖仍使用服务器安装版本；同步前保留未完成产物，确认没有发布进程后才清理遗留发布锁。2026-12-22 已按此路径恢复发布；内核日志记录构建期间 soft lockup，随后服务器重启，尚不能认定为 OOM。
+
+**SearXNG 内部请求约定**：仅回环监听，搜索适配器与服务面板 `/healthz` 检查固定发送 `X-Real-IP: 127.0.0.1`，不转发用户 IP。SearXNG 自带代理中间件即使 `server.limiter: false` 仍检查该头，缺头日志本身不表示搜索失败；HTTP 成功和有效结果数量需分别核验。
+
 **机器相关配置全在 `.env`（gitignored）**：`DEPLOY_TARGET=root@<ip>`（换服务器改这一行）、`DEPLOY_PATH`、可选 `PUBLIC_PORT/PUBLIC_BASE`；`network.json` 只留架构性端口/hosts.local，per-server 差异零 git diff。
 
 ```bash

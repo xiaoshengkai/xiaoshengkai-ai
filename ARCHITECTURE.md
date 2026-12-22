@@ -169,6 +169,8 @@ ai-chat 对 workflows/tasks 只保留 1 个 catch-all 挂载点（`app/api/{work
 
 **关键约定**：被 Next webpack 打包的代码（各包 http.js / handlers.js）用 `process.cwd()`（= packages/ai-chat）定位磁盘文件，不用 import.meta.url；纯 node 代码（cli / engine / 模板）用 import.meta.url。
 
+共享 LLM 配置读取器 `packages/shared/llm/config.js` 同时服务上述两种环境：`LLM_SETTINGS_DIR` 优先；cwd 名为 `ai-chat` 时上两级定位 `data/settings`（与设置写入器一致），其他纯 Node 调用使用模块相对路径。设置页 `/api/settings/balance` 读取同一配置源并调用 `balance.js`；模型圆点表示 Provider 级余额/聊天探测结果，不是每个候选模型的独立能力验证。
+
 ## 知识库架构
 
 ### 多库多表

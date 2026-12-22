@@ -107,7 +107,7 @@ xiaoshengkai-ai/
     │   ├── search/              # 联网搜索服务（本地 SearXNG + Firecrawl Cloud 正文抓取）
     │   └── corp-egress/         # 内网出口隧道（Mac 侧常驻：本机 SOCKS5 + ssh -R 反投给服务器，见「内网出口」）
     ├── tasks/                   # 定时任务（@app/tasks，详见「定时任务系统」+「贝壳房源跟踪」）
-    │   └── tasks/beike-houses/  # 贝壳房源跟踪（config/fetcher/parser/filter/diff/store/generate-dashboard，全在包内自包含）
+    │   └── tasks/beike-houses/  # 贝壳房源跟踪（config/collection/fetcher/parser/filter/diff/store/run-lock/generate-dashboard；25小区分时队列）
     │   └── tasks/model-watch/   # 模型观察站（fetcher.js 拉原生 /models + OpenRouter 全球清单 → market.json；每日读 selection/providers 与 snapshot diff，产出 report + dashboard.html；不自动切换/上线）
     └── workflows/               # 工作流引擎（@app/workflows，详见「工作流系统」）
         ├── package.json
@@ -451,14 +451,13 @@ logs/
 
 ## 贝壳房源跟踪（beike-houses 任务）
 
-`packages/tasks/tasks/beike-houses/`：绍兴越城 东湖/皋埠/迪荡/两湖 二手房筛选跟踪（≤99万；三室+全域白名单 + 二室+仅御景华庭一~五期），对比上一快照生成变化模块 + 地区→小区二级分组表格，原生 HTML 仪表盘（task.json 的 `html` 字段，公开页面路由 `/ai/tasks/beike-houses` 免登录）。
+`packages/tasks/tasks/beike-houses/`：25个用户指定小区ID定向观察，取消板块扫描。默认≤99万；悦隽府/中天观樾诚品/宝龙世家(越城区)≤75万，星尚·悦湖苑≤105万；一般三室+，御景华庭三期及四/五期南北区允许二室。五个重点（金地·蘭悦、星尚·悦湖苑、凤鸣湾、天樾东府、樾芯城）优先，其他按配置顺序。公开仪表盘 `/ai/tasks/beike-houses`。
 
-- **运行拓扑**（云服务器 IP 被贝壳 CAPTCHA 盯得紧，约 30 请求即触发；住宅网络 Mac 100 请求稳定）：**任务只在 Mac 跑**——由 **LaunchAgent `com.xiaoshengkai.beike-houses`**（`install-cron.sh` 装/卸，仿 sync.sh backup 惯例）每日 **9:30 主跑 + 20:30 补跑**直调 `node --env-file=.env index.js`（launchd 开机自启 + 睡眠唤醒补跑；日志 `logs/tasks/beike-houses-cron.log`；**Mac 无常驻 scheduler**，勿配 data/tasks cron 防双跑；**只准 gui 域单注册**——root 跑 install-cron.sh 会装进 system 域双跑，脚本已防呆；index.js 另有 `.run.lock` 运行锁兜底并发），跑完 `pushDashboardToServer()` 把 dashboard.html `scp` 到服务器（`DEPLOY_TARGET`/`DEPLOY_PATH` env）；服务器侧任务已暂停（handleRun 403 带描述自解释）、仅只读展示。dashboard.html gitignored（Mac 推送产物，勿提交防脏工作树卡部署）。
-- **数据链路**：`run()` → fetcher（登录 Cookie + 自适应拆分查询；二室+ 轨道查询粗筛含 l2，拆分树户型维随 roomCodes）→ parser（双模板列表页解析）→ filter（**双轨道**：≥3室+各组规则 或 ≥2室+迪荡·御景华庭一~五期，≤99万，快照存并集）→ **归属校验**（详情页权威归属 区+真实小区，registry.verified 缓存摊销且中途落盘——治贝壳 c 页同名小区混挂）→ 守卫（<50% 中止）→ store（`data/beike-houses/snapshots/YYYY-MM-DD.json` + `registry.json` 累计索引，留 90 天）→ diff（新上架/降价/涨价/下架 + 重新上架识别）→ generate-dashboard（双区块：三室+ 全域 / 二室+ 御景华庭一~五期，顶部「每日结论」人话栏）→ scp 推送
+- **调度与运行限制**：Mac LaunchAgent `com.xiaoshengkai.beike-houses`，工作日北京时间10:00–19:30每半小时触发、20:00汇总。`collection.js`窗口校验容许延迟五分钟，错过不追赶；每窗口最多2小区，每小区每天最多2次尝试（仅网络/5xx重试），单日最多60次实际HTTP请求、请求间隔至少30秒。`run-lock.js`独占创建PID锁，活进程不按时间接管，finally只释放自己的锁。HTTP handler及任务入口在非Mac拒绝执行。安装脚本要求本机UTC+8、普通用户gui域，日志走统一tasks日文件。
+- **持久化链路**：`progress/YYYY-MM-DD.json`记录窗口占用、结果及实际请求预算（每次请求前写入）；`pause.json`跨日保留暂停原因；`store.js`原子写进度/快照/registry/status。每窗口发布进度快照、20点标记final，`snapshots/YYYY-MM-DD.json`与`current.json`包含rulesKey/逐小区完整性/实际采集时间。上传失败只需`--publish-only`，不重抓；次工作日会补做上一未final快照汇总，不请求历史日期。registry仅记录当天真实观察，未更新范围不标下架。快照保留90天。
 - **双通道 + 自动降级**（fetcher）：主通道 node fetch（请求头拟浏览器化）；**任何失败**（fetch failed/CAPTCHA/5xx）→ 降级浏览器通道（browser-ipc.js 走 browser-harness 守护进程 IPC，socket 缺失自动拉起守护进程）并整体切通道；失败日志带 undici err.cause 链
-- **断档防护**：整轮失败 30 分钟后自动重试 1 次；`data/beike-houses/status.json` 记录上次成功/失败/原因；**失败也生成页面**（保留旧数据 + 红色失败横幅）并推送；变化区块标注对比基线日：node fetch 被贝壳风控拒绝时自动切换 `browser-ipc.js`——直说 browser-harness 守护进程 IPC 协议（AF_UNIX + JSON 行 + CDP 直通，复用其既有 Chrome 连接；直连 Chrome 浏览器级 WS 会被「允许远程调试」弹窗挂起勿用）；就绪等 readyState≥interactive；浏览器模式间隔 1.2-2.5s
-- **贝壳反爬四坑与对策**：① pgN 分页 CAPTCHA 系统拦截 → 户型×价格×面积×楼层筛选码逐维拆分压到单页（完备分割不漏数据）；② c<id> 小区查询 0 结果回退附近推荐 → 按 resblockId 过滤；③ 筛选页「共找到 N 套」为垃圾值 → 拆分触发只认「满页 30 条」；④ **c 页聚合同名/附近房源且 resblock_id 同为被查小区** → 详情页 `<title>` 权威归属校验（区县 + 精确小区名/名称模式集合，御景华庭一~五期模式全收）
-- **会话**：Cookie 从浏览器导出存 `data/beike-houses/cookies.json`（gitignored，仅 Mac），响应 Set-Cookie 自动合并续期；登录墙/CAPTCHA → 报错不落盘（防误报下架）；续期一键脚本 `export-cookies.js`（browser-harness CDP）
+- **错误与完整性**：单一Node HTTP通道，无浏览器兜底、无递归拆分、无详情批量请求。CAPTCHA/安全验证/403/429/登录失效/无Cookie立即暂停全局、发一次本机通知；429保留Retry-After，人工`--resume`也不能早于该时间。`--resume`只解除暂停、不立即抓取。未知页面不得当零房源；满页、混入推荐、显示总数大于解析结果时标partial，旧房源和真实日期保留。范围规则变化重建基线；只有两日相同规则且均完整的小区才比较，消失仅称“未检出”，不称成交。
+- **展示和会话**：逐小区显示预算、完整性、本次/沿用数据时间；逐房源显示观察时间，重点优先、区内按价升序。周末不采，周一比较最近工作日并显示日期。Cookie仅Mac本地，`export-cookies.js`只经browser-harness导出已登录会话，无网站自检请求、不自动解除暂停；新增详情不自动核验，页面明确列表归属限制，不能承诺定向列表排除所有混挂。
 - **原方案** beike-ai-platform CLI 已弃用（平台凭证签发故障，Issues #2~#15）
 
 ## MCP 系统

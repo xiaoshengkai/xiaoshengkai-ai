@@ -7,9 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { elevatorText } from "./parser.js";
+import { config } from "./config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DASHBOARD_FILE = path.join(__dirname, "dashboard.html");
+const DASHBOARD_FILE = process.env.BEIKE_DASHBOARD_FILE || path.join(__dirname, "dashboard.html");
 
 const GROUP_THEME = {
   donghu: { color: "#4D7CFE", soft: "#D6E4FF" },
@@ -22,7 +23,7 @@ const CHANGE_THEME = {
   added: { color: "#16A34A", label: "新上架", emoji: "🆕" },
   priceDown: { color: "#4D7CFE", label: "降价", emoji: "📉" },
   priceUp: { color: "#FF5C8A", label: "涨价", emoji: "📈" },
-  removed: { color: "#6B7280", label: "下架/离场", emoji: "🚪" },
+  removed: { color: "#6B7280", label: "本次未检出（非成交确认）", emoji: "🚪" },
 };
 
 function jsonForScript(data) {
@@ -41,7 +42,7 @@ function fmt(n) {
   return n == null ? "—" : Number(n).toLocaleString("zh-CN");
 }
 
-function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineDate, status }) {
+function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineDate, status, coverage = {}, progress = "" }) {
   // 街道 → 小区 二级分组（给定房源子集）
   const buildGroups = (list) => {
     const out = [];
@@ -68,11 +69,12 @@ function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineD
           days: h.firstSeen ? Math.max(0, daysBetween(h.firstSeen, date)) : null,
           priceChanges: h.priceChanges || 0,
           reappeared: Boolean(h.reappeared),
+          observedAt: h.observedAt || null,
         });
       }
       const communities = [...byCommunity.entries()]
         .map(([name, houses]) => ({ name, houses: houses.sort((a, b) => a.totalPrice - b.totalPrice) }))
-        .sort((a, b) => a.houses[0]?.totalPrice - b.houses[0]?.totalPrice);
+        .sort((a, b) => config.communities.findIndex(c=>c.name===a.name)-config.communities.findIndex(c=>c.name===b.name));
       if (communities.length) out.push({ key, label, communities, count: gh.length });
     }
     return out;
@@ -85,6 +87,8 @@ function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineD
   return {
     date,
     fetchedAt,
+    coverage,
+    progress,
     baselineDate: baselineDate || null,
     status: status || { ok: true, at: null, error: null },
     summary: buildSummary(houses, changes),
@@ -112,7 +116,7 @@ function buildSummary(houses, changes) {
   if (!houses.length) return "当前筛选条件下暂无在售房源";
   const cheapest = [...houses].sort((a, b) => a.totalPrice - b.totalPrice)[0];
   const low = `最低 ${cheapest.community} ${cheapest.totalPrice}万`;
-  if (!changes) return `开始跟踪：在跟 ${n} 套 · ${low}`;
+  if (!changes) return `在跟 ${n} 套 · 暂无可比较的完整基线 · ${low}`;
   const { added, priceDown, priceUp, removed } = changes;
   if (!added.length && !priceDown.length && !priceUp.length && !removed.length) {
     return `今日无变化 · 在跟 ${n} 套 · ${low}`;
@@ -121,7 +125,7 @@ function buildSummary(houses, changes) {
   if (added.length) parts.push(`新增 ${added.length}`);
   if (priceDown.length) parts.push(`降价 ${priceDown.length}`);
   if (priceUp.length) parts.push(`涨价 ${priceUp.length}`);
-  if (removed.length) parts.push(`下架 ${removed.length}`);
+  if (removed.length) parts.push(`未检出 ${removed.length}`);
   return `今日${parts.join(" · ")} · 在跟 ${n} 套 · ${low}`;
 }
 
@@ -175,7 +179,7 @@ function buildHtml(payload) {
     .join("");
   const summary = `<div class="summary"><span class="s-label">每日结论</span><span class="s-text">${escapeHtmlText(payload.summary)}</span></div>`;
   const banner = payload.status && payload.status.ok === false
-    ? `<div class="banner-fail"><b>⚠ 上次更新失败</b>（${escapeHtmlText(payload.status.at || "")}）<span>${escapeHtmlText(payload.status.error || "")}</span><span class="banner-tip">本页保留最近一次成功数据（${escapeHtmlText(payload.date)}）</span></div>`
+    ? `<div class="banner-fail"><b>⚠ 自动采集已暂停</b>（${escapeHtmlText(payload.status.at || "")}）<span>${escapeHtmlText(payload.status.error || "")}</span><span class="banner-tip">未完成小区保留旧数据，具体日期见下表</span></div>`
     : "";
   const changesTitle = payload.baselineDate
     ? `今日变化（对比 ${escapeHtmlText(payload.baselineDate)}）`
@@ -264,16 +268,18 @@ td .title-link:hover{text-decoration:underline}
   </div>
   ${summary}
 </div></div>
-<div class="container">
-  ${banner}
+  <div class="container">
+    ${banner}
+    <p>${escapeHtmlText(payload.progress)}</p>
+    <details open><summary>逐小区覆盖状态与采集时间（北京时间）</summary><div style="overflow:auto"><table><thead><tr><th>小区</th><th>预算</th><th>状态</th><th>本次采集时间</th><th>沿用数据来源时间</th></tr></thead><tbody>${Object.values(payload.coverage).map(c=>`<tr><td>${escapeHtmlText(c.name)}</td><td>≤${c.priceMax}万</td><td>${escapeHtmlText(c.complete ? "完整" : ({partial:"部分数据",pending:"待采集",retry:"待重试",running:"上次执行中断",failed:"失败"}[c.status] || c.status))}${c.error ? `：${escapeHtmlText(c.error)}`:""}</td><td>${escapeHtmlText(c.fetchedAt ? new Date(c.fetchedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"—")}</td><td>${escapeHtmlText(!c.complete && c.previousFetchedAt ? new Date(c.previousFetchedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"—")}</td></tr>`).join("")}</tbody></table></div></details>
   <div class="sect-title">${changesTitle}</div>
   <div class="chg-grid">${render(payload.changes)}</div>
-  <div class="sect-title">在售房源（99万内 · 三室+）</div>
+   <div class="sect-title">房源观察（默认≤99万 · 指定小区≤75/105万 · 三室+）</div>
   <div id="groups"></div>
-  <div class="sect-title">在售房源（99万内 · 二室+ · 御景华庭一~五期）</div>
+   <div class="sect-title">房源观察（≤99万 · 二室+ · 御景华庭三至五期指定南北区）</div>
   <div id="groups2"></div>
 </div>
-<div class="footer">数据来源 sx.ke.com（贝壳）· 每日 9:30 更新 · 电梯按总层数≥7 推断 · 单位：总价 万 / 单价 元/㎡<br>更新时间 ${payload.fetchedAt} · 本页数据为抓取时点快照，房源状态以贝壳为准</div>
+<div class="footer">数据来源 sx.ke.com（贝壳）· 工作日10:00–19:30分时采集，20:00汇总；周末保留，周一对比最近工作日 · 电梯按总层数≥7推断<br>页面生成 ${payload.fetchedAt} · 未更新数据不代表今日观察；列表归属未经新增详情核验，房源状态以贝壳为准；只对两日均完整的小区计算变化</div>
 <script id="payload" type="application/json">${jsonForScript(payload)}</script>
 <script>
 (function(){
@@ -331,7 +337,8 @@ td .title-link:hover{text-decoration:underline}
       ["朝向", "orientation", null],
       ["标签", "tags", null],
       ["关注", "follows", "num"],
-      ["发布", "publishText", null],
+       ["发布", "publishText", null],
+       ["采集时间", "observedAt", null],
       ["跟踪", "days", "num"],
       ["", "link", null]
     ];
@@ -387,7 +394,9 @@ td .title-link:hover{text-decoration:underline}
             td.innerHTML = '<span class="total">' + h.totalPrice + '</span>';
           } else if (key === "unitPrice") {
             td.textContent = fmtNum(h.unitPrice);
-          } else if (key === "floor") {
+           } else if (key === "observedAt") {
+             td.textContent = h.observedAt ? new Date(h.observedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "历史数据（时间未记录）";
+           } else if (key === "floor") {
             td.textContent = (h.floorLevel || "—") + (h.totalFloors ? " 共" + h.totalFloors + "层" : "");
           } else if (key === "tags") {
             td.innerHTML = (h.tags || []).map(function(t){ return '<span class="tagchip">' + esc(t) + "</span>"; }).join("") || "—";

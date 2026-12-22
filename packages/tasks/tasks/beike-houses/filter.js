@@ -46,6 +46,14 @@ export function isTrack2(house, config) {
  * @returns {object[]} 过滤后房源（附带 track2 标记）
  */
 export function applyFilters(houses, config) {
+  if(config.communities) {
+    return houses.filter(h=>{
+      const community=config.communities.find(c=>c.id===(h.communityId || h.resblockId));
+      if(!community || h.totalPrice<=0 || h.totalPrice>community.priceMax || h.rooms<community.minRooms) return false;
+      h.track2=community.minRooms===2;
+      return true;
+    });
+  }
   const groupMap = new Map(config.groups.map((g) => [g.key, g]));
   return houses.filter((h) => {
     if (h.totalPrice <= 0 || h.totalPrice > config.priceMax) return false;

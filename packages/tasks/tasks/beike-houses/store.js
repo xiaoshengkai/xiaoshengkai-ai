@@ -10,15 +10,26 @@ const SNAP_DIR = path.join(DATA_DIR, "snapshots");
 const REGISTRY_FILE = path.join(DATA_DIR, "registry.json");
 
 export function todayKey(d = new Date()) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return new Intl.DateTimeFormat("en-CA", { timeZone:"Asia/Shanghai", year:"numeric",month:"2-digit",day:"2-digit" }).format(d);
+}
+
+export function readJson(file, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR,file),"utf8")); }
+  catch (error) { if(error.code === "ENOENT") return fallback; throw error; }
+}
+export function writeJson(file, value) {
+  const destination=path.join(DATA_DIR,file);
+  fs.mkdirSync(path.dirname(destination),{recursive:true});
+  const temp=`${destination}.${process.pid}.tmp`;
+  fs.writeFileSync(temp,JSON.stringify(value,null,2));
+  fs.renameSync(temp,destination);
 }
 
 export function saveSnapshot(date, houses, meta = {}) {
   fs.mkdirSync(SNAP_DIR, { recursive: true });
   const payload = { date, fetchedAt: new Date().toISOString(), houses, meta };
-  fs.writeFileSync(path.join(SNAP_DIR, `${date}.json`), JSON.stringify(payload, null, 2), "utf-8");
-  fs.writeFileSync(path.join(DATA_DIR, "current.json"), JSON.stringify(payload, null, 2), "utf-8");
+  writeJson(`snapshots/${date}.json`,payload);
+  writeJson("current.json",payload);
 }
 
 /** 早于 date 的最近一份快照（跳过中断日，避免误报下架） */
@@ -56,7 +67,7 @@ export function loadRegistry() {
 
 export function saveRegistry(registry) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(REGISTRY_FILE, JSON.stringify(registry, null, 2), "utf-8");
+  writeJson("registry.json",registry);
 }
 
 export function pruneSnapshots() {
@@ -86,6 +97,6 @@ export function readStatus() {
 export function writeStatus(patch) {
   const next = { ...readStatus(), ...patch, updatedAt: new Date().toISOString() };
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(STATUS_FILE, JSON.stringify(next, null, 2), "utf-8");
+  writeJson("status.json",next);
   return next;
 }

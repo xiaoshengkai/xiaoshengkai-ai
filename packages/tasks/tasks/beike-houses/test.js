@@ -7,7 +7,12 @@ import assert from "node:assert/strict";
 import { parseLi, parseListPage, parseDetailPage, elevatorText } from "./parser.js";
 import { applyFilters, isSuspiciousShrink, normalizeName, matchExact, verifyOwnership, isTrack2 } from "./filter.js";
 import { diffSnapshots, updateRegistry } from "./diff.js";
-import { config } from "./config.js";
+// 旧快照过滤语义保留回归；现行25小区配置在 collection.test.js 验证。
+const config = {priceMax:99,minRooms:3,district:"越城区",room2:{group:"didang",pattern:"^御景华庭([一二三四五]期)?(北区|南区)?$"},groups:[
+  {key:"didang",include:["金地·蘭悦","星尚·悦湖苑"],includePatterns:["^御景华庭([一二三四五]期)?(北区|南区)?$"]},
+  {key:"lianghu",include:["宝龙世家(越城区)","宝龙世家","悦隽府","卧龙银湖湾"]},
+  {key:"gaobu",exclude:["名爵府","陶然名苑","江南景园"]},
+]};
 
 // 真实列表页 li 片段（sx.ke.com 新模板，2026-11-05 抓取）
 const FIXTURE_LI = `<li class="clear">

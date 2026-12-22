@@ -4,18 +4,17 @@
 # 用法：bash packages/tasks/tasks/beike-houses/install-cron.sh [install|uninstall]
 #
 # 为什么不用 scheduler.js：Mac 上没有常驻 scheduler（任务跑在服务器），beike-houses
-# 只能 Mac 跑（云 IP 被贝壳 CAPTCHA 限制 ~30 请求）；LaunchAgent 直接调 index.js。
-# launchd 优势：开机登录自启 + 睡眠错过的日历点唤醒后自动补跑。
+# 只能 Mac 跑；LaunchAgent 调用同一个分时入口。程序检查窗口，错过不集中补跑。
 set -euo pipefail
 
 LABEL="com.xiaoshengkai.beike-houses"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 NODE_BIN="$(command -v node || echo /usr/local/bin/node)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOG="$ROOT/logs/tasks/beike-houses-cron.log"
 ACTION="${1:-install}"
 
 if [ "$(uname -s)" != "Darwin" ]; then echo "仅 macOS（本任务只在 Mac 侧运行）"; exit 1; fi
+if [ "$(date +%z)" != "+0800" ]; then echo "请先将 macOS 时区设置为 Asia/Shanghai（UTC+8），避免调度时间偏移"; exit 1; fi
 # root 防呆：root 的 launchctl load 会把用户 agent 装进 system 域 → 与 gui 域双注册双跑
 if [ "$(id -u)" = "0" ]; then
   echo "✗ 请以普通用户（zcy）运行本脚本；root 会把 LaunchAgent 装进 system 域导致双跑"
@@ -40,23 +39,25 @@ install_agent() {
   <array>
     <string>/bin/bash</string>
     <string>-c</string>
-    <string>cd $ROOT && "$NODE_BIN" --env-file=.env packages/tasks/tasks/beike-houses/index.js</string>
+    <string>cd "$ROOT" &amp;&amp; LOG_GROUP=tasks "$NODE_BIN" scripts/log-wrap.js beike-houses -- "$NODE_BIN" --env-file=.env packages/tasks/tasks/beike-houses/index.js</string>
   </array>
   <key>StartCalendarInterval</key>
   <array>
-    <dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>30</integer></dict>
-    <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>30</integer></dict>
-    <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>30</integer></dict>
+$(for day in 1 2 3 4 5; do for hour in {10..19}; do for minute in 0 30; do
+  printf '    <dict><key>Weekday</key><integer>%s</integer><key>Hour</key><integer>%s</integer><key>Minute</key><integer>%s</integer></dict>\n' "$day" "$hour" "$minute"
+done; done
+printf '    <dict><key>Weekday</key><integer>%s</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>\n' "$day"
+done)
   </array>
-  <key>StandardOutPath</key><string>$LOG</string>
-  <key>StandardErrorPath</key><string>$LOG</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
 </dict>
 </plist>
 EOF
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "✅ ${LABEL} 已装载（每日 7:30 + 12:30 + 20:30，日志 ${LOG}）"
-  echo "   手动触发验证：launchctl kickstart gui/$(id -u)/$LABEL"
+  echo "✅ ${LABEL} 已装载（工作日10:00–19:30每半小时、20:00汇总；日志 logs/tasks/tasks-YYYY-MM-DD.log）"
+  echo "   运行前请确认 macOS 时区为 Asia/Shanghai；不自动 kickstart，防意外访问"
 }
 
 case "$ACTION" in

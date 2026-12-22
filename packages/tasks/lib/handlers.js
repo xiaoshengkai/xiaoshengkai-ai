@@ -84,6 +84,9 @@ export async function handleRun({ request }) {
   if (!fs.existsSync(entryPath)) {
     return Response.json({ ok: false, error: "task not found" }, { status: 404 });
   }
+  if (name === "beike-houses" && process.platform !== "darwin") {
+    return Response.json({ ok:false, error:"贝壳采集仅允许在 Mac 执行；服务器只展示页面。请在 Mac 使用定时入口或 TASK=beike-houses npm run tasks:run" }, { status:403 });
+  }
 
   // 已暂停的任务拒绝手动执行（如 beike-houses：仅 Mac 侧运行，服务器只读展示——错误带描述自解释）
   const state = readData(name);

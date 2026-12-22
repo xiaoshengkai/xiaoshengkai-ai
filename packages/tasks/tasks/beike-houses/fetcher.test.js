@@ -9,7 +9,7 @@ import { acquireRunLock } from "./run-lock.js";
 test("HTTP classification never falls back; redirects counted, malformed pages not empty success", () => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"beike-fetch-"));
   try {
-    fs.writeFileSync(path.join(dir,"cookies.json"),'{}');
+    fs.writeFileSync(path.join(dir,"cookies.json"),'{"version":2,"cookies":[]}');
     execFileSync(process.execPath,["--input-type=module","-e",`
       import assert from "node:assert/strict";
       import {fetchCommunity} from ${JSON.stringify(new URL("./fetcher.js",import.meta.url).href)};
@@ -51,7 +51,7 @@ test("lock rejects live owner and releases after an early return", () => {
 test("entry persists pause across days and can finalize/publish without website requests", {skip:process.platform!=="darwin"}, () => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"beike-run-"));
   try {
-    fs.writeFileSync(path.join(dir,"cookies.json"),'{}');
+    fs.writeFileSync(path.join(dir,"cookies.json"),'{"version":2,"cookies":[]}');
     const env={...process.env,BEIKE_DATA_DIR:dir,BEIKE_DASHBOARD_FILE:path.join(dir,"dashboard.html")};
     delete env.DEPLOY_TARGET;
     execFileSync(process.execPath,["--input-type=module","-e",`
@@ -77,7 +77,7 @@ test("entry persists pause across days and can finalize/publish without website 
       assert.equal(calls,1);
       await run({now:new Date("2026-12-23T10:02:00+08:00"),publishOnly:true});
       assert.equal(calls,1);
-      assert.match(fs.readFileSync(process.env.BEIKE_DASHBOARD_FILE,"utf8"),/逐小区覆盖状态/);
+      assert.match(fs.readFileSync(process.env.BEIKE_DASHBOARD_FILE,"utf8"),/查看 25 个小区的更新明细/);
     `],{env,stdio:"pipe",timeout:20000});
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });

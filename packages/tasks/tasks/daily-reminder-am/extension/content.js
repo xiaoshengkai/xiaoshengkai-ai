@@ -4,7 +4,7 @@
 console.log("[👻 content] 已注入到页面，等待 REMINDER_RUN 消息...");
 
 window.addEventListener("message", (e) => {
-  if (e.data?.type === "REMINDER_RUN") {
+  if (e.source === window && e.origin === location.origin && e.data?.type === "REMINDER_RUN") {
     console.log("[👻 content] 收到消息:", e.data.task);
     try {
       chrome.runtime.sendMessage({ action: "run-done", task: e.data.task }, (response) => {

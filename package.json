@@ -17,6 +17,7 @@
     "tasks:start": "node packages/tasks/scheduler.js",
     "tasks:stop": "kill $(lsof -t -i:4567) 2>/dev/null || true",
     "tasks:run": "node packages/tasks/run-task.js",
+    "beike:verify": "node --env-file=.env packages/tasks/tasks/beike-houses/index.js --verify",
     "test": "npm run test:shared && npm run test:tools && npm run test:mm && npm run test:search",
     "test:shared": "node --test packages/shared/test/*.test.js",
     "test:tools": "npm run test -w @app/tools",

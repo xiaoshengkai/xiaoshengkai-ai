@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { parseListPage } from "./parser.js";
+import { cookieHeader } from "./cookies.js";
+import { pageStatus } from "./page-status.js";
 
 export const DATA_DIR = process.env.BEIKE_DATA_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../data/beike-houses");
 const COOKIE_FILE = path.join(DATA_DIR,"cookies.json");
@@ -15,10 +17,10 @@ export function loadCookieHeader() {
   const raw=fs.readFileSync(COOKIE_FILE,"utf8").trim();
   if (!raw) throw new FetchError("贝壳 Cookie 为空，请重新登录并导出", "NO_COOKIE");
   try {
-    const jar=raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(raw.split(";").map(p=>p.trim().split(/=(.*)/s).slice(0,2)).filter(p=>p.length===2));
-    if(!jar || Array.isArray(jar) || typeof jar!=="object" || Object.values(jar).some(v=>typeof v!=="string")) throw new Error("invalid");
+    const jar=JSON.parse(raw);
+    cookieHeader(jar,config.baseUrl);
     return jar;
-  } catch { throw new FetchError("Cookie 文件格式错误，请在 Mac 重新导出", "NO_COOKIE"); }
+  } catch { throw new FetchError("Cookie格式旧版、属性无效或含不支持的分区信息，请在Mac重新导出并检查", "NO_COOKIE"); }
 }
 let lastRequest = 0;
 export async function fetchCommunity(community, remaining, onRequest, { fetchImpl=fetch, sleep=ms=>new Promise(r=>setTimeout(r,ms)), now=Date.now } = {}) {
@@ -42,7 +44,8 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     fs.writeFileSync(temp,JSON.stringify({at:lastRequest}));
     fs.renameSync(temp,persisted);
     let response;
-    try { response=await fetchImpl(url,{ headers:{Accept:"text/html",Cookie:Object.entries(jar).map(([k,v])=>`${k}=${v}`).join("; ")},redirect:"manual",signal:AbortSignal.timeout(20000) }); }
+    const header=cookieHeader(jar,url);
+    try { response=await fetchImpl(url,{ headers:{Accept:"text/html",Cookie:header},redirect:"manual",signal:AbortSignal.timeout(20000) }); }
     catch { throw new FetchError("网络故障或请求超时；留到后续窗口有限重试", "NETWORK"); }
     if (response.status===403) throw new FetchError("HTTP 403：访问受限，需人工检查", "FORBIDDEN");
     if (response.status===429) {
@@ -62,14 +65,15 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     }
     if (!response.ok) throw new FetchError(`HTTP ${response.status}，停止本轮`, "HTTP");
     const html=await response.text();
-    if (/captcha|安全验证|访问过于频繁|异常访问|人机验证|滑动验证/i.test(html)) throw new FetchError("检测到验证码或安全验证，采集暂停", "CAPTCHA");
-    if (/clogin|请先登录|登录后查看/.test(html)) throw new FetchError("页面要求登录，请重新登录", "LOGIN_WALL");
+    const status=pageStatus(html);
+    if (status==="CAPTCHA") throw new FetchError("检测到验证码或安全验证，采集暂停", "CAPTCHA");
+    if (status==="LOGIN_WALL") throw new FetchError("页面要求登录，请重新登录", "LOGIN_WALL");
     if (!/<ul\b[^>]*class="sellListContent"/.test(html)) throw new FetchError("页面结构未识别，不能视为零房源", "PARSE");
     const parsed=parseListPage(html);
     // 满页或混入附近推荐均不能证明目标范围完整；不再展开查询。
     const complete=parsed.houses.length<config.pageSize && (parsed.total===null || parsed.total<=parsed.houses.length) && parsed.houses.every(h=>h.resblockId===community.id) && !(/ershoufang\/\d+\.html/.test(html) && parsed.houses.length===0);
     const houses=parsed.houses.filter(h=>h.resblockId===community.id && h.rooms>=community.minRooms && h.totalPrice>0 && h.totalPrice<=community.priceMax);
-    return { complete, houses, requests:count, fetchedAt:new Date(now()).toISOString() };
+    return { complete, houses, requests:count, httpStatus:response.status, parsedCount:parsed.houses.length, fetchedAt:new Date(now()).toISOString() };
   }
   throw new FetchError("重定向过多，停止访问", "HTTP");
 }

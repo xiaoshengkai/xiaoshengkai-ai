@@ -42,7 +42,7 @@ function fmt(n) {
   return n == null ? "—" : Number(n).toLocaleString("zh-CN");
 }
 
-function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineDate, status, coverage = {}, progress = "" }) {
+function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineDate, status, coverage = {}, progress = "", pause = null, verification = null }) {
   // 街道 → 小区 二级分组（给定房源子集）
   const buildGroups = (list) => {
     const out = [];
@@ -89,6 +89,8 @@ function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineD
     fetchedAt,
     coverage,
     progress,
+    pause,
+    verification,
     baselineDate: baselineDate || null,
     status: status || { ok: true, at: null, error: null },
     summary: buildSummary(houses, changes),
@@ -147,7 +149,7 @@ function daysBetween(from, to) {
 }
 
 function render(changes) {
-  if (!changes) return "";
+  if (!changes) return '<div class="empty-all">暂无可比较的完整数据。完成相同规则的两次采集后，将展示新增、调价和未检出变化；本次观察见下方房源清单。</div>';
   const parts = [];
   for (const key of ["added", "priceDown", "priceUp", "removed"]) {
     const list = changes[key] || [];
@@ -174,12 +176,16 @@ function render(changes) {
 }
 
 function buildHtml(payload) {
+  const formatTime = value => value ? new Date(value).toLocaleString("zh-CN", { timeZone:"Asia/Shanghai",hour12:false }) : "—";
+  const coverage = Object.values(payload.coverage);
+  const completeCount = coverage.filter(c => c.complete).length;
+  const statusLabels = {partial:"部分数据",pending:"待采集",retry:"待重试",running:"执行中断",failed:"采集失败"};
   const stats = Object.entries(payload.totals.groups)
     .map(([label, n]) => `<div class="stat">${label} <b>${n}</b> 套</div>`)
     .join("");
   const summary = `<div class="summary"><span class="s-label">每日结论</span><span class="s-text">${escapeHtmlText(payload.summary)}</span></div>`;
   const banner = payload.status && payload.status.ok === false
-    ? `<div class="banner-fail"><b>⚠ 自动采集已暂停</b>（${escapeHtmlText(payload.status.at || "")}）<span>${escapeHtmlText(payload.status.error || "")}</span><span class="banner-tip">未完成小区保留旧数据，具体日期见下表</span></div>`
+    ? `<div class="collection-alert" role="status"><span class="state-tag state-failed">已暂停</span><div class="alert-copy"><strong>自动采集已暂停</strong><p>${escapeHtmlText(payload.status.error || "请检查采集状态")}</p></div><time>${escapeHtmlText(formatTime(payload.pause?.at || payload.status.at))}</time></div>`
     : "";
   const changesTitle = payload.baselineDate
     ? `今日变化（对比 ${escapeHtmlText(payload.baselineDate)}）`
@@ -256,6 +262,33 @@ td .title-link:hover{text-decoration:underline}
 .beike-link:hover{background:var(--yellow)}
 .footer{max-width:1240px;margin:0 auto;padding:0 18px 50px;font-family:var(--font-mono);font-size:11.5px;color:#888}
 .empty-all{border:3px dashed var(--ink);padding:40px;text-align:center;font-family:var(--font-mono);font-size:14px;background:var(--muted)}
+.collection-panel{border:3px solid var(--ink);box-shadow:6px 6px 0 var(--ink);margin:0 0 30px;background:var(--bg)}
+.collection-toggle{margin-left:auto;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);background:var(--bg);padding:8px 12px;font:700 12px var(--font-mono);cursor:pointer;color:var(--ink)}
+.collection-toggle:hover{background:var(--muted)}.collection-toggle:focus-visible,.drawer-close:focus-visible{outline:3px solid #4D7CFE;outline-offset:3px}
+.collection-drawer{position:fixed;inset:0 0 0 auto;width:min(960px,95vw);height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-left:3px solid var(--ink);padding:22px;background:var(--bg);color:var(--ink);overflow-y:auto}
+.collection-drawer::backdrop{background:rgba(0,0,0,.45)}.drawer-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.drawer-top h2{font:800 20px var(--font-title)}
+.drawer-close{border:2px solid var(--ink);background:var(--yellow);padding:8px 12px;font-weight:800;cursor:pointer}.collection-drawer .collection-panel{margin-right:6px}
+body:has(.collection-drawer[open]){overflow:hidden}
+@media(max-width:600px){.collection-drawer{width:100vw;padding:14px;border-left:0}.collection-toggle{margin-left:0}}
+.collection-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px;background:var(--yellow);border-bottom:3px solid var(--ink)}
+.collection-head h2{font-family:var(--font-title);font-size:17px;font-weight:800;margin:0}
+.collection-head span{font:700 11px var(--font-mono)}
+.collection-alert{display:flex;gap:12px;align-items:flex-start;padding:18px;border-bottom:2px solid var(--ink);background:#FFF1F4}
+.alert-copy{flex:1;min-width:0}.alert-copy strong{font-size:14px}.alert-copy p{font-size:12px;line-height:1.7;margin-top:4px;color:#542934;overflow-wrap:anywhere}
+.collection-alert time{font:11px var(--font-mono);color:#542934;white-space:nowrap;padding-top:3px}
+.state-tag{display:inline-block;padding:3px 8px;border:2px solid var(--ink);font:700 11px var(--font-mono);white-space:nowrap;background:var(--muted)}
+.state-failed{background:#FFDCE7}.state-complete{background:#D9F2E2}.state-partial,.state-retry{background:#FFF0B3}
+.collection-overview{display:flex;align-items:center;gap:20px;padding:16px 18px;flex-wrap:wrap}
+.coverage-number{font:800 28px var(--font-mono);letter-spacing:-1px}.coverage-number small{font-size:14px;color:#666;letter-spacing:0}
+.coverage-copy{flex:1;min-width:200px}.coverage-copy p{font:700 12px var(--font-mono);margin-bottom:7px}
+.coverage-track{height:9px;border:2px solid var(--ink);background:var(--muted)}.coverage-fill{height:100%;background:var(--yellow)}
+.collection-note{padding:0 18px 16px;font-size:12px;color:#555;line-height:1.7}
+.coverage-details{border-top:2px solid var(--ink)}.coverage-details summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;font-size:12px;font-weight:800;cursor:pointer;background:var(--muted)}
+.coverage-details summary::-webkit-details-marker{display:none}.coverage-details summary::after{content:"＋";font:700 18px var(--font-mono)}.coverage-details[open] summary::after{content:"−"}
+.coverage-details summary:hover{background:#FFFBE8}.coverage-details summary:focus-visible{outline:3px solid #4D7CFE;outline-offset:-4px}
+.coverage-scroll{overflow-x:auto;max-height:430px}.coverage-table{min-width:750px;text-align:left}.coverage-table th{cursor:default;text-align:left;padding:11px 14px}.coverage-table th:hover{background:var(--muted)}
+.coverage-table td{padding:11px 14px;font-size:12px}.coverage-table td:first-child{font-weight:700}.coverage-table .time-cell{font:11px var(--font-mono);white-space:nowrap;color:#555}.coverage-table .row-error{display:block;font-size:11px;line-height:1.6;color:#8A304D;max-width:260px;margin-top:5px}
+@media(max-width:600px){.collection-head,.collection-alert,.collection-overview{padding:12px}.collection-alert{flex-wrap:wrap}.collection-alert time{width:100%;padding-left:0}.collection-note{padding:0 12px 12px}.coverage-details summary{padding:12px}.coverage-copy{min-width:160px}.collection-panel{box-shadow:4px 4px 0 var(--ink)}}
 </style>
 </head>
 <body>
@@ -264,14 +297,23 @@ td .title-link:hover{text-decoration:underline}
   <div class="meta">
     <div class="stat">数据日期 <b>${payload.date}</b></div>
     ${stats}
-    <div class="stat">在跟小区 <b>${payload.totals.communities}</b></div>
+     <div class="stat">在跟小区 <b>${payload.totals.communities}</b></div>
+     <button type="button" class="collection-toggle" id="collection-open" aria-haspopup="dialog" aria-controls="collection-drawer">采集详情 · ${payload.pause ? "已暂停" : `${completeCount}/${coverage.length}`}</button>
   </div>
   ${summary}
 </div></div>
   <div class="container">
-    ${banner}
-    <p>${escapeHtmlText(payload.progress)}</p>
-    <details open><summary>逐小区覆盖状态与采集时间（北京时间）</summary><div style="overflow:auto"><table><thead><tr><th>小区</th><th>预算</th><th>状态</th><th>本次采集时间</th><th>沿用数据来源时间</th></tr></thead><tbody>${Object.values(payload.coverage).map(c=>`<tr><td>${escapeHtmlText(c.name)}</td><td>≤${c.priceMax}万</td><td>${escapeHtmlText(c.complete ? "完整" : ({partial:"部分数据",pending:"待采集",retry:"待重试",running:"上次执行中断",failed:"失败"}[c.status] || c.status))}${c.error ? `：${escapeHtmlText(c.error)}`:""}</td><td>${escapeHtmlText(c.fetchedAt ? new Date(c.fetchedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"—")}</td><td>${escapeHtmlText(!c.complete && c.previousFetchedAt ? new Date(c.previousFetchedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"—")}</td></tr>`).join("")}</tbody></table></div></details>
+   <dialog class="collection-drawer" id="collection-drawer" aria-labelledby="drawer-title">
+   <div class="drawer-top"><h2 id="drawer-title">采集详情</h2><button type="button" class="drawer-close" id="collection-close" autofocus>关闭</button></div>
+   <section class="collection-panel" aria-label="采集状态">
+     <header class="collection-head"><h2>采集状态</h2><span>工作日 10:00–20:00 · 北京时间</span></header>
+     ${banner}
+     ${payload.verification ? `<div class="collection-alert" role="status"><span class="state-tag state-${payload.verification.ok ? "complete":"failed"}">手动验证${payload.verification.ok ? "成功":"失败"}</span><div class="alert-copy"><strong>${escapeHtmlText(payload.verification.name)}</strong><p>${escapeHtmlText(payload.verification.ok ? `HTTP ${payload.verification.httpStatus} · 页面解析 ${payload.verification.parsedCount} 套 · 符合条件 ${payload.verification.matchedCount} 套 · ${payload.verification.complete ? "完整":"部分数据"}` : `${payload.verification.code}：${payload.verification.error}`)}；本次实际请求 ${payload.verification.requests} 次。验证不会自动恢复定时采集。</p></div><time>${escapeHtmlText(formatTime(payload.verification.at))}</time></div>`:""}
+     <div class="collection-overview"><div class="coverage-number">${completeCount}<small> / ${coverage.length} 小区</small></div><div class="coverage-copy"><p>${escapeHtmlText(payload.progress || "等待采集")}</p><div class="coverage-track" role="progressbar" aria-label="小区完整更新进度" aria-valuemin="0" aria-valuemax="${coverage.length || 1}" aria-valuenow="${completeCount}"><div class="coverage-fill" style="width:${coverage.length ? completeCount/coverage.length*100:0}%"></div></div></div></div>
+     <p class="collection-note">未完成的小区保留历史数据及原始时间；仅对两次均完整的采集结果计算变化。</p>
+     <details class="coverage-details"><summary>查看 ${coverage.length} 个小区的更新明细</summary><div class="coverage-scroll"><table class="coverage-table"><thead><tr><th scope="col">小区</th><th scope="col">预算</th><th scope="col">状态</th><th scope="col">本次采集时间</th><th scope="col">沿用数据来源时间</th></tr></thead><tbody>${coverage.map(c=>`<tr><td>${escapeHtmlText(c.name)}</td><td>≤${c.priceMax}万</td><td><span class="state-tag state-${c.complete ? "complete" : ["failed","partial","retry"].includes(c.status) ? c.status : "pending"}">${escapeHtmlText(c.complete ? "完整更新" : statusLabels[c.status] || "待采集")}</span>${c.error ? `<span class="row-error">${escapeHtmlText(c.error)}</span>`:""}</td><td class="time-cell">${escapeHtmlText(formatTime(c.fetchedAt))}</td><td class="time-cell">${escapeHtmlText(formatTime(!c.complete ? c.previousFetchedAt : null))}</td></tr>`).join("")}</tbody></table></div></details>
+   </section>
+   </dialog>
   <div class="sect-title">${changesTitle}</div>
   <div class="chg-grid">${render(payload.changes)}</div>
    <div class="sect-title">房源观察（默认≤99万 · 指定小区≤75/105万 · 三室+）</div>
@@ -283,7 +325,13 @@ td .title-link:hover{text-decoration:underline}
 <script id="payload" type="application/json">${jsonForScript(payload)}</script>
 <script>
 (function(){
-  var payload = JSON.parse(document.getElementById("payload").textContent);
+   var payload = JSON.parse(document.getElementById("payload").textContent);
+   var drawer = document.getElementById("collection-drawer");
+   var openButton = document.getElementById("collection-open");
+   openButton.addEventListener("click", function(){ drawer.showModal(); });
+   document.getElementById("collection-close").addEventListener("click", function(){ drawer.close(); });
+   drawer.addEventListener("click", function(event){ if(event.target === drawer){var rect=drawer.getBoundingClientRect();if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) drawer.close();} });
+   drawer.addEventListener("close", function(){openButton.focus();});
 
   function renderGroups(containerId, groups) {
     var el = document.getElementById(containerId);

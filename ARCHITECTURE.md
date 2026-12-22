@@ -451,6 +451,12 @@ logs/
 
 ## 贝壳房源跟踪（beike-houses 任务）
 
+浏览器提醒复用 `tasks/daily-reminder-am/extension/`（“开盛任务提醒”1.2）：MV3 alarms每5分钟fetch服务器公开dashboard的内嵌JSON `pause`，不访问贝壳；notification成功后storage.local保存事件at+code去重，点击打开页面。popup显示检查时间/暂停/通知失败。Chrome关闭时不工作，启动后检查最新已发布事件；上传失败时依赖Mac原生通知。金融学习/复盘扩展时钟已移除，daily-reminder-am运行配置禁用。扩展需手动加载/更新，修改仓库不等于浏览器已生效。
+
+`verify.js`实现手动单小区验证，index CLI `--verify [名称或ID]`调用；复用fetcher单请求预算、run-lock及原子进度存储。暂停确认参数不恢复自动队列，失败独立记录、不覆盖旧成功结果；页面单列verification，区别于旧采集失败与全局暂停。验证仅Mac命令入口，无服务器远程控制通道。
+
+`cookies.js`负责v2 Cookie jar校验/目标URL选择，保留域路径不同的同名项，拒绝旧格式和适用分区Cookie。export-cookies经CDP取得完整属性并原子替换0600本地文件；不发网站验证请求。文件含登录凭据，不进入日志/版本控制。
+
 `packages/tasks/tasks/beike-houses/`：25个用户指定小区ID定向观察，取消板块扫描。默认≤99万；悦隽府/中天观樾诚品/宝龙世家(越城区)≤75万，星尚·悦湖苑≤105万；一般三室+，御景华庭三期及四/五期南北区允许二室。五个重点（金地·蘭悦、星尚·悦湖苑、凤鸣湾、天樾东府、樾芯城）优先，其他按配置顺序。公开仪表盘 `/ai/tasks/beike-houses`。
 
 - **调度与运行限制**：Mac LaunchAgent `com.xiaoshengkai.beike-houses`，工作日北京时间10:00–19:30每半小时触发、20:00汇总。`collection.js`窗口校验容许延迟五分钟，错过不追赶；每窗口最多2小区，每小区每天最多2次尝试（仅网络/5xx重试），单日最多60次实际HTTP请求、请求间隔至少30秒。`run-lock.js`独占创建PID锁，活进程不按时间接管，finally只释放自己的锁。HTTP handler及任务入口在非Mac拒绝执行。安装脚本要求本机UTC+8、普通用户gui域，日志走统一tasks日文件。

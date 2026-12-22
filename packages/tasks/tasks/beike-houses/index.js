@@ -8,6 +8,7 @@ import { beijingTime, windowKey, rulesKey, collectWindow, summarizeDay } from ".
 import { acquireRunLock } from "./run-lock.js";
 import { readJson, writeJson, loadPreviousSnapshot, loadRegistry, saveRegistry, saveSnapshot, pruneSnapshots, writeStatus } from "./store.js";
 import { generateDashboard } from "./generate-dashboard.js";
+import { verifyCommunity } from "./verify.js";
 
 const exec=promisify(execFile);
 async function notifyPause(paused) {
@@ -34,7 +35,7 @@ async function publish(day, previous, final) {
   // 每个窗口就落盘，20:00 标记最终版；页面/上传失败不需要重抓。
   saveSnapshot(day.date,summary.houses,{...summary.meta,final});
   const done=Object.values(summary.meta.communities).filter(c=>c.complete).length;
-  const file=generateDashboard({date:day.date,fetchedAt:new Date().toISOString(),houses:summary.houses,changes:summary.changes,baselineDate:summary.baselineDate,groupLabels:{watchlist:"关注小区（按优先级）"},coverage:summary.meta.communities,status:{ok:!day.paused,at:new Date().toISOString(),error:day.paused?.reason || null},progress:`${final ? "当日汇总":"采集中"}：完整更新 ${done}/${config.communities.length}；请求 ${day.requests}/${config.maxRequests}`});
+  const file=generateDashboard({date:day.date,fetchedAt:new Date().toISOString(),houses:summary.houses,changes:summary.changes,baselineDate:summary.baselineDate,groupLabels:{watchlist:"关注小区（按优先级）"},coverage:summary.meta.communities,pause:day.paused || null,verification:day.verification || null,status:{ok:!day.paused,at:new Date().toISOString(),error:day.paused?.reason || null},progress:`${final ? "当日汇总":"采集中"}：完整更新 ${done}/${config.communities.length}；请求 ${day.requests}/${config.maxRequests}`});
   writeStatus({ lastRun:day.date,running:false,lastOk:summary.meta.complete,lastError:day.paused?.reason || null,dataDate:day.date,baselineDate:summary.baselineDate,complete:done,total:config.communities.length,paused:day.paused || null });
   if(process.env.DEPLOY_TARGET) {
     const remote=`${process.env.DEPLOY_TARGET}:${process.env.DEPLOY_PATH || "/root/xiaoshengkai-ai"}/packages/tasks/tasks/beike-houses/dashboard.html`;
@@ -45,7 +46,7 @@ async function publish(day, previous, final) {
   pruneSnapshots();
 }
 
-export async function run({ now=new Date(), resume=false, publishOnly=false }={}) {
+export async function run({ now=new Date(), resume=false, publishOnly=false, verify=null, confirmed=false }={}) {
   if(process.platform!=="darwin") throw new Error("贝壳采集仅允许 Mac 执行；服务器只展示页面，请在 Mac 运行任务");
   const release=acquireRunLock(DATA_DIR);
   try {
@@ -57,7 +58,7 @@ export async function run({ now=new Date(), resume=false, publishOnly=false }={}
       writeJson("pause.json",null);
       pause=null;
     }
-    if((weekday===0||weekday===6) && !publishOnly) return {ok:true,skipped:"weekend"};
+    if((weekday===0||weekday===6) && !publishOnly && !verify) return {ok:true,skipped:"weekend"};
     let day=readJson(`progress/${date}.json`);
     if(!day) day={date,rulesKey:rulesKey(),results:{},windows:[],requests:0};
     if(day.rulesKey!==rulesKey()) throw new Error("当天规则已变化，拒绝自动重置已使用预算，请人工检查");
@@ -66,6 +67,17 @@ export async function run({ now=new Date(), resume=false, publishOnly=false }={}
       for(const result of Object.values(day.results)) if(result.status==="failed" && ["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE"].includes(result.code)) result.status="retry";
     } else if(pause) day.paused=pause;
     const save=()=>writeJson(`progress/${date}.json`,day);
+    if(verify) {
+      const previousPause=day.paused?.at;
+      const result=await verifyCommunity(day,{id:verify,confirmed,now,fetchCommunity,save});
+      if(day.paused) {
+        writeJson("pause.json",day.paused);
+        if(day.paused.at!==previousPause) await notifyPause(day.paused);
+      }
+      console.log("[beike-houses] 单小区验证结果",JSON.stringify(result));
+      await publish(day,loadPreviousSnapshot(date),Boolean(day.finalizedAt));
+      return result;
+    }
     if(resume) save(); // 恢复不立即发请求，等待下一个正常窗口。
     if(resume) return {ok:true,resumed:true};
     if(!slot && !publishOnly) return {ok:true,skipped:"outside-window"};
@@ -95,6 +107,14 @@ export async function run({ now=new Date(), resume=false, publishOnly=false }={}
 
 if(process.argv[1]===fileURLToPath(import.meta.url)) {
   const args=process.argv.slice(2);
-  if(args.some(arg=>!["--resume","--publish-only"].includes(arg))) throw new Error("仅支持 --resume / --publish-only");
-  run({resume:args.includes("--resume"),publishOnly:args.includes("--publish-only")}).then(result=>console.log("[beike-houses]",JSON.stringify(result))).catch(error=>{console.error("[beike-houses]",error);process.exitCode=1;});
+  const options={resume:false,publishOnly:false,verify:null,confirmed:false};
+  for(let i=0;i<args.length;i++) {
+    if(args[i]==="--resume") options.resume=true;
+    else if(args[i]==="--publish-only") options.publishOnly=true;
+    else if(args[i]==="--verify") options.verify=args[i+1] && !args[i+1].startsWith("--") ? args[++i]:config.communities[0].id;
+    else if(args[i]==="--confirm-risk-resolved") options.confirmed=true;
+    else throw new Error(`未知参数 ${args[i]}`);
+  }
+  if([options.resume,options.publishOnly,Boolean(options.verify)].filter(Boolean).length>1 || (options.confirmed && !options.verify)) throw new Error("--resume、--publish-only、--verify互斥；确认参数仅用于单次验证");
+  run(options).then(result=>{console.log("[beike-houses]",JSON.stringify(result));if(!result.ok) process.exitCode=1;}).catch(error=>{console.error("[beike-houses]",error);process.exitCode=1;});
 }

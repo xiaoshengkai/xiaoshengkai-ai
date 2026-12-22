@@ -20,12 +20,32 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const COOKIE_FILE = path.resolve(__dirname, "..", "..", "..", "..", "data", "beike-houses", "cookies.json");
 
 const PY = `
-import json
+import json, os, tempfile, datetime, time, re
 cookies = cdp("Storage.getCookies")
 ck = [c for c in cookies.get("cookies", []) if c.get("domain", "").lstrip(".") == "ke.com" or c.get("domain", "").endswith(".ke.com")]
-out = {c["name"]: c["value"] for c in ck}
-open(${JSON.stringify(COOKIE_FILE)}, "w").write(json.dumps(out, indent=2))
-print(json.dumps({"count": len(out), "auth": "lianjia_token" in out}))
+if not ck:
+    raise RuntimeError("没有找到贝壳Cookie，未替换旧文件")
+for c in ck:
+    if not isinstance(c.get("name"), str) or not re.fullmatch(r"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+", c["name"]) or not isinstance(c.get("value"), str) or re.search(r"[\\x00-\\x20\\x7f;]", c["value"]) or not isinstance(c.get("path"), str) or not c["path"].startswith("/") or not isinstance(c.get("secure"), bool) or not isinstance(c.get("expires"), (int, float)):
+        raise RuntimeError("Cookie属性无效，未替换旧文件")
+applicable = [c for c in ck if (c["domain"] in ("sx.ke.com", ".sx.ke.com", ".ke.com")) and (c.get("session") or c["expires"] < 0 or c["expires"] > time.time()) and ("/ershoufang/" == c["path"] or "/ershoufang/".startswith(c["path"].rstrip("/") + "/"))]
+if any(c.get("partitionKey") or c.get("partitionKeyOpaque") for c in applicable):
+    raise RuntimeError("存在目标适用的分区Cookie，保持暂停，未替换旧文件")
+if not any(c["name"] == "lianjia_token" and c["value"] for c in applicable):
+    raise RuntimeError("缺少目标适用的登录凭据，未替换旧文件")
+out = {"version": 2, "exportedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(), "cookies": ck}
+destination = ${JSON.stringify(COOKIE_FILE)}
+fd, temp = tempfile.mkstemp(prefix=".cookies-", dir=os.path.dirname(destination))
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(out, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, destination)
+finally:
+    if os.path.exists(temp): os.unlink(temp)
+print(json.dumps({"count": len(ck), "applicableCount": len(applicable), "auth": True}))
 `;
 
 /** browser-harness 可执行位置（cron 环境可能无 ~/.local/bin） */
@@ -50,14 +70,14 @@ async function main() {
     const line = stdout.trim().split("\n").filter(Boolean).pop() || "";
     info = JSON.parse(line);
   } catch (err) {
-    console.error("[export-cookies] 导出失败:", err.message);
+    console.error("[export-cookies] 导出失败，旧文件保留；请检查浏览器登录、Cookie属性及文件权限");
     console.error("排查：1) Chrome 是否在运行且已登录 sx.ke.com；2) browser-harness --doctor");
     process.exitCode = 1;
     return;
   }
 
   fs.mkdirSync(path.dirname(COOKIE_FILE), { recursive: true });
-  console.log(`[export-cookies] 已导出 ${info.count} 个 ke.com Cookie → ${COOKIE_FILE}`);
+  console.log(`[export-cookies] 已导出 ${info.count} 条完整Cookie，目标适用 ${info.applicableCount} 条 → ${COOKIE_FILE}`);
   if (!info.auth) {
     console.error("[export-cookies] ⚠ 未发现 lianjia_token（登录态缺失）：请先在 Chrome 完成 sx.ke.com 登录后重跑");
     process.exitCode = 1;

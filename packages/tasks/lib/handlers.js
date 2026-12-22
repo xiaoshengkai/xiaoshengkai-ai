@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { createDateLogger } from "@app/shared/logger.js";
 
 // ponytail: 被 Next webpack 打包，沿用 process.cwd() = packages/ai-chat 约定
 const PROJECT_ROOT = path.resolve(process.cwd(), "..", "..");
@@ -36,12 +37,6 @@ function writeData(name, partial) {
   const current = readData(name);
   const updated = { ...current, ...partial };
   fs.writeFileSync(p, JSON.stringify(updated, null, 2));
-}
-
-function appendTaskLog(name, text) {
-  fs.mkdirSync(LOG_DIR, { recursive: true });
-  const line = `[${new Date().toLocaleString("zh-CN", { hour12: false })}] ${text}\n`;
-  fs.appendFileSync(path.join(LOG_DIR, `${name}.log`), line);
 }
 
 function loadTasks() {
@@ -103,14 +98,16 @@ export async function handleRun({ request }) {
   }
 
   const startTime = new Date();
+  const logger = createDateLogger("tasks", LOG_DIR, name);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   fs.writeFileSync(lockPath, String(process.pid));
 
   try {
     await new Promise((resolve, reject) => {
       execFile("node", [entryPath], { timeout: 300000 }, (err, stdout, stderr) => {
-        if (stdout) appendTaskLog(name, stdout);
-        if (stderr) appendTaskLog(name, stderr);
+        for (const line of stdout.split(/\r?\n/).filter(Boolean)) logger.log(line);
+        for (const line of stderr.split(/\r?\n/).filter(Boolean)) logger.error(line);
+        if (err) logger.error(err.message);
         if (err) reject(err);
         else resolve();
       });

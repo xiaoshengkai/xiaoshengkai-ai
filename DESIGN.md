@@ -338,19 +338,20 @@ AUTH_LOCK_SECS=600           # 锁定时长（秒）
 
 ### 统一约定
 
-所有日志统一三条规则：**倒序（新日志在前，prepend 写入）**、**按日轮转（`xxx-YYYY-MM-DD.log`）**、**保留 7 天自动清理**。由 `packages/shared/logger.js` 的 `createLogger` / `createDateLogger` 实现。
+所有业务日志统一三条规则：**文件按时间正序追加（避免多写者互相覆盖，页面反转展示最新在前）**、**按本地日期轮转（`xxx-YYYY-MM-DD.log`）**、**保留 7 天自动清理**。由 `packages/shared/logger.js` 的 `createLogger` / `createDateLogger` 实现。升级前已有倒序文件保留原文，切换后的新日志追加到末尾。
 
-> 注意：倒序与 `tail -f` 不兼容（新日志写文件顶部，`tail -f` 盯底部会吐旧行）。看实时日志用 `cat` / 编辑器，勿依赖 `tail -f`。
+实时日志可用 `tail -f`；日志页读取文件尾部后反转显示。
 
 ### 日志目录
 
 | 目录 | 文件 | 写者 |
 |---|---|---|
 | `logs/app/` | `app-YYYY-MM-DD.log` | ai-chat（instrumentation）+ MCP |
-| `logs/tasks/` | `tasks-YYYY-MM-DD.log` | scheduler + 手动触发（run-task.js） |
-| `logs/tasks/` | `<task-name>.log` | HTTP「立即执行」（handlers） |
+| `logs/tasks/` | `tasks-YYYY-MM-DD.log` | scheduler + run-task.js + HTTP「立即执行」；每行携带任务名 |
 | `logs/services/` | `services-YYYY-MM-DD.log` | search-service + searxng（经 log-wrap） |
-| `logs/workflows/` | `workflows-YYYY-MM-DD.log` | 工作流引擎 |
+| `logs/workflows/` | `workflows-YYYY-MM-DD.log` | 工作流引擎 + detached 输出包装；每行携带执行 ID |
+
+日志页列文件时将 tasks/workflows 下非标准日文件原样移至各自 `archive/`，日常列表不递归展示；不推断历史日期、不合并、不删除。目标归档同名已存在时保留源文件，避免覆盖。归档不参与按日清理，可从服务器磁盘读取。
 
 ### 在线日志页
 
@@ -359,6 +360,8 @@ AUTH_LOCK_SECS=600           # 锁定时长（秒）
 ### 子服务日志（log-wrap）
 
 search-service / searxng 是独立进程，不 import 共享 logger。统一用 `scripts/log-wrap.js <item> -- <cmd>` 包装启动：spawn 子进程、逐行把 stdout→`LOG` / stderr→`ERR` 写进 `services-YYYY-MM-DD.log`，子进程退出即退出、SIGTERM 转发。dev.sh / prod.sh 里 SearXNG 与搜索服务都走它。
+
+后台工作流复用同一包装器，设置 `LOG_GROUP=workflows`、item=执行 ID；独立 detached 包装进程持有 stdout/stderr 管道，按行解码、跨天切文件，记录启动错误、异常堆栈和非零退出，HTTP 请求进程结束不影响收集。
 
 ### 踩坑备忘
 

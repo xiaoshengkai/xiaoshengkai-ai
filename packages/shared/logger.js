@@ -67,10 +67,6 @@ export function createDateLogger(source, logDir, itemName) {
   let lastCleanDate = localDateString();
   cleanOldLogs(absLogDir, `${safeSource}-`);
 
-  // 倒序缓存：最新在前，跨天切文件时才读一次磁盘
-  let buffer = "";
-  let bufferFile = "";
-
   function writeln(level, args) {
     // 动态算「今天」文件名，跨天自动切
     const today = localDateString();
@@ -79,13 +75,9 @@ export function createDateLogger(source, logDir, itemName) {
       cleanOldLogs(absLogDir, `${safeSource}-`);
     }
     const file = path.join(absLogDir, `${safeSource}-${today}.log`);
-    if (bufferFile !== file) {
-      bufferFile = file;
-      buffer = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
-    }
     const line = `[${new Date().toLocaleString("zh-CN", { hour12: false })}] [${safeSource}] [${safeItemName}] [${level}] ${args.map(a => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}\n`;
-    buffer = line + buffer;
-    fs.writeFileSync(file, buffer);
+    // 多进程/多 logger 共用日文件，追加写避免缓存覆盖其他写者。
+    fs.appendFileSync(file, line);
   }
 
   return {
@@ -94,4 +86,20 @@ export function createDateLogger(source, logDir, itemName) {
     error: (...args) => writeln("ERR", args),
     warn: (...args) => writeln("WARN", args),
   };
+}
+
+// 旧命名原样归档；不推断日期、不合并正文，下载仍可从磁盘取得。
+export function archiveLegacyLogs(logDir, group) {
+  if (!["tasks", "workflows"].includes(group) || !fs.existsSync(logDir)) return;
+  const daily = new RegExp(`^${group}-\\d{4}-\\d{2}-\\d{2}\\.log$`);
+  for (const entry of fs.readdirSync(logDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".log") || daily.test(entry.name)) continue;
+    const archive = path.join(logDir, "archive");
+    fs.mkdirSync(archive, { recursive: true });
+    const target = path.join(archive, entry.name);
+    if (!fs.existsSync(target)) {
+      try { fs.renameSync(path.join(logDir, entry.name), target); }
+      catch (err) { if (err.code !== "ENOENT") throw err; }
+    }
+  }
 }

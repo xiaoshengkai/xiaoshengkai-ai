@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-22 — 任务与后台工作流日志命名统一
+
+- HTTP「立即执行」写入 `tasks-YYYY-MM-DD.log`，任务名保留为逐行标签；detached 工作流复用独立日志包装进程写入 `workflows-YYYY-MM-DD.log`，执行 ID、stdout/stderr、启动失败和异常堆栈均保留，支持运行中跨天轮转。
+- 共享日期 logger 改为正序追加，修复多个 logger 缓存覆盖导致丢行；日志页继续反转文件尾部显示最新记录。
+- 列日志时将 tasks/workflows 旧命名文件原样归档到各自 `archive/`，不伪造日期、不覆盖已有同名归档、不删除历史正文。
+
 ## 2026-12-22 — 模型状态读取与 SearXNG 内部请求修复
 
 - 修复共享 LLM 配置读取器在 Next webpack 打包后定位错误：ai-chat 按工作目录读取仓库 `data/settings`，纯 Node 保留模块相对路径，`LLM_SETTINGS_DIR` 优先级不变；状态接口不再返回空 Provider 列表。

@@ -277,16 +277,15 @@ async function execute(action, request, match, cliPath, getBody) {
     case "cli": {
       const args = await resolveArgs(action, match.params, getBody);
       if (action.detached) {
-        // stderr/stdout 落盘：detached 进程崩溃/未捕获异常时堆栈可见（治 auto/tweak 无痕卡死）
+        // 独立包装进程持有输出管道，HTTP 进程退出不影响跨天日志与异常收集。
         const executionId = args.executionId || "detached";
-        const logFile = path.join(process.cwd(), "..", "..", "logs", "workflows", `detached-${executionId}.log`);
-        let errFd = null;
-        try { errFd = fs.openSync(logFile, "a"); } catch { /* 目录不可写则退回 ignore */ }
-        const child = spawn("node", [cliPath, action.command, JSON.stringify(args)], {
-          stdio: errFd == null ? "ignore" : ["ignore", errFd, errFd],
+        const wrapper = path.resolve(process.cwd(), "..", "..", "scripts", "log-wrap.js");
+        const child = spawn(process.execPath, [wrapper, executionId, "--", process.execPath, cliPath, action.command, JSON.stringify(args)], {
+          stdio: "ignore",
           detached: true,
+          env: { ...process.env, LOG_GROUP: "workflows" },
         });
-        if (errFd != null) fs.closeSync(errFd);
+        child.on("error", (err) => console.error(`[workflows] ${executionId} 日志包装进程启动失败:`, err));
         child.unref();
         return json(action.respond || { ok: true });
       }

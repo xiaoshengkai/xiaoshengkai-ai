@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { archiveLegacyLogs } from "@app/shared/logger.js";
 
 /**
  * 日志接口：
@@ -32,6 +33,7 @@ export async function GET(req: Request) {
   if (url.searchParams.get("list") === "1") {
     const groups: { name: string; files: { file: string; size: number }[] }[] = GROUPS.map((g) => {
       const dir = path.join(LOG_ROOT, g);
+      archiveLegacyLogs(dir, g);
       const files = fs.existsSync(dir)
         ? fs.readdirSync(dir).filter((f) => FILE_RE.test(f)).sort().reverse()
             .map((f) => ({ file: f, size: fs.statSync(path.join(dir, f)).size }))

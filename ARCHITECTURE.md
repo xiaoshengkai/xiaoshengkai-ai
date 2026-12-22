@@ -42,7 +42,7 @@ xiaoshengkai-ai/
 │   ├── deploy.sh             # Mac 侧发版编排（npm run deploy）：永远 master，pull origin 90s 超时→bundle 兜底→prod.sh→状态轮询→公网冒烟五连；`deploy:smoke` 前置短路=仅冒烟
 │   ├── deploy-common.sh      # deploy/sync/prod 共享解析：DEPLOY_TARGET/DEPLOY_PATH（env>.env）+ public_url 单源
 │   ├── sync.sh               # 部署同步：env / site(server→Mac 镜像) / site-push / migrate-data / backup(30min) / conv-pull(server→Mac 对话) / data-pull(server→Mac 运行数据，本地优先) / install-cron / uninstall-cron / harden
-│   ├── log-wrap.js             # 子服务日志包装（spawn 子进程 → stdout/stderr 逐行写按日日志）
+│   ├── log-wrap.js             # 子服务/后台工作流日志包装（spawn → 按行解码 stdout/stderr → services 或 LOG_GROUP 指定分组的按日日志）
 │   ├── proxy.cjs               # 反向代理（serve site/ + 转发 /ai；默认回环、PROXY_BIND 可放开；静态服务带路径穿越防护；博客「需登录路径」按 data/settings/auth-paths.json 校验 Cookie）
 │   └── fix-transformers-mjs.mjs / compress-images.cjs
 ├── data/                       # 运行时数据（chroma / tasks / settings / static / workflows / xhs-tasks / exports / merchant-takeout）
@@ -56,7 +56,7 @@ xiaoshengkai-ai/
     │   ├── auth.js             # 登录鉴权：密码校验（data/auth.json 优先，.env 兜底）/ HMAC token 签发校验（含密码指纹）/ 防爆破计数
     │   ├── egress.js           # 内网出口层：白名单域名走反向隧道（SOCKS），其余直连；installEgress 补丁 globalThis.fetch
     │   ├── media.js            # 媒体库：data/media/<token> + index.json（原子写）；128-bit 随机 token（base64url），addMedia（可选 source 来源标识）/addLink/getMedia/listMedia/deleteMedia/findMediaBySource（source 幂等查 token）
-    │   ├── logger.js           # 统一日志
+    │   ├── logger.js           # 统一日志：正序追加、本地日期轮转、7天清理；archiveLegacyLogs 原样归档 tasks/workflows 旧命名
     │   ├── network.js          # loadNetworkConfig 共享读取器
     │   ├── utils.js            # sleep / shortId / downloadsDir / withTimeout（网络调用硬超时兜底）
     │   ├── test/               # 共享测试（auth / capability / llm-dispatch / tts-timeout / engine-status / ai-chat-multimodal / comic-workflow / conversations-store / merchant-takeout-store / image-preview / media）

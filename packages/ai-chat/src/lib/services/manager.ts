@@ -78,7 +78,10 @@ function startingStatus(service: ServiceDef): ServiceStatus {
 async function checkHealth(service: ServiceDef): Promise<ServiceStatus> {
   if (!service.healthUrl) return "unknown";
   try {
-    const res = await fetch(service.healthUrl, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(service.healthUrl, {
+      signal: AbortSignal.timeout(1500),
+      headers: { "X-Real-IP": "127.0.0.1" }, // 本机健康检查，供 SearXNG 识别调用方。
+    });
     return res.ok ? "running" : startingStatus(service);
   } catch {
     const status = startingStatus(service);

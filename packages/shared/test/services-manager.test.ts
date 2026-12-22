@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeManifest, statusFromHealth } from "../../ai-chat/src/lib/services/manager.ts";
+import { normalizeManifest, statusFromHealth, listServices } from "../../ai-chat/src/lib/services/manager.ts";
+
+test("service health checks identify the internal caller", async (t) => {
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    urls.push(url);
+    assert.equal(new Headers(options.headers).get("X-Real-IP"), "127.0.0.1");
+    return new Response("ok");
+  });
+  const result = await listServices();
+  assert.ok(urls.some((url) => url.endsWith("/healthz")));
+  assert.ok(result.services.every((service) => service.status === "running"));
+});
 
 test("normalizes directory service manifest", () => {
   const services = normalizeManifest("search", {

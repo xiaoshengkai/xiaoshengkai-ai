@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // ponytail: LLM_SETTINGS_DIR 测试缝隙，生产不设置，默认用仓库 data/settings
 const SETTINGS_DIR = process.env.LLM_SETTINGS_DIR
-  || path.resolve(__dirname, "..", "..", "..", "data", "settings");
+  // Next webpack 会重定位 import.meta.url；ai-chat 与设置写入器使用同一 cwd 基准。
+  || (path.basename(process.cwd()) === "ai-chat"
+    ? path.resolve(process.cwd(), "..", "..", "data", "settings")
+    : path.resolve(__dirname, "..", "..", "..", "data", "settings"));
 const PROVIDERS_PATH = path.join(SETTINGS_DIR, "providers.json");
 const SELECTION_PATH = path.join(SETTINGS_DIR, "selection.json");
 

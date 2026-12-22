@@ -1,11 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { normalizeResults, CATEGORY_ENGINES, categoryFetchesContent } from "../lib/searxng.js";
+import { normalizeResults, CATEGORY_ENGINES, categoryFetchesContent, searxngSearch } from "../lib/searxng.js";
 import { normalizeFirecrawlSearch } from "../lib/firecrawl.js";
 import { normalizeDeepSeekResults } from "../lib/deepseek.js";
 import { cleanResults, isGarbageResult } from "../lib/search.js";
 
 const GENERAL_ENGINES = CATEGORY_ENGINES.general;
+
+test("SearXNG search identifies the internal caller", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(new Headers(options.headers).get("X-Real-IP"), "127.0.0.1");
+    assert.equal(new URL(url).searchParams.get("q"), "test");
+    return Response.json({ results: [] });
+  });
+  assert.deepEqual(await searxngSearch("http://127.0.0.1:8080", "test"), { results: [] });
+});
 
 test("normalizeResults: 空输入返回引擎 ok=0", () => {
   const { results, perEngine } = normalizeResults({}, GENERAL_ENGINES);

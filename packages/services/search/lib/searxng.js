@@ -34,7 +34,10 @@ export async function searxngSearch(
     if (timeRange) url.searchParams.set("time_range", timeRange);
     if (page) url.searchParams.set("pageno", String(page));
 
-    const res = await fetch(url.toString(), { signal: controller.signal });
+    const res = await fetch(url.toString(), {
+      signal: controller.signal,
+      headers: { "X-Real-IP": "127.0.0.1" }, // 本机编排服务，不透传外部输入。
+    });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       throw new Error(`SearXNG HTTP ${res.status}: ${body.slice(0, 200)}`);

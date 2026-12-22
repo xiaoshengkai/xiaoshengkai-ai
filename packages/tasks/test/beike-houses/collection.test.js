@@ -30,6 +30,9 @@ test("Beijing weekday windows, no wake-up catch-up outside slot", () => {
   assert.equal(windowKey(at("2026-12-22T10:15:00")), null);
   assert.equal(windowKey(at("2026-12-22T19:30:00")), "2026-12-22T19:30");
   assert.equal(windowKey(at("2026-12-22T20:00:00")), "2026-12-22T20:00");
+  assert.equal(windowKey(at("2026-12-22T21:30:00")), "2026-12-22T21:30");
+  assert.equal(windowKey(at("2026-12-22T22:00:00")), "2026-12-22T22:00");
+  assert.equal(windowKey(at("2026-12-22T22:30:00")), null);
   assert.equal(windowKey(at("2026-12-26T10:00:00")), null);
 });
 

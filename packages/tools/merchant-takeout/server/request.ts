@@ -18,6 +18,7 @@ export async function jsonResponse(req: Request, data: unknown, init?: ResponseI
 }
 
 export function persistedDataErrorResponse(error: unknown): NextResponse | null {
+  if(error instanceof InvalidPersistedDataError) console.error("[merchant-takeout] persisted_data_invalid",{errorType:error.name,issueCount:error.issues.length});
   return error instanceof InvalidPersistedDataError
     ? NextResponse.json({ ok: false, error: "店铺数据损坏", details: error.issues }, { status: 500 })
     : null;
@@ -30,6 +31,7 @@ export function withPersistedDataErrors<T extends unknown[]>(handler: (...args: 
     } catch (error) {
       const response = persistedDataErrorResponse(error);
       if (response) return response;
+      console.error("[merchant-takeout] handler_exception",{handler:handler.name || "anonymous",errorType:error instanceof Error ? error.name : typeof error,code:(error as {code?:string})?.code || null});
       throw error;
     }
   };

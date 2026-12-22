@@ -137,21 +137,29 @@ async function handleUrl(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const requestId=crypto.randomUUID();
+  const started=Date.now();
   try {
     const ct = req.headers.get("content-type") || "";
-    if (ct.includes("multipart/form-data")) {
-      return await handleFileUpload(req);
-    }
-    return await handleUrl(req);
+    const kind=ct.includes("multipart/form-data") ? "file":"url";
+    const response=kind==="file" ? await handleFileUpload(req):await handleUrl(req);
+    console.info("[file-qr] create_completed",{requestId,kind,status:response.status,durationMs:Date.now()-started});
+    return response;
   } catch (err) {
+    console.error("[file-qr] create_failed",{requestId,errorType:err instanceof Error ? err.name:typeof err,code:(err as {code?:string})?.code || null,durationMs:Date.now()-started});
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
   }
 }
 
 export async function GET() {
-  const items = listMedia().filter((m) => m.kind !== "chat-upload");
-  return NextResponse.json({ ok: true, items });
+  try {
+    const items = listMedia().filter((m) => m.kind !== "chat-upload");
+    return NextResponse.json({ ok: true, items });
+  } catch(error) {
+    console.error("[file-qr] list_failed",{errorType:error instanceof Error ? error.name:typeof error});
+    throw error;
+  }
 }
 
 export async function DELETE(req: NextRequest) {
@@ -160,8 +168,14 @@ export async function DELETE(req: NextRequest) {
   if (!token || typeof token !== "string") {
     return NextResponse.json({ ok: false, error: "missing token" }, { status: 400 });
   }
-  const ok = deleteMedia(token);
-  return NextResponse.json({ ok });
+  try {
+    const ok = deleteMedia(token);
+    console.info("[file-qr] delete_completed",{deleted:ok});
+    return NextResponse.json({ ok });
+  } catch(error) {
+    console.error("[file-qr] delete_failed",{errorType:error instanceof Error ? error.name:typeof error});
+    throw error;
+  }
 }
 
 export const fileQrHandlers = { GET, POST, DELETE };

@@ -10,6 +10,13 @@ import os from "node:os";
 import fs from "node:fs";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const probeWarnings=new Map<string,number>();
+function probeFailed(probe:string,error:unknown) {
+  if(process.platform!=="linux" && (probe==="network" || probe==="swap")) return;
+  if(Date.now()-(probeWarnings.get(probe) || 0)<60000) return;
+  probeWarnings.set(probe,Date.now());
+  console.warn("[server-status] probe_failed",{probe,errorType:error instanceof Error ? error.name:typeof error,code:(error as {code?:string})?.code || null});
+}
 
 function sampleCpu() {
   return os.cpus().map((c) => {
@@ -33,7 +40,8 @@ function sampleNet() {
       }
     }
     return { rx, tx };
-  } catch {
+  } catch (error) {
+    probeFailed("network",error);
     return null;
   }
 }
@@ -55,7 +63,8 @@ function diskInfo() {
       inodeFree,
       inodeUsage: inodeTotal > 0 ? Number((((inodeTotal - inodeFree) / inodeTotal) * 100).toFixed(1)) : 0,
     };
-  } catch {
+  } catch (error) {
+    probeFailed("disk",error);
     return null;
   }
 }
@@ -79,7 +88,8 @@ function swapInfo() {
       used,
       usage: Number(((used / total) * 100).toFixed(1)),
     };
-  } catch {
+  } catch (error) {
+    probeFailed("swap",error);
     return null;
   }
 }

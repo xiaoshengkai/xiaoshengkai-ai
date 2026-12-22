@@ -315,6 +315,8 @@ async function execute(action, request, match, cliPath, getBody) {
  */
 export function createCapabilityHandler({ actions, cliPath }) {
   const dispatch = async (request, context) => {
+    const requestId=crypto.randomUUID();
+    const started=Date.now();
     const params = await context.params;
     const segments = params.path || [];
     for (const action of actions) {
@@ -335,9 +337,12 @@ export function createCapabilityHandler({ actions, cliPath }) {
       };
 
       try {
-        return await execute(action, request, match, cliPath, getBody);
+        const response=await execute(action, request, match, cliPath, getBody);
+        if(response.status>=500) console.error("[capability] action_response_failed",{requestId,method:request.method,action:action.path,type:action.type,status:response.status,durationMs:Date.now()-started});
+        return response;
       } catch (err) {
         const status = err.status || 500;
+        console[status>=500 ? "error":"warn"]("[capability] action_exception",{requestId,method:request.method,action:action.path,type:action.type,status,errorType:err.name,code:err.code || null,durationMs:Date.now()-started});
         return json({ ok: false, error: err.message || String(err) }, status);
       }
     }

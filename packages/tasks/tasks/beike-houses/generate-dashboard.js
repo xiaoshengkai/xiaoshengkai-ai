@@ -270,6 +270,7 @@ td .title-link:hover{text-decoration:underline}
 .drawer-close{border:2px solid var(--ink);background:var(--yellow);padding:8px 12px;font-weight:800;cursor:pointer}.collection-drawer .collection-panel{margin-right:6px}
 .control-box{border-top:2px solid var(--ink);padding:16px 18px;background:var(--muted)}.control-box p{font-size:12px;line-height:1.7;margin-bottom:10px}.control-box button{border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);background:var(--yellow);padding:9px 12px;font-weight:800;cursor:pointer}.control-box button:disabled{opacity:.55;cursor:wait;box-shadow:none}.control-box button:focus-visible{outline:3px solid #4D7CFE;outline-offset:3px}.control-result{margin-top:12px;font:12px var(--font-mono);overflow-wrap:anywhere}
 body:has(.collection-drawer[open]){overflow:hidden}
+.resume-confirm{width:min(440px,90vw);margin:auto;padding:24px;border:3px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--bg);color:var(--ink)}.resume-confirm::backdrop{background:rgba(0,0,0,.45)}.resume-confirm h3{font-size:18px;margin-bottom:12px}.resume-confirm p{font-size:13px;line-height:1.8}.resume-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}.resume-actions button{padding:9px 14px;border:2px solid var(--ink);background:var(--bg);font-weight:800;cursor:pointer}.resume-actions button:last-child{background:var(--yellow)}
 @media(max-width:600px){.collection-drawer{width:100vw;padding:14px;border-left:0}.collection-toggle{margin-left:0}}
 .collection-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px;background:var(--yellow);border-bottom:3px solid var(--ink)}
 .collection-head h2{font-family:var(--font-title);font-size:17px;font-weight:800;margin:0}
@@ -307,7 +308,7 @@ body:has(.collection-drawer[open]){overflow:hidden}
    <dialog class="collection-drawer" id="collection-drawer" aria-labelledby="drawer-title">
    <div class="drawer-top"><h2 id="drawer-title">采集详情</h2><button type="button" class="drawer-close" id="collection-close" autofocus>关闭</button></div>
    <section class="collection-panel" aria-label="采集状态">
-     <header class="collection-head"><h2>采集状态</h2><span>工作日 10:00–20:00 · 北京时间</span></header>
+     <header class="collection-head"><h2>采集状态</h2><span>工作日 10:00–22:00 · 北京时间</span></header>
      ${banner}
      ${payload.verification ? `<div class="collection-alert" role="status"><span class="state-tag state-${payload.verification.ok ? "complete":"failed"}">手动验证${payload.verification.ok ? "成功":"失败"}</span><div class="alert-copy"><strong>${escapeHtmlText(payload.verification.name)}</strong><p>${escapeHtmlText(payload.verification.ok ? `HTTP ${payload.verification.httpStatus} · 页面解析 ${payload.verification.parsedCount} 套 · 符合条件 ${payload.verification.matchedCount} 套 · ${payload.verification.complete ? "完整":"部分数据"}` : `${payload.verification.code}：${payload.verification.error}`)}；本次实际请求 ${payload.verification.requests} 次。验证不会自动恢复定时采集。</p></div><time>${escapeHtmlText(formatTime(payload.verification.at))}</time></div>`:""}
      <div class="collection-overview"><div class="coverage-number">${completeCount}<small> / ${coverage.length} 小区</small></div><div class="coverage-copy"><p>${escapeHtmlText(payload.progress || "等待采集")}</p><div class="coverage-track" role="progressbar" aria-label="小区完整更新进度" aria-valuemin="0" aria-valuemax="${coverage.length || 1}" aria-valuenow="${completeCount}"><div class="coverage-fill" style="width:${coverage.length ? completeCount/coverage.length*100:0}%"></div></div></div></div>
@@ -316,6 +317,7 @@ body:has(.collection-drawer[open]){overflow:hidden}
      <details class="coverage-details"><summary>查看 ${coverage.length} 个小区的更新明细</summary><div class="coverage-scroll"><table class="coverage-table"><thead><tr><th scope="col">小区</th><th scope="col">预算</th><th scope="col">状态</th><th scope="col">本次采集时间</th><th scope="col">沿用数据来源时间</th></tr></thead><tbody>${coverage.map(c=>`<tr><td>${escapeHtmlText(c.name)}</td><td>≤${c.priceMax}万</td><td><span class="state-tag state-${c.complete ? "complete" : ["failed","partial","retry"].includes(c.status) ? c.status : "pending"}">${escapeHtmlText(c.complete ? "完整更新" : statusLabels[c.status] || "待采集")}</span>${c.error ? `<span class="row-error">${escapeHtmlText(c.error)}</span>`:""}</td><td class="time-cell">${escapeHtmlText(formatTime(c.fetchedAt))}</td><td class="time-cell">${escapeHtmlText(formatTime(!c.complete ? c.previousFetchedAt : null))}</td></tr>`).join("")}</tbody></table></div></details>
    </section>
    </dialog>
+   <dialog class="resume-confirm" id="resume-confirm" aria-labelledby="resume-title"><h3 id="resume-title">恢复定时采集？</h3><p>确认已人工处理登录或安全验证。Mac 接收成功后恢复后续正常窗口，不立即抓取房源。</p><form method="dialog" class="resume-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认恢复</button></form></dialog>
   <div class="sect-title">${changesTitle}</div>
   <div class="chg-grid">${render(payload.changes)}</div>
    <div class="sect-title">房源观察（默认≤99万 · 指定小区≤75/105万 · 三室+）</div>
@@ -323,7 +325,7 @@ body:has(.collection-drawer[open]){overflow:hidden}
    <div class="sect-title">房源观察（≤99万 · 二室+ · 御景华庭三至五期指定南北区）</div>
   <div id="groups2"></div>
 </div>
-<div class="footer">数据来源 sx.ke.com（贝壳）· 工作日10:00–19:30分时采集，20:00汇总；周末保留，周一对比最近工作日 · 电梯按总层数≥7推断<br>页面生成 ${payload.fetchedAt} · 未更新数据不代表今日观察；列表归属未经新增详情核验，房源状态以贝壳为准；只对两日均完整的小区计算变化</div>
+<div class="footer">数据来源 sx.ke.com（贝壳）· 工作日10:00–21:30分时采集，22:00汇总；周末保留，周一对比最近工作日 · 电梯按总层数≥7推断<br>页面生成 ${payload.fetchedAt} · 未更新数据不代表今日观察；列表归属未经新增详情核验，房源状态以贝壳为准；只对两日均完整的小区计算变化</div>
 <script id="payload" type="application/json">${jsonForScript(payload)}</script>
 <script>
 (function(){
@@ -342,7 +344,12 @@ body:has(.collection-drawer[open]){overflow:hidden}
      var command=data.command;
      var labels={pending:"等待 Mac 接收（10分钟内有效）",running:"Mac 执行中；若长时间无回执，请人工检查，不自动重跑",succeeded:"Mac 已恢复：等待下一正常采集窗口，不立即抓取",failed:"恢复失败",expired:"指令已过期，未执行"};
      controlResult.textContent=(command ? labels[command.status] || "未知指令状态" : "尚无恢复指令")+(command && command.error ? "："+command.error:"")+(data.lastMacSeenAt ? " · Mac 最近连接："+new Date(data.lastMacSeenAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"}):" · 尚未收到 Mac 连接");
-     controlButton.disabled=!!command && ["pending","running"].includes(command.status);
+      controlButton.disabled=!!command && ["pending","running"].includes(command.status);
+      if(command && command.status==="succeeded" && (!payload.pause || Date.parse(command.finishedAt)>Date.parse(payload.pause.at))){
+        openButton.textContent="采集详情 · 等待定时窗口";
+        var alert=drawer.querySelector('.collection-panel > .collection-alert');
+        if(payload.pause && alert){alert.querySelector('.state-tag').textContent="已恢复";alert.querySelector('strong').textContent="等待下一正常采集窗口";alert.querySelector('p').textContent="Mac 已确认恢复，不立即抓取。";}
+      }
    }
    async function checkControl(){
      if(!drawer.open)return;
@@ -351,19 +358,24 @@ body:has(.collection-drawer[open]){overflow:hidden}
        if(response.status===401){controlResult.textContent="请先登录后再恢复采集。";controlButton.disabled=false;return;}
        var data=await response.json();if(!response.ok || !data.ok)throw new Error(data.error || "状态读取失败");
        showControl(data);
-     }catch(error){controlResult.textContent=error.message;}
+      }catch(error){console.error("[beike-control] status failed",error.message);controlResult.textContent=error.message;}
      finally{clearTimeout(controlTimer);if(drawer.open)controlTimer=setTimeout(checkControl,5000);}
    }
    drawer.addEventListener("close",function(){clearTimeout(controlTimer);});
-   controlButton.addEventListener("click",async function(){
-     if(!confirm("确认已人工处理登录或安全验证？仅恢复后续定时采集，不立即抓取。"))return;
+   var confirmDialog=document.getElementById("resume-confirm");
+   controlButton.addEventListener("click",function(){confirmDialog.returnValue="cancel";confirmDialog.showModal();});
+   confirmDialog.addEventListener("close",async function(){
+     controlButton.focus();
+     if(confirmDialog.returnValue!=="confirm")return;
      controlButton.disabled=true;
+     controlResult.textContent="正在提交恢复指令…";
+     console.info("[beike-control] resume requested");
      try{
        var response=await fetch(controlUrl,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"resume"})});
        if(response.status===401){location.href="/ai/login";return;}
        var data=await response.json();if(!response.ok || !data.ok)throw new Error(data.error || "提交失败");
-       showControl(data);checkControl();
-     }catch(error){controlResult.textContent=error.message;controlButton.disabled=false;}
+        console.info("[beike-control] queued",data.command && data.command.id,data.command && data.command.status);showControl(data);checkControl();
+      }catch(error){console.error("[beike-control] submit failed",error.message);controlResult.textContent="恢复未提交："+error.message;controlButton.disabled=false;}
    });
 
   function renderGroups(containerId, groups) {

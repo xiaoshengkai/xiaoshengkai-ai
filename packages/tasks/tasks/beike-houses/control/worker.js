@@ -26,9 +26,10 @@ export async function pollControl({remote,resume=()=>run({resume:true}),publish=
   }
   const command=await remote("claim");
   if(!command) return;
+  console.info("[beike-control] command_received",{commandId:command.id,action:command.action});
   const result={id:command.id,ok:false};
   try{validateResume(command,now());}
-  catch(error){result.error=error.message;await remote("ack",result);return;}
+  catch(error){console.warn("[beike-control] command_rejected",{commandId:command.id,errorType:error.name});result.error=error.message;await remote("ack",result);return;}
   if(receipt?.id===command.id) {await remote("ack",receipt.result || {id:command.id,ok:false,error:"重复指令，拒绝重跑"});return;}
   receipt={id:command.id,result:null,acknowledged:false};
   write(receipt); // 先记执行意图，异常后拒绝重复恢复。
@@ -36,10 +37,12 @@ export async function pollControl({remote,resume=()=>run({resume:true}),publish=
     const resumed=await resume();
     if(!resumed?.resumed) throw new Error("Mac未确认恢复");
     result.ok=true;
-  } catch(error){result.error=String(error.message).slice(0,1000);}
+    console.info("[beike-control] resume_succeeded",{commandId:command.id});
+  } catch(error){console.error("[beike-control] resume_failed",{commandId:command.id,errorType:error.name,code:error.code || null});result.error=String(error.message).slice(0,1000);}
   receipt.result=result;write(receipt);
   await remote("ack",result);
   receipt.acknowledged=true;write(receipt);
+  console.info("[beike-control] acknowledged",{commandId:command.id,ok:result.ok});
   // 恢复回执与页面刷新分开；刷新失败不会重新执行恢复。
   if(result.ok) await publish();
 }

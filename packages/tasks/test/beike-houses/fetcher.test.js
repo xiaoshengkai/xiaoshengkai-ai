@@ -64,7 +64,7 @@ test("entry persists pause across days and can finalize/publish without website 
       const first=await run({now:new Date("2026-12-22T10:00:00+08:00")});
       assert.equal(first.paused.code,"FORBIDDEN");
       assert.equal(calls,1);
-      await run({now:new Date("2026-12-22T20:00:00+08:00")});
+      await run({now:new Date("2026-12-22T22:00:00+08:00")});
       await run({now:new Date("2026-12-23T10:00:00+08:00")});
       assert.equal(calls,1);
       const root=process.env.BEIKE_DATA_DIR;

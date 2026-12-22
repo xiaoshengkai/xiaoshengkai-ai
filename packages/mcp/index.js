@@ -56,7 +56,12 @@ server.tool = (name, description, schema, handler) =>
     console.log(`[mcp] ▶ 调用工具: ${name}`);
     const t0 = Date.now();
     try {
-      return await handler(args, extra);
+      const result=await handler(args, extra);
+      if(result?.isError) console.error("[mcp] tool_result_failed",{tool:name,durationMs:Date.now()-t0});
+      return result;
+    } catch(error) {
+      console.error("[mcp] tool_exception",{tool:name,errorType:error.name,code:error.code || null,durationMs:Date.now()-t0});
+      throw error;
     } finally {
       console.log(`[mcp] ■ 工具完成: ${name} 耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     }

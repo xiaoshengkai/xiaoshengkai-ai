@@ -111,7 +111,9 @@ test("cli 原语: notFound 映射 → 404", async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("cli 原语: 子进程失败 → 500 {ok:false}", async () => {
+test("cli 原语: 子进程失败 → 500 {ok:false}", async (t) => {
+  const logs=[];
+  t.mock.method(console,"error",(...args)=>logs.push(args));
   const { tmp, cliPath } = makeTmpCli();
   const handler = createCapabilityHandler({
     cliPath,
@@ -121,6 +123,12 @@ test("cli 原语: 子进程失败 → 500 {ok:false}", async () => {
   assert.equal(res.status, 500);
   const data = await res.json();
   assert.equal(data.ok, false);
+  const diagnostic=logs.find(args=>args[0]==="[capability] action_exception");
+  assert.ok(diagnostic);
+  assert.equal(diagnostic[1].action,"/boom");
+  assert.equal(diagnostic[1].status,500);
+  assert.equal(typeof diagnostic[1].requestId,"string");
+  assert.equal("body" in diagnostic[1],false);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

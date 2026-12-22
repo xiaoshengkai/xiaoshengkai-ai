@@ -21,7 +21,7 @@ function setTweakStatus(executionId, status, error) {
       error: error || null,
     };
     writeState(dir, state);
-  } catch { /* ignore */ }
+  } catch (err) { console.error("[tweak-auto] status_write_failed",{executionId,status,errorType:err.name,code:err.code || null}); }
 }
 
 export async function tweakAuto(executionId, feedback, images, pages, mode) {

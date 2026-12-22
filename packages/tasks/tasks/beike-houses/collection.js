@@ -12,14 +12,14 @@ export function beijingTime(now = new Date()) {
 export function windowKey(now = new Date()) {
   const {date,hour,minute,weekday} = beijingTime(now);
   // launchd 唤醒补触发仅在日历点后五分钟内接受，不追赶遗漏窗口。
-  if (weekday === 0 || weekday === 6 || hour < 10 || hour > 20 || (hour === 20 && minute > 4)) return null;
+  if (weekday === 0 || weekday === 6 || hour < 10 || hour > 22 || (hour === 22 && minute > 4)) return null;
   if (minute % 30 > 4) return null;
   return `${date}T${String(hour).padStart(2,"0")}:${minute < 30 ? "00":"30"}`;
 }
 const terminal = new Set(["CAPTCHA", "FORBIDDEN", "RATE_LIMIT", "LOGIN_WALL", "NO_COOKIE"]);
 export async function collectWindow(day, { now = new Date(), fetchCommunity, save }) {
   const slot = windowKey(now);
-  if (!slot || slot.endsWith("T20:00") || day.paused || day.windows.includes(slot) || day.requests >= config.maxRequests) return;
+  if (!slot || slot.endsWith("T22:00") || day.paused || day.windows.includes(slot) || day.requests >= config.maxRequests) return;
   day.windows.push(slot);
   save(day); // 先占用窗口；崩溃后不重复放大请求。
   let count = 0;

@@ -43,10 +43,10 @@ install_agent() {
   </array>
   <key>StartCalendarInterval</key>
   <array>
-$(for day in 1 2 3 4 5; do for hour in {10..19}; do for minute in 0 30; do
+$(for day in 1 2 3 4 5; do for hour in {10..21}; do for minute in 0 30; do
   printf '    <dict><key>Weekday</key><integer>%s</integer><key>Hour</key><integer>%s</integer><key>Minute</key><integer>%s</integer></dict>\n' "$day" "$hour" "$minute"
 done; done
-printf '    <dict><key>Weekday</key><integer>%s</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>\n' "$day"
+printf '    <dict><key>Weekday</key><integer>%s</integer><key>Hour</key><integer>22</integer><key>Minute</key><integer>0</integer></dict>\n' "$day"
 done)
   </array>
   <key>StandardOutPath</key><string>/dev/null</string>
@@ -56,7 +56,7 @@ done)
 EOF
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "✅ ${LABEL} 已装载（工作日10:00–19:30每半小时、20:00汇总；日志 logs/tasks/tasks-YYYY-MM-DD.log）"
+  echo "✅ ${LABEL} 已装载（工作日10:00–21:30每半小时、22:00汇总；日志 logs/tasks/tasks-YYYY-MM-DD.log）"
   echo "   运行前请确认 macOS 时区为 Asia/Shanghai；不自动 kickstart，防意外访问"
 }
 

@@ -465,7 +465,7 @@ logs/
 
 `packages/tasks/tasks/beike-houses/`：25个用户指定小区ID定向观察，取消板块扫描。默认≤99万；悦隽府/中天观樾诚品/宝龙世家(越城区)≤75万，星尚·悦湖苑≤105万；一般三室+，御景华庭三期及四/五期南北区允许二室。五个重点（金地·蘭悦、星尚·悦湖苑、凤鸣湾、天樾东府、樾芯城）优先，其他按配置顺序。公开仪表盘 `/ai/tasks/beike-houses`。
 
-- **调度与运行限制**：Mac LaunchAgent `com.xiaoshengkai.beike-houses`，工作日北京时间10:00–19:30每半小时触发、20:00汇总。`collection.js`窗口校验容许延迟五分钟，错过不追赶；每窗口最多2小区，每小区每天最多2次尝试（仅网络/5xx重试），单日最多60次实际HTTP请求、请求间隔至少30秒。`run-lock.js`独占创建PID锁，活进程不按时间接管，finally只释放自己的锁。HTTP handler及任务入口在非Mac拒绝执行。安装脚本要求本机UTC+8、普通用户gui域，日志走统一tasks日文件。
+- **调度与运行限制**：Mac LaunchAgent `com.xiaoshengkai.beike-houses`，工作日北京时间10:00–21:30每半小时触发、22:00汇总。`collection.js`窗口校验容许延迟五分钟，错过不追赶；每窗口最多2小区，每小区每天最多2次尝试（仅网络/5xx重试），单日最多60次实际HTTP请求、请求间隔至少30秒。`run-lock.js`独占创建PID锁，活进程不按时间接管，finally只释放自己的锁。HTTP handler及任务入口在非Mac拒绝执行。安装脚本要求本机UTC+8、普通用户gui域，日志走统一tasks日文件。
 - **持久化链路**：`progress/YYYY-MM-DD.json`记录窗口占用、结果及实际请求预算（每次请求前写入）；`pause.json`跨日保留暂停原因；`store.js`原子写进度/快照/registry/status。每窗口发布进度快照、20点标记final，`snapshots/YYYY-MM-DD.json`与`current.json`包含rulesKey/逐小区完整性/实际采集时间。上传失败只需`--publish-only`，不重抓；次工作日会补做上一未final快照汇总，不请求历史日期。registry仅记录当天真实观察，未更新范围不标下架。快照保留90天。
 - **双通道 + 自动降级**（fetcher）：主通道 node fetch（请求头拟浏览器化）；**任何失败**（fetch failed/CAPTCHA/5xx）→ 降级浏览器通道（browser-ipc.js 走 browser-harness 守护进程 IPC，socket 缺失自动拉起守护进程）并整体切通道；失败日志带 undici err.cause 链
 - **错误与完整性**：单一Node HTTP通道，无浏览器兜底、无递归拆分、无详情批量请求。CAPTCHA/安全验证/403/429/登录失效/无Cookie立即暂停全局、发一次本机通知；429保留Retry-After，人工`--resume`也不能早于该时间。`--resume`只解除暂停、不立即抓取。未知页面不得当零房源；满页、混入推荐、显示总数大于解析结果时标partial，旧房源和真实日期保留。范围规则变化重建基线；只有两日相同规则且均完整的小区才比较，消失仅称“未检出”，不称成交。

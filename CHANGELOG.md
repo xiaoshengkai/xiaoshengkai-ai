@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-22 — 延长采集时段、恢复交互与跨模块诊断日志
+
+- 工作日采集延长至21:30、22:00汇总，预算不变；恢复确认改为项目黄黑风格dialog，成功回执后更新旧页面的暂停标识，提交失败显式显示。
+- 生产控制API按配置的公网来源校验，不以反向代理内部request.url作公网Origin比较；保留跨站拒绝，增加requestId/commandId、拒绝原因和执行回执日志。
+- 日志覆盖tools（二维码创建/删除、状态探针、店铺公共异常边界及证据抓取）、共享capability/LLM配置、ai-chat设置/服务健康状态变化、工作流微调状态持久化、MCP工具结果/异常、搜索请求状态/耗时，以及贝壳HTTP/页面分类/解析过滤/持久化。新增字段不记录凭据或业务正文，高频探针限频；不把可选文件缺失等预期分支都记为故障。
+
 ## 2026-12-22 — 任务能力边界和测试目录统一
 
 - 贝壳恢复控制代码集中`tasks/beike-houses/control/`（store/handler/worker/cli/install），业务处理器移出公共lib；相关测试集中`packages/tasks/test/beike-houses/control/`。

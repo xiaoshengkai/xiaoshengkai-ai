@@ -17,7 +17,8 @@ const SELECTION_PATH = path.join(SETTINGS_DIR, "selection.json");
 export function readProviders() {
   try {
     return JSON.parse(fs.readFileSync(PROVIDERS_PATH, "utf-8"));
-  } catch {
+  } catch (error) {
+    if(error.code!=="ENOENT") console.error("[llm-config] providers_read_failed",{file:PROVIDERS_PATH,errorType:error.name,code:error.code || null});
     return {};
   }
 }
@@ -25,7 +26,8 @@ export function readProviders() {
 export function readSelection() {
   try {
     return JSON.parse(fs.readFileSync(SELECTION_PATH, "utf-8"));
-  } catch {
+  } catch (error) {
+    if(error.code!=="ENOENT") console.error("[llm-config] selection_read_failed",{file:SELECTION_PATH,errorType:error.name,code:error.code || null});
     return {};
   }
 }

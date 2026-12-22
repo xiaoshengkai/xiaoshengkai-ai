@@ -41,7 +41,7 @@ function readSearchProvider() {
     const raw = fs.readFileSync(path.join(PROJECT_ROOT, "data", "settings", "search.json"), "utf-8");
     const cfg = JSON.parse(raw);
     if (cfg?.provider === "deepseek" || cfg?.provider === "firecrawl") return cfg.provider;
-  } catch { /* 缺文件/坏 JSON → auto */ }
+  } catch (error) { if(error.code!=="ENOENT") console.error("[search-service] settings_read_failed",{errorType:error.name,code:error.code || null}); }
   return "auto";
 }
 
@@ -142,7 +142,7 @@ async function checkSearxng() {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch(`${searxngBase}/healthz`, { signal: controller.signal });
+    const res = await fetch(`${searxngBase}/healthz`, { signal: controller.signal,headers:{"X-Real-IP":"127.0.0.1"} });
     clearTimeout(timer);
     return res.ok;
   } catch {
@@ -151,8 +151,12 @@ async function checkSearxng() {
 }
 
 const server = http.createServer(async (req, res) => {
+  const started=Date.now();
   const url = new URL(req.url, `http://${HOST}`);
   const route = `${req.method} ${url.pathname}`;
+  if(!["/health","/ready"].includes(url.pathname)) res.once("finish",()=>{
+    console[res.statusCode>=500 ? "error":"info"]("[search-service] request_completed",{method:req.method,route:url.pathname,status:res.statusCode,durationMs:Date.now()-started});
+  });
 
   if (route === "GET /health") {
     return json(res, 200, { ok: true });
@@ -169,11 +173,17 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  if (route === "GET /search") return handleSearch(url, res);
-  if (route === "GET /scrape") return handleScrape(url, res);
-  if (route === "GET /map") return handleMap(url, res);
-  if (route === "GET /crawl") return handleCrawl(url, res);
-  if (route === "GET /parse") return handleParse(url, res);
+  try {
+    if (route === "GET /search") return await handleSearch(url, res);
+    if (route === "GET /scrape") return await handleScrape(url, res);
+    if (route === "GET /map") return await handleMap(url, res);
+    if (route === "GET /crawl") return await handleCrawl(url, res);
+    if (route === "GET /parse") return await handleParse(url, res);
+  } catch(error) {
+    console.error("[search-service] request_exception",{method:req.method,route:url.pathname,errorType:error.name,code:error.code || null,durationMs:Date.now()-started});
+    if(!res.headersSent) return json(res,502,{ok:false,error:"搜索服务调用失败"});
+    res.end();return;
+  }
 
   json(res, 404, { ok: false, error: "not found" });
 });

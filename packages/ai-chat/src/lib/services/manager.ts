@@ -32,6 +32,14 @@ export type ManagedService = {
 const PROJECT_ROOT = path.resolve(process.cwd(), "..", "..");
 const SERVICES_DIR = path.join(PROJECT_ROOT, "packages", "services");
 const pending = new Map<string, number>();
+const lastHealth = new Map<string, ServiceStatus>();
+function recordHealth(service: ServiceDef,status: ServiceStatus,httpStatus?:number,errorType?:string) {
+  if(lastHealth.get(service.id)!==status) {
+    console[status==="running" ? "info":"warn"]("[services] health_changed",{serviceId:service.id,previous:lastHealth.get(service.id) || "unchecked",status,httpStatus,errorType});
+    lastHealth.set(service.id,status);
+  }
+  return status;
+}
 
 export function statusFromHealth(ok: boolean): ServiceStatus {
   return ok ? "running" : "stopped";
@@ -82,11 +90,11 @@ async function checkHealth(service: ServiceDef): Promise<ServiceStatus> {
       signal: AbortSignal.timeout(1500),
       headers: { "X-Real-IP": "127.0.0.1" }, // 本机健康检查，供 SearXNG 识别调用方。
     });
-    return res.ok ? "running" : startingStatus(service);
-  } catch {
+    return recordHealth(service,res.ok ? "running" : startingStatus(service),res.status);
+  } catch (error) {
     const status = startingStatus(service);
     if (status === "stopped") pending.delete(service.id);
-    return status;
+    return recordHealth(service,status,undefined,error instanceof Error ? error.name:typeof error);
   }
 }
 

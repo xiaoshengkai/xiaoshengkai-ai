@@ -42,7 +42,8 @@ export function loadPreviousSnapshot(date) {
   if (!files.length) return null;
   try {
     return JSON.parse(fs.readFileSync(path.join(SNAP_DIR, files[files.length - 1]), "utf-8"));
-  } catch {
+  } catch (error) {
+    console.error("[beike-store] previous_snapshot_read_failed",{date,errorType:error.name,code:error.code || null});
     return null;
   }
 }
@@ -52,7 +53,8 @@ export function loadTodaySnapshot(date) {
   if (!fs.existsSync(f)) return null;
   try {
     return JSON.parse(fs.readFileSync(f, "utf-8"));
-  } catch {
+  } catch (error) {
+    console.error("[beike-store] snapshot_read_failed",{date,errorType:error.name,code:error.code || null});
     return null;
   }
 }
@@ -60,7 +62,8 @@ export function loadTodaySnapshot(date) {
 export function loadRegistry() {
   try {
     return JSON.parse(fs.readFileSync(REGISTRY_FILE, "utf-8"));
-  } catch {
+  } catch (error) {
+    if(error.code!=="ENOENT") console.error("[beike-store] registry_read_failed",{errorType:error.name,code:error.code || null});
     return {};
   }
 }
@@ -89,7 +92,8 @@ const STATUS_FILE = path.join(DATA_DIR, "status.json");
 export function readStatus() {
   try {
     return JSON.parse(fs.readFileSync(STATUS_FILE, "utf-8"));
-  } catch {
+  } catch (error) {
+    if(error.code!=="ENOENT") console.error("[beike-store] status_read_failed",{errorType:error.name,code:error.code || null});
     return { lastRun: null, lastOk: null, lastError: null, dataDate: null, baselineDate: null };
   }
 }

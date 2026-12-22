@@ -35,7 +35,8 @@ export function readProviders(): Providers {
   if (!fs.existsSync(PROVIDERS_FILE)) return {};
   try {
     return JSON.parse(fs.readFileSync(PROVIDERS_FILE, "utf-8"));
-  } catch {
+  } catch (error) {
+    console.error("[settings] providers_read_failed",{errorType:error instanceof Error ? error.name:typeof error});
     return {};
   }
 }
@@ -50,7 +51,8 @@ export function readSelection(): Selection {
   if (!fs.existsSync(SELECTION_FILE)) return {} as Selection;
   try {
     return JSON.parse(fs.readFileSync(SELECTION_FILE, "utf-8"));
-  } catch {
+  } catch (error) {
+    console.error("[settings] selection_read_failed",{errorType:error instanceof Error ? error.name:typeof error});
     return {} as Selection;
   }
 }
@@ -65,7 +67,8 @@ export function readEgress(): EgressConfig {
   if (!fs.existsSync(EGRESS_FILE)) return { ...DEFAULT_EGRESS };
   try {
     return { ...DEFAULT_EGRESS, ...JSON.parse(fs.readFileSync(EGRESS_FILE, "utf-8")) };
-  } catch {
+  } catch (error) {
+    console.error("[settings] egress_read_failed",{errorType:error instanceof Error ? error.name:typeof error});
     return { ...DEFAULT_EGRESS };
   }
 }
@@ -80,7 +83,8 @@ export function readSearchSettings(): SearchSettings {
   if (!fs.existsSync(SEARCH_FILE)) return { ...DEFAULT_SEARCH };
   try {
     return { ...DEFAULT_SEARCH, ...JSON.parse(fs.readFileSync(SEARCH_FILE, "utf-8")) };
-  } catch {
+  } catch (error) {
+    console.error("[settings] search_read_failed",{errorType:error instanceof Error ? error.name:typeof error});
     return { ...DEFAULT_SEARCH };
   }
 }
@@ -100,7 +104,8 @@ export function readAuthPaths(): AuthPathsConfig {
         ? parsed.protected.map((s: unknown) => String(s).trim()).filter(Boolean)
         : [],
     };
-  } catch {
+  } catch (error) {
+    console.error("[settings] auth_paths_read_failed",{errorType:error instanceof Error ? error.name:typeof error});
     return { ...DEFAULT_AUTH_PATHS };
   }
 }

@@ -45,8 +45,10 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     fs.renameSync(temp,persisted);
     let response;
     const header=cookieHeader(jar,url);
+    const started=Date.now();
     try { response=await fetchImpl(url,{ headers:{Accept:"text/html",Cookie:header},redirect:"manual",signal:AbortSignal.timeout(20000) }); }
-    catch { throw new FetchError("网络故障或请求超时；留到后续窗口有限重试", "NETWORK"); }
+    catch (error) { console.error("[beike-fetch] request_failed",{communityId:community.id,errorType:error.name,code:error.cause?.code || error.code || null,durationMs:Date.now()-started});throw new FetchError("网络故障或请求超时；留到后续窗口有限重试", "NETWORK"); }
+    console.info("[beike-fetch] response",{communityId:community.id,status:response.status,hop,durationMs:Date.now()-started});
     if (response.status===403) throw new FetchError("HTTP 403：访问受限，需人工检查", "FORBIDDEN");
     if (response.status===429) {
       const error=new FetchError("HTTP 429：平台限流，需人工确认恢复", "RATE_LIMIT");
@@ -66,6 +68,7 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     if (!response.ok) throw new FetchError(`HTTP ${response.status}，停止本轮`, "HTTP");
     const html=await response.text();
     const status=pageStatus(html);
+    console.info("[beike-fetch] page_classified",{communityId:community.id,status:status || "listing_candidate",bytes:Buffer.byteLength(html),hasListingContainer:/<ul\b[^>]*class="sellListContent"/.test(html)});
     if (status==="CAPTCHA") throw new FetchError("检测到验证码或安全验证，采集暂停", "CAPTCHA");
     if (status==="LOGIN_WALL") throw new FetchError("页面要求登录，请重新登录", "LOGIN_WALL");
     if (!/<ul\b[^>]*class="sellListContent"/.test(html)) throw new FetchError("页面结构未识别，不能视为零房源", "PARSE");
@@ -73,6 +76,7 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     // 满页或混入附近推荐均不能证明目标范围完整；不再展开查询。
     const complete=parsed.houses.length<config.pageSize && (parsed.total===null || parsed.total<=parsed.houses.length) && parsed.houses.every(h=>h.resblockId===community.id) && !(/ershoufang\/\d+\.html/.test(html) && parsed.houses.length===0);
     const houses=parsed.houses.filter(h=>h.resblockId===community.id && h.rooms>=community.minRooms && h.totalPrice>0 && h.totalPrice<=community.priceMax);
+    console.info("[beike-fetch] parsed",{communityId:community.id,parsed:parsed.houses.length,matched:houses.length,complete,communityMatches:parsed.houses.filter(h=>h.resblockId===community.id).length});
     return { complete, houses, requests:count, httpStatus:response.status, parsedCount:parsed.houses.length, fetchedAt:new Date(now()).toISOString() };
   }
   throw new FetchError("重定向过多，停止访问", "HTTP");

@@ -32,7 +32,7 @@ async function publish(day, previous, final) {
     house.priceChanges=Math.max(0,record.priceHistory.length-1);
   }
   saveRegistry(registry);
-  // 每个窗口就落盘，20:00 标记最终版；页面/上传失败不需要重抓。
+  // 每个窗口就落盘，22:00 标记最终版；页面/上传失败不需要重抓。
   saveSnapshot(day.date,summary.houses,{...summary.meta,final});
   const done=Object.values(summary.meta.communities).filter(c=>c.complete).length;
   const file=generateDashboard({date:day.date,fetchedAt:new Date().toISOString(),houses:summary.houses,changes:summary.changes,baselineDate:summary.baselineDate,groupLabels:{watchlist:"关注小区（按优先级）"},coverage:summary.meta.communities,pause:day.paused || null,verification:day.verification || null,status:{ok:!day.paused,at:new Date().toISOString(),error:day.paused?.reason || null},progress:`${final ? "当日汇总":"采集中"}：完整更新 ${done}/${config.communities.length}；请求 ${day.requests}/${config.maxRequests}`});
@@ -91,7 +91,7 @@ export async function run({ now=new Date(), resume=false, publishOnly=false, ver
       }
     }
     const previous=loadPreviousSnapshot(date);
-    if(!publishOnly && hour<20) {
+    if(!publishOnly && hour<22) {
       const alreadyPaused=Boolean(day.paused);
       await collectWindow(day,{now,fetchCommunity,save});
       if(day.paused) {
@@ -99,7 +99,7 @@ export async function run({ now=new Date(), resume=false, publishOnly=false, ver
         if(!alreadyPaused) await notifyPause(day.paused);
       }
     }
-    await publish(day,previous,hour>=20 || Boolean(day.finalizedAt));
+    await publish(day,previous,hour>=22 || Boolean(day.finalizedAt));
     save();
     return {ok:!day.paused,requests:day.requests,paused:day.paused || null};
   } finally { release(); }

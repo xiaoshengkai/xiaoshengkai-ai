@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-23 — Skill 系统升级为 opencode 式（支持脚本与资源引入）
+
+- loadSkill 传 name 时除返回 SKILL.md 全文外，追加 Base directory 绝对路径和 <skill_files> 资源文件清单，相对路径以 Base directory 为基准，对齐 opencode。
+- agent 提示分模式补充：plan/build 用 readFile 按 Base directory 读 references/assets；build 模式用 exec 在 skill 目录跑 scripts。
+- 新增 huashu-design 设计 skill（完整目录包：references/ + assets/ + scripts/ + demos/），支持网页/App原型/PPT/信息图/动画等设计产出。
+
 ## 2026-12-23 — 房源观察取消户型限制
 
 - 25小区统一查询不带户型码的列表，只按小区ID和各自75/99/105万预算过滤；页面合并为不限户型房源观察。

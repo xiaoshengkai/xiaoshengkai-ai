@@ -109,7 +109,9 @@ const TOOLS_PROMPT_CORE = `
 `.trim();
 
 const TOOLS_PROMPT_SKILL = `
-- loadSkill(加载技能)
+- loadSkill(加载技能): 不传 name 列出所有可用技能；传 name 加载完整内容。
+  返回含 Base directory（绝对路径）和 <skill_files> 资源文件清单；skill 内的相对路径（references/、assets/、scripts/ 等）均以 Base directory 为基准。
+  读 skill 的手册/样张/组件/数据 → readFile({ filePath: "<Base directory>/references/xxx.md" })（可先用 readDirectory 看目录结构）
 `.trim();
 
 const TOOLS_PROMPT_XHS = `
@@ -143,7 +145,9 @@ const TOOLS_PROMPT_SEARCH = `
 `.trim();
 
 const TOOLS_PROMPT_WRITE = `
-- exec(执行Shell)
+- exec(执行Shell): 可在项目根或 skills/ 目录下运行脚本。
+  skill 脚本: exec({ command: "python3 scripts/xxx.py 参数", workdir: "<skill Base directory>" })
+  （skill 的 Base directory 由 loadSkill 返回；SKILL.md 里的 $HD 即指该目录）
 
 - Chroma知识库(写入): addKnowledge/updateKnowledge/deleteKnowledge/restoreKnowledgeById
   库表: shared(规则/偏好) chat(日常/主题笔记)  database和collection必须同时传

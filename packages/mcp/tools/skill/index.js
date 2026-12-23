@@ -39,10 +39,22 @@ function discoverSkills() {
     .filter(Boolean);
 }
 
+// 递归列出 skill 目录下所有资源文件（相对路径），供 agent 用 readFile/exec 定位
+function listFiles(dir, base, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(base, full);
+    if (entry.isDirectory()) listFiles(full, base, out);
+    else out.push(rel);
+  }
+  return out;
+}
+
 export function register(server) {
   server.tool(
     "loadSkill",
-    "加载指定 skill 的完整知识内容。不传 name 时返回所有可用 skill 列表（含名称和简短描述），AI 可根据描述选择合适的 skill 后再次调用并传入 name 加载完整内容。",
+    "加载指定 skill 的完整知识内容。不传 name 时返回所有可用 skill 列表（含名称和简短描述）；传 name 时返回 SKILL.md 全文、Base directory 绝对路径及 skill 目录下的资源文件清单（<skill_files>），相对路径均以 Base directory 为基准。",
     {
       name: z.string().optional().describe("skill 名称，不传则返回可用 skill 列表"),
     },
@@ -62,7 +74,17 @@ export function register(server) {
         }
 
         const content = fs.readFileSync(skillFile, "utf-8");
-        return { content: [{ type: "text", text: content }] };
+        const skillDir = path.join(SKILLS_DIR, name);
+        const files = listFiles(skillDir, skillDir);
+        const body = `${content}
+
+Base directory for this skill: ${skillDir}
+Relative paths in this skill (references/, assets/, scripts/ 等) 均相对于此目录。
+
+<skill_files>
+${files.join("\n")}
+</skill_files>`;
+        return { content: [{ type: "text", text: body }] };
       } catch (err) {
         return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: err.message }) }] };
       }

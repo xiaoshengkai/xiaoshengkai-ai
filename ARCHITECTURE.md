@@ -204,8 +204,8 @@ code/    — 编码记忆，按项目名分 collection
 ## SKILL 系统
 
 ```
-Skills = 知识（What）   ← 静态 SKILL.md 文件，描述"怎么做得好"
-MCP    = 执行（How）    ← 工具函数，执行具体操作
+Skills = 知识 + 资源 + 脚本（What）   ← 目录包：SKILL.md 入口 + references/ 手册 + assets/ 样张/组件 + scripts/ 脚本
+MCP    = 执行（How）                   ← 工具函数，执行具体操作（file 读资源、exec 跑脚本）
 ```
 
 ```
@@ -213,11 +213,11 @@ MCP    = 执行（How）    ← 工具函数，执行具体操作
   → route.ts 启动时扫描 packages/skills/ 目录，构建 SKILL_LIST
   → SKILL_LIST 注入 system prompt（<available_skills> 段，读 SKILL.md 的 frontmatter）
   → AI 根据用户需求判断是否需要加载 skill
-  → AI 调用 loadSkill({ name }) 获取完整 SKILL.md 内容
-  → AI 按 SKILL 指引执行
+  → AI 调用 loadSkill({ name }) 获取 SKILL.md 全文 + Base directory + 资源文件清单
+  → AI 按 SKILL 指引执行：readFile 读 references/assets，exec 在 skill 目录跑 scripts（build 模式）
 ```
 
-目录：`packages/skills/` 下 image-styles（73 种图片风格）/ blog / github-gem-seeker / xiaohongshu-note / task，每个含 `SKILL.md`。
+目录：`packages/skills/` 下 image-styles（73 种图片风格）/ blog / github-gem-seeker / xiaohongshu-note / task / huashu-design（设计 skill，含 references/assets/scripts 完整目录包），每个含 `SKILL.md`。
 
 ## 工具系统与媒体库
 

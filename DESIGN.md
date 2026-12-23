@@ -611,7 +611,7 @@ npm run log    # 查看实时日志
 - 博客静态文件：`site/`，由 `proxy.cjs` 直接 serve（带路径穿越防护）
 - 公网访问走云服务器直连，无需内网穿透（已移除自动 tailscale funnel）
 - 定时任务推送里的 dashboard 链接：手机首次打开需登录（30 天 Cookie）；链接经 `publicBase()` 推导（DEPLOY_TARGET 源），换部署目标零代码改动
-- 新服务器首装清单：git pull → npm install（或体检自动）→ .env → 系统依赖（体检自动/警告）→ `PROXY_BIND=0.0.0.0 npm run prod` → 防火墙只放行 4321
+- 新服务器首装清单：git pull → npm install（或体检自动）→ .env → 系统依赖（体检自动/警告）→ huashu-design 依赖（playwright chromium，见下「服务器首跑实测坑」）→ `PROXY_BIND=0.0.0.0 npm run prod` → 防火墙只放行 4321
 
 ### 备份与恢复（v0.11.32）
 
@@ -641,3 +641,4 @@ scripts/sync.sh harden         # 服务器加固（见下）
 - **ffmpeg**：johnvansickle 与 GitHub 大文件国内外均慢 → prod.sh 改 npmmirror `ffmpeg-static` 镜像优先（服务器 12MB/s）；pandoc 无可用源 → `data/bin/.pandoc-failed` 标记降级（文档转换功能服务器不可用）。
 - **腾讯云自带 `myapp.service`** 占 0.0.0.0:80 公网暴露 → 已 disable --now。
 - **ssh 脚本坑**：远程后台任务用 `setsid nohup ... &` 仍可能吊住 ssh 会话（本工具环境）；kill 远程进程的 pgrep pattern 不得与同条命令后续字串自匹配（`prod[.]sh` 括号法 + kill/launch 拆两次调用）。
+- **huashu-design（playwright chromium）**：polish/design_lint 截图体检依赖 Python playwright + chromium，项目 puppeteer chrome 不通用。官方 CDN 被墙（10min 只下 4KB）→ 走 npmmirror：`PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright pip3 install playwright && python3 -m playwright install chromium`（131.6MiB）；OpenCloudOS 无 apt，chromium 系统库用 dnf：`dnf install -y alsa-lib atk at-spi2-atk cups-libs libdrm libXcomposite libXdamage libXfixes libXrandr libxkbcommon mesa-libgbm pango cairo nss libxshmfence`；ffmpeg 沿用 data/bin/ffmpeg-static（prod.sh 注入 PATH，exec 子进程可见），独立 shell 兜底可软链 playwright 自带：`ln -sf ~/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux /usr/local/bin/ffmpeg`。

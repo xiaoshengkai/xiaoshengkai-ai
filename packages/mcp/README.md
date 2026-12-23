@@ -23,8 +23,8 @@ flowchart TB
 
   subgraph SKILLS["📚 Skills 知识库（packages/skills/）"]
     direction TB
-    SK1["skills/✱/SKILL.md<br/>静态知识文件"]
-    SK2["loadSkill 工具<br/>→ 扫描目录 → 解析 frontmatter → 按需返回内容"]
+    SK1["skills/✱/SKILL.md<br/>+ references/ assets/ scripts/ 目录包"]
+    SK2["loadSkill 工具<br/>→ 扫描目录 → 解析 frontmatter → 返回 SKILL.md + Base directory + 资源清单"]
     SK1 --> SK2
   end
 
@@ -80,7 +80,7 @@ mcp/
 
 | 工具 | 说明 |
 |------|------|
-| `loadSkill` | 加载领域知识。不传 name 返回可用 skill 列表，传 name 加载完整内容 |
+| `loadSkill` | 加载领域知识。不传 name 返回可用 skill 列表；传 name 返回 SKILL.md 全文 + Base directory + 资源文件清单 |
 | `exec` | 执行 shell 命令。可在项目根或 skills/ 目录下运行脚本，默认超时 60s |
 
 ### 联网搜索与抓取（search）

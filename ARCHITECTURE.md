@@ -99,7 +99,7 @@ xiaoshengkai-ai/
     │   ├── scripts/             # generate-embeddings / verify-migration
     │   └── package.json
     ├── mcp/                     # MCP 工具服务（36 tools，详见「MCP 系统」）
-    ├── skills/                  # 技能模块（image-styles / blog / github-gem-seeker / xiaohongshu-note / task）
+    ├── skills/                  # 技能模块（image-styles / blog / github-gem-seeker / xiaohongshu-note / task / joke-comic / huashu-design）
     ├── tools/                   # 工具包 @app/tools（workspace）：实现全在包内，ai-chat 只留薄 Next 路由委托
     │       ├── package.json             # exports 显式 client/server 子路径（无混合 barrel）
     │       ├── registry.ts              # 工具菜单元数据（静态 typed，取代旧 tool.json）

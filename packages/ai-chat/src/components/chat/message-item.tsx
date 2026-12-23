@@ -3,7 +3,7 @@
 
 import { BASE } from "@/lib/utils/utils";
 import { useMemo, useState, useCallback, memo } from "react";
-import { isToolUIPart, isReasoningUIPart, type UIMessage } from "ai";
+import { isToolUIPart, isReasoningUIPart, getToolName, type UIMessage, type ChatAddToolApproveResponseFunction } from "ai";
 import { getModelDisplay } from "./_model-display";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -21,9 +21,13 @@ import NotePreviewCard from "@/components/chat/note-preview-card";
 function MessageItem({
   msg,
   isLoading,
+  onApproval,
+  canApprove = false,
 }: {
   msg: UIMessage;
   isLoading: boolean;
+  onApproval?: ChatAddToolApproveResponseFunction;
+  canApprove?: boolean;
 }) {
   const markdownComponents = useMarkdownComponents(isLoading);
   const { register, open } = useImageViewer();
@@ -40,16 +44,6 @@ function MessageItem({
   const modelDisplay = getModelDisplay(meta?.provider || "deepseek", modelName);
   const classifyName = "deepseek-flash";
 
-  const deduplicatedParts = useMemo(() => {
-    return msg.parts.filter((p, i) => {
-      if (!p.type || !isToolUIPart(p)) return true;
-      const next = msg.parts[i + 1];
-      if (next && isToolUIPart(next) && (next as { toolName: string }).toolName === (p as { toolName: string }).toolName) {
-        return false;
-      }
-      return true;
-    });
-  }, [msg.parts]);
 
   const handleSave = useCallback(async () => {
     if (saveState !== "idle") return;
@@ -113,7 +107,7 @@ toast.error("保存失败，请重试", {
             style={msg.role === "user" ? { boxShadow: "5px 5px 0 var(--yellow)" } : undefined}
           >
             <div className={msg.role !== "user" ? "prose prose-sm max-w-none overflow-hidden" : "whitespace-pre-wrap break-words"}>
-              {deduplicatedParts.map((part, i) => {
+              {msg.parts.map((part, i) => {
                 if (part.type === "text") {
                   if (msg.role === "user") {
                     const segments = part.text.split(/(\[(?:图片|视频):[^\]]+\])/g);
@@ -169,8 +163,20 @@ toast.error("保存失败，请重试", {
                   );
                 }
                 if (part.type && isToolUIPart(part)) {
-                  const toolPart = part as { toolName: string; state: string; output: string };
-                  if (toolPart.toolName === "generateXiaohongshuNote" && toolPart.state === "result") {
+                  const toolPart = part as { toolName: string; state: string; output: string; input?: unknown; approval?: { id: string; approved?: boolean } };
+                  const name = getToolName(part);
+                  if (toolPart.state === "approval-requested" && toolPart.approval?.id) {
+                    return <ApprovalCard key={i} name={name} input={toolPart.input} approvalId={toolPart.approval.id} onApproval={canApprove ? onApproval : undefined} />;
+                  }
+                  if (toolPart.state === "approval-responded") {
+                    const ok = toolPart.approval?.approved;
+                    return (
+                      <span key={i} className={`text-xs font-mono ${ok ? "text-muted-foreground/50" : "text-destructive"}`}>
+                        [{name} · {ok ? "已允许" : "已拒绝"}]
+                      </span>
+                    );
+                  }
+                  if (name === "generateXiaohongshuNote" && toolPart.state === "output-available") {
                     try {
                       const output = JSON.parse(toolPart.output);
                       if (output?.ok && output?.taskId) {
@@ -178,7 +184,7 @@ toast.error("保存失败，请重试", {
                       }
                     } catch { /* fall through to tool label */ }
                   }
-                  return <span key={i} className="text-xs text-muted-foreground/50">[{toolPart.toolName}]</span>;
+                  return <span key={i} className="text-xs text-muted-foreground/50">[{name}]</span>;
                 }
                 return null;
               })}
@@ -249,3 +255,67 @@ toast.error("保存失败，请重试", {
 }
 
 export default memo(MessageItem);
+
+function summarizeInput(input: unknown): string {
+  if (input == null) return "";
+  try {
+    const s = typeof input === "string" ? input : JSON.stringify(input);
+    return s;
+  } catch {
+    return String(input);
+  }
+}
+
+function ApprovalCard({
+  name,
+  input,
+  approvalId,
+  onApproval,
+}: {
+  name: string;
+  input: unknown;
+  approvalId: string;
+  onApproval?: ChatAddToolApproveResponseFunction;
+}) {
+  const [handled, setHandled] = useState<"approved" | "rejected" | null>(null);
+  const summary = useMemo(() => summarizeInput(input), [input]);
+
+  const respond = (approved: boolean) => {
+    if (handled || !onApproval) return;
+    setHandled(approved ? "approved" : "rejected");
+    onApproval?.({
+      id: approvalId,
+      approved,
+      ...(approved ? {} : { reason: "用户拒绝" }),
+    });
+  };
+
+  return (
+    <div className="not-prose my-2 border-[3px] border-yellow bg-card shadow-md p-3">
+      <div className="text-xs font-mono font-bold mb-1">⚠ 待确认操作：{name}</div>
+      {summary && (
+        <div className="text-xs font-mono text-muted-foreground/70 whitespace-pre-wrap break-all mb-2 max-h-32 overflow-y-auto">
+          {summary}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={!!handled || !onApproval}
+          onClick={() => respond(true)}
+          className="brutal-btn bg-lime text-white px-3 py-0.5 text-xs font-mono font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          允许
+        </button>
+        <button
+          type="button"
+          disabled={!!handled || !onApproval}
+          onClick={() => respond(false)}
+          className="brutal-btn bg-destructive text-white px-3 py-0.5 text-xs font-mono font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          拒绝
+        </button>
+      </div>
+    </div>
+  );
+}

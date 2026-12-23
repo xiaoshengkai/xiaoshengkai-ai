@@ -1,6 +1,6 @@
 export type ChatMode = "chat" | "plan" | "build";
 
-// 仅 build 模式暴露的写/副作用工具（文件写/exec/知识库写/笔记改·导出）
+// 写/执行工具（文件写/exec/知识库写/笔记改·导出）
 export const WRITE_TOOLS = new Set([
   "exec",
   "writeFile",
@@ -15,6 +15,38 @@ export const WRITE_TOOLS = new Set([
   "restoreKnowledgeById",
   "updateXiaohongshuNote",
   "exportXiaohongshuNote",
+]);
+
+// 生成/转换工具（产出成品或启动任务：图片/图表/音乐/笔记/文档转换/视频）
+export const GENERATE_TOOLS = new Set([
+  "generateImage",
+  "generateImageFromImage",
+  "generateMusic",
+  "generateDiagram",
+  "generateXiaohongshuNote",
+  "generateHTMLPreview",
+  "renderVideo",
+  "convertDocument",
+  "convertDocumentBatch",
+]);
+
+// 已知副作用工具：build 逐项审批，plan 禁止（chat 仍保留图片等生成能力）
+export const SIDE_EFFECT_TOOLS = new Set([...WRITE_TOOLS, ...GENERATE_TOOLS]);
+
+// plan 模式只读白名单（本地 MCP 工具）：未知工具默认不放行，防止漏判
+export const READ_TOOLS = new Set([
+  "readFile",
+  "readDirectory",
+  "getFileInfo",
+  "searchFiles",
+  "searchKnowledge",
+  "searchWeb",
+  "scrapeWebPage",
+  "mapWebsite",
+  "crawlWebsite",
+  "parseDocument",
+  "loadSkill",
+  "yapiApi",
 ]);
 
 // chat 模式额外剥离：整个小红书笔记能力 + skill（0 副作用之外也不给）
@@ -35,13 +67,34 @@ export const WEB_TOOLS = new Set([
 
 export function filterToolsByMode(tools: Record<string, unknown>, mode: ChatMode): Record<string, unknown> {
   if (mode === "build") return tools;
-  const deny = mode === "chat" ? new Set([...WRITE_TOOLS, ...CHAT_DENY]) : WRITE_TOOLS;
   const filtered: Record<string, unknown> = {};
   for (const [name, tool] of Object.entries(tools)) {
-    if (!deny.has(name)) filtered[name] = tool;
+    if (mode === "plan") {
+      // 只读白名单：仅调研工具放行，未知/副作用工具一律禁止
+      if (READ_TOOLS.has(name)) filtered[name] = tool;
+    } else {
+      // chat：剥离写/执行 + 笔记能力 + 技能，保留只读与图片/图表生成
+      if (!WRITE_TOOLS.has(name) && !CHAT_DENY.has(name)) filtered[name] = tool;
+    }
   }
   return filtered;
 }
+
+// build 模式给副作用工具加审批标记：调用前需用户逐项确认
+export function markApprovalTools(tools: Record<string, unknown>, mode: ChatMode): Record<string, unknown> {
+  if (mode !== "build") return tools;
+  const marked: Record<string, unknown> = {};
+  for (const [name, tool] of Object.entries(tools)) {
+    marked[name] = !READ_TOOLS.has(name) && !PROGRESS_TOOLS.has(name)
+      ? { ...(tool as Record<string, unknown>), needsApproval: true }
+      : tool;
+  }
+  return marked;
+}
+
+const PROGRESS_TOOLS = new Set([
+  "checkImageProgress", "checkDiagramProgress", "checkXiaohongshuNoteProgress", "checkMusicProgress",
+]);
 
 export function filterWebTools(tools: Record<string, unknown>, webSearch: boolean): Record<string, unknown> {
   if (webSearch) return tools;
@@ -70,13 +123,13 @@ export const MODE_INFO: Record<ChatMode, ModeInfo> = {
     label: "plan（只读规划）",
     canWrite: false,
     instruction:
-      "当前处于 plan 模式：只读规划。先只读调研，把需求拆成结构化计划（目标 / 步骤 / 涉及文件 / 风险 / 待确认项）交给用户确认，禁止修改文件、执行命令或写入知识库，也不要在计划阶段直接动手；用户确认后提示切换到 build 模式执行。",
+      "当前处于 plan 模式：只读规划。先只读调研（读文件/搜索/加载技能/检索知识库），把需求拆成结构化计划（目标 / 步骤 / 涉及文件 / 风险 / 待确认项）交给用户确认。禁止生成图片/图表/视频/笔记、转换/导出文件、写文件、执行命令或写知识库；用户确认后提示切换到 build 模式执行。",
   },
   build: {
-    label: "build（全权执行）",
+    label: "build（逐步执行）",
     canWrite: true,
     instruction:
-      "当前处于 build 模式：全权执行，可读可写可执行。直接动手完成任务并汇报结果。",
+      "当前处于 build 模式：执行需逐项确认。有歧义先问清目标/交付物/范围；执行修改文件、执行命令、生成作品、转换或导出文件前，先说明当前这一项要做什么、影响什么，等用户确认后只做这一项，完成后汇报再确认下一项。确认仅对当前项有效，用户拒绝就停下、不换工具绕行；范围扩大或改用其他技能/交付物需重新征得同意。只读调研（读文件/搜索/加载技能/检索）可连续进行。",
   },
 };
 
@@ -144,6 +197,22 @@ const TOOLS_PROMPT_SEARCH = `
   选型: 不知道 URL→searchWeb；知道单个 URL→scrapeWebPage；找站内 URL→mapWebsite；抓整站→crawlWebsite；在线 PDF→parseDocument
 `.trim();
 
+const TOOLS_PROMPT_READ = `
+可用工具(只读调研):
+
+- 文件读取: readFile / readDirectory / getFileInfo / searchFiles
+
+- Chroma知识库(只读检索): searchKnowledge
+  库表: shared(规则/偏好) chat(日常/主题笔记)  database和collection必须同时传
+
+- loadSkill(加载技能): 不传 name 列出所有可用技能；传 name 加载完整内容。
+  返回含 Base directory（绝对路径）和 <skill_files> 资源文件清单；skill 内的相对路径均以 Base directory 为基准。
+
+使用规则(只读):
+- 先调研再规划，产出结构化计划交给用户确认；不执行任何写/生成操作。
+- 用户要求生成图片/图表/视频/笔记、转换/导出或写文件/执行命令时，说明需切换到 build 模式。
+`.trim();
+
 const TOOLS_PROMPT_WRITE = `
 - exec(执行Shell): 可在项目根或 skills/ 目录下运行脚本。
   skill 脚本: exec({ command: "python3 scripts/xxx.py 参数", workdir: "<skill Base directory>" })
@@ -153,12 +222,13 @@ const TOOLS_PROMPT_WRITE = `
   库表: shared(规则/偏好) chat(日常/主题笔记)  database和collection必须同时传
 
 使用规则(写/执行，仅 build 模式):
+- 上线部署前先检查本次改动对应的文档是否同步：结构/模块职责/依赖变化更新 ARCHITECTURE.md，设计/规范变化更新 DESIGN.md，功能/修复更新 CHANGELOG.md，使用/配置变化更新对应 README。缺失时先列出待补文档，逐项经用户确认更新后再请求部署审批。
 - 修改图表用 readFile → replaceInFile → 重新调用 generateDiagram
 - 用户说"记住"/"下载"时主动调用对应工具
 `.trim();
 
 const NO_WRITE_NOTE =
-  "本模式未启用写/执行工具（exec、文件写、知识库写均不可用）：不要尝试调用这些工具；用户要求执行写操作时，说明需要切换到 build 模式。";
+  "本模式未启用写/执行/生成工具（写文件、exec、生成图片/图表/视频/笔记、转换/导出均不可用）：不要尝试调用这些工具，也不要改用其他方式绕过生成；用户要求执行写操作或生成作品时，说明需要切换到 build 模式。";
 
 const CHAT_NO_SIDE_EFFECT_NOTE =
   "本模式为纯对话（无副作用）：可搜索、生成图片/图表/视频、只读检索知识库，但不加载技能、不生成小红书笔记、不写文件/执行命令/写知识库；用户要求写操作时，说明需要切换到 build 模式。";
@@ -167,7 +237,11 @@ const NO_WEB_NOTE =
   "联网搜索已关闭：不要尝试搜索，基于已有知识直接回答。";
 
 const NO_TOOLS_NOTE =
-  "当前无可用工具（工具服务暂不可用）。直接回答用户问题；若用户要求执行操作，如实说明暂时无法执行，绝对不要伪造工具调用。";
+  "当前无可用工具（工具服务暂不可用）。直接回答用户问题；若用户要求执行操作，如实说明暂时无法执行，绝对不要伪造工具调用或改用其他方式代替。";
+
+// 所有模式共用的任务约束：尊重用户指定的技能/方法/交付物，受阻不擅自替代
+export const CONSTRAINT_RULE =
+  "任务约束: 用户指定的技能、实现方法、输出格式与交付物属于硬约束。遇到模式限制、工具缺失或执行失败时，应说明受阻原因与下一步，不得未经用户同意更换实现路线或交付物（例如用户指定做 HTML 设计，不得擅自改成生成图片）。仅当用户明确同意替代方案后才能调整。";
 
 export function buildToolsSection(mode: ChatMode, hasTools: boolean, webSearch = false): string {
   if (!hasTools) return NO_TOOLS_NOTE;
@@ -178,7 +252,7 @@ export function buildToolsSection(mode: ChatMode, hasTools: boolean, webSearch =
     return `${TOOLS_PROMPT_CORE}\n\n${TOOLS_PROMPT_SKILL}\n\n${TOOLS_PROMPT_XHS}${searchSection}\n\n${TOOLS_PROMPT_WRITE}`;
   }
   if (mode === "plan") {
-    return `${TOOLS_PROMPT_CORE}\n\n${TOOLS_PROMPT_SKILL}\n\n${TOOLS_PROMPT_XHS}${searchSection}\n\n${NO_WRITE_NOTE}`;
+    return `${TOOLS_PROMPT_READ}${searchSection}\n\n${NO_WRITE_NOTE}`;
   }
   return `${TOOLS_PROMPT_CORE}${searchSection}\n\n${CHAT_NO_SIDE_EFFECT_NOTE}`;
 }

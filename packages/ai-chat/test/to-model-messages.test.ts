@@ -4,6 +4,32 @@ import { toModelMessages } from "../src/app/api/chat/to-model-messages";
 
 type AnyMsg = Parameters<typeof toModelMessages>[0];
 
+test("审批响应保留调用、审批请求与用户决定，供 SDK 续执行或拒绝", () => {
+  for (const approved of [true, false]) {
+    const out = toModelMessages([{ role: "assistant", parts: [{
+      type: "tool-exec", toolCallId: "call-1", state: "approval-responded",
+      input: { command: "test" }, approval: { id: "approval-1", approved, reason: "用户决定" },
+    }] }] as AnyMsg);
+    assert.deepEqual(out, [
+      { role: "assistant", content: [
+        { type: "tool-call", toolCallId: "call-1", toolName: "exec", input: { command: "test" } },
+        { type: "tool-approval-request", approvalId: "approval-1", toolCallId: "call-1" },
+      ] },
+      { role: "tool", content: [
+        { type: "tool-approval-response", approvalId: "approval-1", approved, reason: "用户决定" },
+      ] },
+    ]);
+  }
+});
+
+test("拒绝执行的历史仍保留明确的工具结果", () => {
+  const out = toModelMessages([{ role: "assistant", parts: [{
+    type: "tool-exec", toolCallId: "call-1", state: "output-denied", input: {},
+  }] }] as AnyMsg);
+  assert.equal(out.length, 2);
+  assert.match(JSON.stringify(out[1]), /拒绝/);
+});
+
 test("assistant: 保留 reasoning + text + tool-call，并补 role:tool 结果", () => {
   const msgs = [
     { role: "user", parts: [{ type: "text", text: "q1" }] },

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-23 — 审批链路复查修复与部署前文档核对
+
+- 修复自定义消息转换丢失 approval-responded/output-denied：保留 SDK 续执行所需的调用、审批请求和响应，拒绝结果留在历史。
+- 移除可能隐藏审批卡的连续工具去重；完整展示参数；仅最新消息在 build 且流结束后可审批，服务端拒绝切换模式后的待审批执行。审批续跑按最近用户需求选模型。
+- build 新增未知工具默认审批，已知只读调研与进度查询免审批。
+- build 提示要求上线前核对对应文档；deploy 在拉取部署前输出提醒和待发布 Markdown 差异列表，仅提醒不阻断，避免纯逻辑改动被误拦截。
+
+## 2026-12-23 — 模式权限收紧与 build 逐步确认
+
+- 修复技能 frontmatter 多行 `description: >` 解析失效（github-gem-seeker 描述被读成字面量 `>`）：抽出 `@app/shared/skill-frontmatter.js`（支持单行/`>`折叠/`|`字面），ai-chat `buildSkillList` 与 mcp `loadSkill` 共用。
+- plan 由「排除已知写工具」改为**只读白名单** `READ_TOOLS`（读文件/搜索/检索/加载技能/yapi），未知工具默认不放行；剥离图片/图表/音乐/视频/笔记生成与文档转换，prompt 不再广告生成段。
+- build 改为**逐步确认**：`markApprovalTools` 给 `SIDE_EFFECT_TOOLS`（写/执行/生成/转换/导出）打 `needsApproval`，前端渲染「待确认操作」卡片（工具名+入参摘要+允许/拒绝），批准才执行；只读调研不审批。
+- 新增所有模式共用的 `CONSTRAINT_RULE`：用户指定的技能/方法/交付物是硬约束，受模式限制或工具失败时说明原因与下一步，不擅自换实现路线（如指定做 HTML 不得改生成图片）。
+- 同步修正笔记预览卡的 tool part 判定（静态工具 part 无 `toolName`/`state` 旧值，改用 `getToolName` 与 `output-available`），工具名不再渲染成 `[undefined]`。
+
 ## 2026-12-23 — Skill 系统升级为 opencode 式（支持脚本与资源引入）
 
 - loadSkill 传 name 时除返回 SKILL.md 全文外，追加 Base directory 绝对路径和 <skill_files> 资源文件清单，相对路径以 Base directory 为基准，对齐 opencode。

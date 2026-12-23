@@ -248,7 +248,9 @@ flowchart TD
 
 **响应** — SSE 流式返回，由 `@ai-sdk/react` 的 `useChat` 自动解析。
 
-**模式（mode）**：`chat`（纯对话，绿）/ `plan`（只读规划，橙）/ `build`（全权执行，蓝；默认缺省为 chat，每对话独立记忆）。单一真相源在 `lib/modes.ts`：`MODE_INFO`（每模式的 label/canWrite/行为指令）注入 system prompt 头部（`当前模式: <label>` + 行为约束），让模型明确所处状态与能干什么；`WRITE_TOOLS` + `filterToolsByMode` 剥离非 build 的写/副作用工具（exec + 文件写 6 + 知识库写 4 + 笔记改/导出 2）；chat 额外经 `CHAT_DENY` 再剥 `loadSkill` + 整个小红书笔记能力（`generateXiaohongshuNote`/`checkXiaohongshuNoteProgress`），即「0 副作用」——可搜索/生成图片图表视频/只读知识，但不写、不执行、不加载技能、不产笔记，且**不注入** SKILL_LIST 与 RAG 知识块（纯对话）；`buildToolsSection(mode, hasTools, webSearch)` 按模式拼工具清单——写入段仅 build 广告，非 build 追加只读/无副作用说明，chat 不广告 skill 与笔记。三者（实际工具集 / 广告清单 / 行为指令）严格对齐，杜绝模型调用本模式不存在的工具。plan 为真规划模式：只读调研（含技能/知识注入）→ 输出结构化计划（目标/步骤/涉及文件/风险/待确认项）交用户确认，不执行。
+**模式（mode）**：`chat`（纯对话，绿）/ `plan`（只读规划，橙）/ `build`（逐步执行，蓝；默认缺省为 chat，每对话独立记忆）。单一真相源在 `lib/modes.ts`：`MODE_INFO`（每模式的 label/canWrite/行为指令）注入 system prompt 头部（`当前模式: <label>` + 行为约束），让模型明确所处状态与能干什么；`READ_TOOLS` + `filterToolsByMode` 给 plan 用**只读白名单**（读文件/搜索/检索/加载技能/yapi，未知工具默认不放行，防止漏判），并剥离 build 才能用的写/生成/转换/导出工具（exec + 文件写 + 知识库写 + 笔记 + 图片/图表/音乐/视频生成 + 文档转换）；chat 额外经 `CHAT_DENY` 再剥 `loadSkill` + 整个小红书笔记能力（`generateXiaohongshuNote`/`checkXiaohongshuNoteProgress`），即「0 副作用」——可搜索/生成图片图表视频/只读知识，但不写、不执行、不加载技能、不产笔记，且**不注入** SKILL_LIST 与 RAG 知识块（纯对话）；`buildToolsSection(mode, hasTools, webSearch)` 按模式拼工具清单——写入/生成段仅 build 广告，plan 只广告只读调研段，chat 不广告 skill 与笔记。三者（实际工具集 / 广告清单 / 行为指令）严格对齐，杜绝模型调用本模式不存在的工具。plan 为真规划模式：只读调研（含技能/知识注入）→ 输出结构化计划（目标/步骤/涉及文件/风险/待确认项）交用户确认，不执行、不生成作品。
+
+**build 逐步确认（工具审批）**：`markApprovalTools` 对只读白名单和已知进度查询以外的工具统一打 `needsApproval` 标记，未知工具默认审批。前端逐条展示工具名和完整入参（滚动查看），不合并审批卡；仅最新消息、build 模式且流结束时可审批。`useChat` 的 `sendAutomaticallyWhen` + `lastAssistantMessageIsCompleteWithApprovalResponses` 在审批后自动续跑；`toModelMessages` 保留调用/审批请求/批准或拒绝响应，已拒绝历史保留明确结果。服务端检查当前模式与工具可用性，模式变化不续执行待审批调用。只读调研可连续进行。每次工具调用单独审批，不提供整批自动授权；模型需在调用前说明意图和影响，exec/批量工具也应只包含当前确认范围。所有模式共用 `CONSTRAINT_RULE`：用户指定的技能/方法/交付物是硬约束，受限或失败应说明原因，不得擅自换路线。
 
 **联网搜索（webSearch）**：输入框开关（默认关，每对话持久化到 `ConversationRecord.webSearch`）。`WEB_TOOLS` = `searchWeb` + Firecrawl 四件套（`scrapeWebPage`/`mapWebsite`/`crawlWebsite`/`parseDocument`）；关时 `filterWebTools` 剥离这 5 个工具且 `buildToolsSection` 不广告联网段（注入「联网搜索已关闭」提示），开时全量广告。
 
@@ -572,6 +574,8 @@ MiniMax 返回的图片链接包含三个绑定校验的参数：
 - **2FA/多用户/WAF**：YAGNI，需求出现再议。
 
 ## 生产部署
+
+**文档同步**：AI 的 build 提示要求部署前核对结构/职责/依赖对应 `ARCHITECTURE.md`、设计/规范对应 `DESIGN.md`、功能/修复对应 `CHANGELOG.md`、使用/配置对应 README；缺失先逐项请求更新确认，再请求部署审批。`deploy.sh` 在服务器版本读取后、拉取部署前输出同步提醒和服务器 revision 到本地 HEAD 的 Markdown 变更列表；仅提醒，不以文件名自动判断语义或阻断发布，`deploy:smoke` 不进入此流程。
 
 **上线前置**：根 `.env` 必须配置 `AUTH_PASSWORD`（强密码——chat 背后是 exec 工具，密码即服务器）与 `AUTH_SECRET`（`openssl rand -hex 32`），否则生产环境全拒（fail-closed）。
 

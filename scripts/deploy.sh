@@ -70,6 +70,13 @@ fi
 BRANCH=$($SSH 'cd '"$DEPLOY_PATH"' && git rev-parse --abbrev-ref HEAD' </dev/null)
 [ "$BRANCH" = "master" ] || { echo "❌ 服务器分支=$BRANCH（非 master），中止"; exit 1; }
 
+# ponytail: 仅提醒，git diff 无法判断设计语义；不因纯逻辑改动未改架构文档而误拦截。
+echo "── 上线前文档同步核对（提醒，不阻断）──"
+echo "  结构/模块职责/依赖变化 → ARCHITECTURE.md；设计/规范变化 → DESIGN.md"
+echo "  功能/修复记录 → CHANGELOG.md；使用/配置变化 → 对应 README/配置说明"
+echo "  请核对上述文档已与待发布改动同步。本次文档变更："
+git diff --name-only "$SERVER_SHA" HEAD -- '*.md' || echo "⚠️ 无法获取文档差异，请人工核对"
+
 # 4 拉取 master：origin 优先，bundle 兜底；无新提交直接进 prod.sh
 LOCAL_SHA=$(git rev-parse master)
 if [ "$LOCAL_SHA" = "$SERVER_SHA" ]; then

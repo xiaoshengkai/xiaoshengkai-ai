@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import {
   filterToolsByMode,
   filterWebTools,
+  markApprovalTools,
   WRITE_TOOLS,
+  GENERATE_TOOLS,
+  SIDE_EFFECT_TOOLS,
+  READ_TOOLS,
   CHAT_DENY,
   WEB_TOOLS,
   MODE_INFO,
@@ -12,9 +16,12 @@ import {
 
 const ALL = {
   readFile: {},
+  readDirectory: {},
   searchWeb: {},
   searchKnowledge: {},
   generateImage: {},
+  generateDiagram: {},
+  generateMusic: {},
   loadSkill: {},
   generateXiaohongshuNote: {},
   checkXiaohongshuNoteProgress: {},
@@ -29,6 +36,8 @@ const ALL = {
   deleteFile: {},
   addKnowledge: {},
   restoreKnowledgeById: {},
+  convertDocument: {},
+  someFutureWriteTool: {},
 };
 
 test("build 模式保留全部工具（原对象引用）", () => {
@@ -46,15 +55,56 @@ test("chat 模式剥离写工具与 skill/笔记，保留只读与生成工具",
   for (const w of CHAT_DENY) assert.ok(!(w in out), `chat 模式不应包含 ${w}`);
 });
 
-test("plan 模式剥离写工具，保留 skill 与笔记生成", () => {
+test("plan 模式只读白名单：保留调研工具，剥离生成/写/执行与未知工具", () => {
   const out = filterToolsByMode(ALL, "plan");
-  assert.ok(out.readFile);
-  assert.ok(out.searchWeb);
-  assert.ok(out.searchKnowledge);
-  assert.ok(out.generateImage);
-  assert.ok(out.loadSkill, "plan 应保留 loadSkill");
-  assert.ok(out.generateXiaohongshuNote, "plan 应保留 generateXiaohongshuNote");
-  for (const w of WRITE_TOOLS) assert.ok(!(w in out), `plan 模式不应包含 ${w}`);
+  for (const r of ["readFile", "searchWeb", "searchKnowledge", "loadSkill", "scrapeWebPage", "parseDocument"]) {
+    assert.ok(out[r], `plan 应保留只读工具 ${r}`);
+  }
+  for (const denied of [
+    ...WRITE_TOOLS,
+    "generateImage",
+    "generateDiagram",
+    "generateMusic",
+    "generateXiaohongshuNote",
+    "checkXiaohongshuNoteProgress",
+    "convertDocument",
+    "someFutureWriteTool",
+  ]) {
+    assert.ok(!(denied in out), `plan 不应包含 ${denied}`);
+  }
+});
+
+test("markApprovalTools：build 给副作用工具加审批标记，只读工具不加", () => {
+  const out = markApprovalTools(ALL, "build");
+  assert.equal((out.generateImage as { needsApproval?: boolean }).needsApproval, true);
+  assert.equal((out.writeFile as { needsApproval?: boolean }).needsApproval, true);
+  assert.equal((out.exec as { needsApproval?: boolean }).needsApproval, true);
+  assert.equal((out.convertDocument as { needsApproval?: boolean }).needsApproval, true);
+  assert.equal((out.readFile as { needsApproval?: boolean }).needsApproval, undefined);
+  assert.equal((out.searchKnowledge as { needsApproval?: boolean }).needsApproval, undefined);
+});
+
+test("markApprovalTools：非 build 模式不标记", () => {
+  assert.equal(markApprovalTools(ALL, "plan"), ALL);
+  assert.equal(markApprovalTools(ALL, "chat"), ALL);
+});
+
+test("build 未分类的新工具也必须审批，轮询工具无需审批", () => {
+  const out = markApprovalTools({ futureTool: {}, checkImageProgress: {} }, "build");
+  assert.equal((out.futureTool as { needsApproval?: boolean }).needsApproval, true);
+  assert.equal((out.checkImageProgress as { needsApproval?: boolean }).needsApproval, undefined);
+});
+
+test("SIDE_EFFECT_TOOLS 覆盖写工具与生成/转换工具", () => {
+  for (const t of ["exec", "writeFile", "addKnowledge", "exportXiaohongshuNote", "generateImage", "generateDiagram", "generateMusic", "convertDocument"]) {
+    assert.ok(SIDE_EFFECT_TOOLS.has(t), `缺少 ${t}`);
+  }
+});
+
+test("READ_TOOLS 与 GENERATE_TOOLS 无交集", () => {
+  for (const t of READ_TOOLS) {
+    assert.ok(!GENERATE_TOOLS.has(t), `${t} 不应同时是生成工具`);
+  }
 });
 
 test("webSearch=false 剥离全部联网工具", () => {
@@ -107,11 +157,13 @@ test("工具清单：build 广告写工具，chat/plan 不广告", () => {
   }
 });
 
-test("工具清单：chat 不广告 skill 与小红书笔记，plan 广告", () => {
+test("工具清单：chat 不广告 skill 与小红书笔记，plan 广告 skill 但不广告生成/笔记", () => {
   assert.doesNotMatch(buildToolsSection("chat", true, true), /loadSkill/);
   assert.doesNotMatch(buildToolsSection("chat", true, true), /generateXiaohongshuNote/);
   assert.match(buildToolsSection("plan", true, true), /loadSkill/);
-  assert.match(buildToolsSection("plan", true, true), /generateXiaohongshuNote/);
+  assert.doesNotMatch(buildToolsSection("plan", true, true), /generateXiaohongshuNote/);
+  assert.doesNotMatch(buildToolsSection("plan", true, true), /generateImage/);
+  assert.doesNotMatch(buildToolsSection("plan", true, true), /generateDiagram/);
 });
 
 test("工具清单：webSearch=false 不广告联网工具", () => {
@@ -122,4 +174,11 @@ test("工具清单：webSearch=false 不广告联网工具", () => {
 test("无工具时给出降级提示", () => {
   assert.match(buildToolsSection("chat", false), /无可用工具/);
   assert.match(buildToolsSection("build", false), /无可用工具/);
+});
+
+test("build 上线前提示同步对应文档", () => {
+  const prompt = buildToolsSection("build", true);
+  for (const file of ["ARCHITECTURE.md", "DESIGN.md", "CHANGELOG.md", "README"]) {
+    assert.ok(prompt.includes(file));
+  }
 });

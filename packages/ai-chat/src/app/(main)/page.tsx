@@ -3,7 +3,7 @@
 import { BASE } from "@/lib/utils/utils";
 import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, type UIMessage } from "ai";
+import { DefaultChatTransport, type UIMessage, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import { Send, ChevronDown, Image as ImageIcon, Square, Menu, BarChart3 } from "lucide-react";
@@ -102,9 +102,11 @@ export default function ChatPage() {
     body: () => ({ mode: modeRef.current, webSearch: webSearchRef.current }),
   }), []);
 
-  const { messages, setMessages, sendMessage, status, stop } = useChat({
+  const { messages, setMessages, sendMessage, status, stop, addToolApprovalResponse } = useChat({
     transport,
     experimental_throttle: 100,
+    sendAutomaticallyWhen: ({ messages: msgs }) =>
+      lastAssistantMessageIsCompleteWithApprovalResponses({ messages: msgs }),
     onError: (err) => {
       console.error("[chat] error:", err.message);
       const msg = err.message && err.message !== "An error occurred."
@@ -190,10 +192,11 @@ export default function ChatPage() {
   const renderItem = useCallback((index: number, msg: UIMessage) => (
     <div className="py-2 px-4">
       <div className="max-w-3xl mx-auto">
-        <MessageItem msg={msg} isLoading={isLoading && index === messages.length - 1} />
+        <MessageItem msg={msg} isLoading={isLoading && index === messages.length - 1} onApproval={addToolApprovalResponse}
+          canApprove={mode === "build" && !isLoading && index === messages.length - 1} />
       </div>
     </div>
-  ), [isLoading, messages.length]);
+  ), [isLoading, messages.length, addToolApprovalResponse, mode]);
 
   const handleSend = async () => {
     const value = inputRef.current?.value.trim();

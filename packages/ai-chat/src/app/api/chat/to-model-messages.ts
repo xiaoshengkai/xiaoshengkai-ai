@@ -27,6 +27,7 @@ type UIPart = {
   rawInput?: unknown;
   output?: unknown;
   errorText?: string;
+  approval?: { id: string; approved?: boolean; reason?: string; signature?: string };
 };
 
 type UIMessageLike = { role: string; parts?: UIPart[] };
@@ -62,7 +63,17 @@ export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] 
           content.push({ type: "text", text: p.text ?? "" });
         } else if (p.type === "dynamic-tool" || p.type.startsWith("tool-")) {
           const toolName = p.type === "dynamic-tool" ? p.toolName : p.type.slice("tool-".length);
-          if (p.state === "output-available") {
+          if (p.state === "approval-responded" && p.approval) {
+            content.push({ type: "tool-call", toolCallId: p.toolCallId, toolName, input: p.input });
+            content.push({ type: "tool-approval-request", approvalId: p.approval.id, toolCallId: p.toolCallId,
+              ...(p.approval.signature ? { signature: p.approval.signature } : {}) });
+            toolResults.push({ type: "tool-approval-response", approvalId: p.approval.id,
+              approved: p.approval.approved, ...(p.approval.reason ? { reason: p.approval.reason } : {}) });
+          } else if (p.state === "output-denied") {
+            content.push({ type: "tool-call", toolCallId: p.toolCallId, toolName, input: p.input });
+            toolResults.push({ type: "tool-result", toolCallId: p.toolCallId, toolName,
+              output: { type: "error-text", value: "用户拒绝执行此操作，不得换工具绕行。" } });
+          } else if (p.state === "output-available") {
             content.push({ type: "tool-call", toolCallId: p.toolCallId, toolName, input: p.input });
             toolResults.push({ type: "tool-result", toolCallId: p.toolCallId, toolName, output: wrapToolOutput(p.output) });
           } else if (p.state === "output-error") {

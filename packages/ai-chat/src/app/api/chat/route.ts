@@ -24,7 +24,8 @@ import { getChatStrategy } from '@/lib/strategies/chat-strategy';
 import { getProviderConfig } from '@/lib/settings/dispatcher';
 import { getMCPClient, resetMCPClient, getAmapMCPClient, resetAmapMCPClient } from '@/lib/mcp-client';
 import { processAttachments } from '@/lib/multimodal/pipeline';
-import { filterToolsByMode, filterWebTools, buildToolsSection, MODE_INFO, type ChatMode } from '@/lib/modes';
+import { filterToolsByMode, filterWebTools, markApprovalTools, buildToolsSection, CONSTRAINT_RULE, MODE_INFO, type ChatMode } from '@/lib/modes';
+import { parseSkillFrontmatter } from '@app/shared/skill-frontmatter.js';
 import { toModelMessages } from './to-model-messages';
 
 // ─── Skill 列表（启动时扫描，注入 system prompt）───────────────────────
@@ -39,16 +40,8 @@ function buildSkillList(): string {
     .map((e) => {
       const f = path.join(skillsDir, e.name, 'SKILL.md');
       if (!fs.existsSync(f)) return null;
-      const content = fs.readFileSync(f, 'utf-8');
-      const match = content.match(/^---\n([\s\S]*?)\n---/);
-      if (!match) return null;
-      const lines = match[1].split('\n');
-      const meta: Record<string, string> = {};
-      for (const line of lines) {
-        const idx = line.indexOf(':');
-        if (idx > 0) meta[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-      }
-      if (!meta.name || !meta.description) return null;
+      const meta = parseSkillFrontmatter(fs.readFileSync(f, 'utf-8'));
+      if (!meta?.name || !meta?.description) return null;
       return { name: meta.name, description: meta.description };
     })
     .filter(Boolean);
@@ -82,7 +75,9 @@ export async function POST(req: Request) {
     }
 
     const strategy = getChatStrategy();
-    const userText = (messages[messages.length - 1]?.parts?.[0] as { text?: string } | undefined)?.text || '';
+    // 审批续跑的最后一条是 assistant，仍使用最近一次用户需求路由模型。
+    const lastUser = messages.findLast((message: { role: string }) => message.role === 'user');
+    const userText = lastUser?.parts?.find((part: { type: string }) => part.type === 'text')?.text || '';
     const { model: actualModel, classifyUsage } = await strategy.resolveModel(userText);
     const provider = strategy.getProviderName();
 
@@ -99,10 +94,25 @@ export async function POST(req: Request) {
         retrieved.map((c, i) => `[${i + 1}] ${c.content}`).join('\n\n')
       : '';
 
+    // 本地工具按模式过滤（plan 只读白名单 / chat 剥离写与笔记），高德地图只读、始终可用
+    const localTools = filterToolsByMode(await loadLocalMcpTools(), currentMode);
+    const amapTools = await loadAmapMcpTools();
     const tools = filterWebTools(
-      filterToolsByMode(await loadMcpTools(), currentMode),
+      markApprovalTools({ ...localTools, ...amapTools }, currentMode),
       webSearch,
     );
+
+    // 切换模式后，不允许 SDK 续执行上一模式留下的待审批调用。
+    const pendingCalls = (messages.at(-1)?.parts || [])
+      .filter((part: { state?: string }) => part.state === 'approval-responded') as Array<{
+        type: string; toolName?: string;
+      }>;
+    if (pendingCalls.some((part) => {
+      const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice(5);
+      return currentMode !== 'build' || !Object.hasOwn(tools, name as string);
+    })) {
+      return Response.json({ error: '待审批操作需要保持 build 模式且对应工具可用，请切回 build 后继续。' }, { status: 400 });
+    }
 
     const systemPrompt = buildSystemPrompt({
       mode: currentMode,
@@ -176,11 +186,13 @@ function buildSystemPrompt({
   // chat 纯对话：不注入技能清单；plan/build 保留技能规则
   const skillBlock = mode === "chat"
     ? ""
-    : `\n技能规则: 涉及专业领域先检查 <available_skills>，有匹配则加载执行。\n${SKILL_LIST}`;
+    : `\n技能规则: 涉及专业领域先检查 <available_skills>，有匹配则加载；${mode === "plan" ? "plan 模式仅据技能做调研与规划，不执行。\n" + SKILL_LIST : "按技能要求执行，写/生成操作逐项经用户确认。\n" + SKILL_LIST}`;
   return `你是小盛开AI，一个实用的编程助手，擅长代码编写、知识管理、图表生成和多媒体创作。用中文思考，所有思考过程必须用中文描述，不要使用英文。用通俗语言回答。参考知识库时自然融入答案，不标注来源。
 
 当前模式: ${modeLabel}
 ${modeInstruction}
+
+${CONSTRAINT_RULE}
 
 工具规则: 每轮评估信息是否足够，够则立即回答；工具失败可重试1次，仍失败则告知用户。
 ${skillBlock}
@@ -208,15 +220,6 @@ function prependToLastUserMessage(messages: ModelMessage[], text: string): void 
   } else if (typeof last.content === "string") {
     last.content = `${text}\n\n${last.content}`;
   }
-}
-
-/**
- * 加载 MCP 工具（带缓存）
- */
-async function loadMcpTools(): Promise<Record<string, unknown>> {
-  const local = await loadLocalMcpTools();
-  const amap = await loadAmapMcpTools();
-  return { ...local, ...amap };
 }
 
 async function loadLocalMcpTools(): Promise<Record<string, unknown>> {

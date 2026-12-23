@@ -2,23 +2,10 @@ import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseSkillFrontmatter } from "@app/shared/skill-frontmatter.js";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SKILLS_DIR = path.resolve(SCRIPT_DIR, "../../../skills");
-
-function parseFrontmatter(content) {
-  const match = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!match) return null;
-  const frontmatter = {};
-  const lines = match[1].split("\n");
-  for (const line of lines) {
-    const idx = line.indexOf(":");
-    if (idx > 0) {
-      frontmatter[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-    }
-  }
-  return frontmatter;
-}
 
 function discoverSkills() {
   if (!fs.existsSync(SKILLS_DIR)) {
@@ -32,7 +19,7 @@ function discoverSkills() {
       const skillFile = path.join(SKILLS_DIR, e.name, "SKILL.md");
       if (!fs.existsSync(skillFile)) return null;
       const content = fs.readFileSync(skillFile, "utf-8");
-      const meta = parseFrontmatter(content);
+      const meta = parseSkillFrontmatter(content);
       if (!meta?.name || !meta?.description) return null;
       return { name: meta.name, description: meta.description };
     })

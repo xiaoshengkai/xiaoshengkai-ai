@@ -82,7 +82,7 @@ xiaoshengkai-ai/
     │   │   │   ├── settings/    # store / init / dispatcher / types
     │   │   │   ├── services/    # manager.ts：packages/services/* 清单扫描 + 启停/健康检查（服务监控）
     │   │   │   ├── mcp-client.ts
-    │   │   │   ├── modes.ts           # chat/plan/build 模式：MODE_INFO（状态+行为指令）+ WRITE_TOOLS/filterToolsByMode（工具权限）+ buildToolsSection（按模式拼工具清单）
+    │   │   │   ├── modes.ts           # chat/plan/build：plan只读白名单；build除只读/进度查询外默认审批（markApprovalTools）；按模式拼提示词，含部署前文档核对
     │   │   │   └── utils/       # utils(cn+BASE) / types / cost / env
     │   │   └── app/
     │   │       ├── (main)/      # page（对话）/ memory / schedule / workflow（三层：主页类型卡片 → type/[templateId] 类型列表 → execution/[id] 详情）/ logs（日志页）；聊天页含「小盛开」桌宠 `components/chat/desktop-pet.tsx`（SVG/CSS 轻量实现，响应 status/mode/联网/上传状态，仅 2xl 宽屏浮动、pointer-events-none、尊重 reduced-motion）
@@ -217,7 +217,7 @@ MCP    = 执行（How）                   ← 工具函数，执行具体操作
   → AI 按 SKILL 指引执行：readFile 读 references/assets，exec 在 skill 目录跑 scripts（build 模式）
 ```
 
-目录：`packages/skills/` 下 image-styles（73 种图片风格）/ blog / github-gem-seeker / xiaohongshu-note / task / huashu-design（设计 skill，含 references/assets/scripts 完整目录包），每个含 `SKILL.md`。
+目录：`packages/skills/` 下 image-styles（73 种图片风格）/ blog / github-gem-seeker / xiaohongshu-note / task / joke-comic（黑色幽默段子漫画）/ huashu-design（设计 skill，含 references/assets/scripts 完整目录包），每个含 `SKILL.md`。frontmatter（`name` + `description`）解析统一走 `@app/shared/skill-frontmatter.js`（支持 `>`/`|` 多行描述），ai-chat 的 `buildSkillList` 与 mcp 的 `loadSkill` 共用，不再各自实现。
 
 ## 工具系统与媒体库
 

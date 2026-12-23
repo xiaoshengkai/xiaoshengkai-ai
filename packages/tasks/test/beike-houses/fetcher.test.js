@@ -28,6 +28,7 @@ test("HTTP classification never falls back; redirects counted, malformed pages n
       assert.equal(hops,1);
       const result=await run(async url=>{
         assert.ok(!url.includes("p1p2"));
+        assert.equal(new URL(url).pathname,"/ershoufang/c123/");
         return new Response('<ul class="sellListContent"></ul>');
       });
       assert.equal(result.complete,true);

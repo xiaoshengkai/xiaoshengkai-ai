@@ -20,7 +20,8 @@ test("per-community inclusive prices and room requirements apply by ID", () => {
     const h={...house("a",community.priceMax),resblockId:community.id,rooms:community.minRooms};
     assert.equal(applyFilters([h],config).length,1);
     assert.equal(applyFilters([{...h,totalPrice:community.priceMax+0.01}],config).length,0);
-    assert.equal(applyFilters([{...h,rooms:community.minRooms-1}],config).length,0);
+    assert.equal(community.minRooms,0);
+    assert.equal(applyFilters([{...h,rooms:1}],config).length,1);
   }
   assert.equal(applyFilters([{...house("x"),resblockId:"unknown"}],config).length,0);
 });

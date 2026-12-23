@@ -81,8 +81,7 @@ function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineD
   };
 
   // 双区块：三室+（≥3室 全域）/ 二室+（≥2室 · 御景华庭一~五期，track2 标记）
-  const groups = buildGroups(houses.filter((h) => h.rooms >= 3));
-  const groups2 = buildGroups(houses.filter((h) => h.track2));
+  const groups = buildGroups(houses);
 
   return {
     date,
@@ -100,7 +99,6 @@ function buildPayload({ date, fetchedAt, houses, changes, groupLabels, baselineD
       groups: Object.fromEntries(groups.map((g) => [g.label, g.count])),
     },
     groups,
-    groups2,
     changes: changes
       ? {
           added: changes.added.map(toChangeItem),
@@ -320,10 +318,8 @@ body:has(.collection-drawer[open]){overflow:hidden}
    <dialog class="resume-confirm" id="resume-confirm" aria-labelledby="resume-title"><h3 id="resume-title">恢复定时采集？</h3><p>确认已人工处理登录或安全验证。Mac 接收成功后恢复后续正常窗口，不立即抓取房源。</p><form method="dialog" class="resume-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认恢复</button></form></dialog>
   <div class="sect-title">${changesTitle}</div>
   <div class="chg-grid">${render(payload.changes)}</div>
-   <div class="sect-title">房源观察（默认≤99万 · 指定小区≤75/105万 · 三室+）</div>
+   <div class="sect-title">房源观察（不限户型 · 默认≤99万 · 指定小区≤75/105万）</div>
   <div id="groups"></div>
-   <div class="sect-title">房源观察（≤99万 · 二室+ · 御景华庭三至五期指定南北区）</div>
-  <div id="groups2"></div>
 </div>
 <div class="footer">数据来源 sx.ke.com（贝壳）· 工作日10:00–21:30分时采集，22:00汇总；周末保留，周一对比最近工作日 · 电梯按总层数≥7推断<br>页面生成 ${payload.fetchedAt} · 未更新数据不代表今日观察；列表归属未经新增详情核验，房源状态以贝壳为准；只对两日均完整的小区计算变化</div>
 <script id="payload" type="application/json">${jsonForScript(payload)}</script>
@@ -417,7 +413,6 @@ body:has(.collection-drawer[open]){overflow:hidden}
   }
 
   renderGroups("groups", payload.groups);
-  renderGroups("groups2", payload.groups2);
   function buildTable(houses){
     var cols = [
       ["房源", "title", null],

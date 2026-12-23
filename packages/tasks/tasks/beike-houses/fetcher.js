@@ -35,7 +35,7 @@ let lastRequest = 0;
 export async function fetchCommunity(community, remaining, onRequest, { fetchImpl=fetch, sleep=ms=>new Promise(r=>setTimeout(r,ms)), now=Date.now } = {}) {
   const jar=loadCookieHeader();
   // 原有 p1/p2 上限 100 万会漏掉星尚 100–105 万；改为只按户型粗筛、价格在本地精确过滤。
-  let url=`${config.baseUrl}c${community.id}l${community.minRooms===2 ? "2l":""}3l4l5l6/`;
+  let url=`${config.baseUrl}c${community.id}/`;
   let count=0;
   for (let hop=0;hop<4;hop++) {
     const target=new URL(url);
@@ -84,7 +84,7 @@ export async function fetchCommunity(community, remaining, onRequest, { fetchImp
     const parsed=parseListPage(html);
     // 满页或混入附近推荐均不能证明目标范围完整；不再展开查询。
     const complete=parsed.houses.length<config.pageSize && (parsed.total===null || parsed.total<=parsed.houses.length) && parsed.houses.every(h=>h.resblockId===community.id) && !(/ershoufang\/\d+\.html/.test(html) && parsed.houses.length===0);
-    const houses=parsed.houses.filter(h=>h.resblockId===community.id && h.rooms>=community.minRooms && h.totalPrice>0 && h.totalPrice<=community.priceMax);
+    const houses=parsed.houses.filter(h=>h.resblockId===community.id && h.totalPrice>0 && h.totalPrice<=community.priceMax);
     console.info("[beike-fetch] parsed",{communityId:community.id,parsed:parsed.houses.length,matched:houses.length,complete,communityMatches:parsed.houses.filter(h=>h.resblockId===community.id).length});
     return { complete, houses, requests:count, httpStatus:response.status, parsedCount:parsed.houses.length, fetchedAt:new Date(now()).toISOString() };
   }

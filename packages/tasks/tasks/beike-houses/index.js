@@ -63,7 +63,11 @@ export async function run({ now=new Date(), resume=false, publishOnly=false, ver
     if((weekday===0||weekday===6) && !publishOnly && !verify && !resume) return {ok:true,skipped:"weekend"};
     let day=readJson(`progress/${date}.json`);
     if(!day) day={date,rulesKey:rulesKey(),results:{},windows:[],requests:0};
-    if(day.rulesKey!==rulesKey()) throw new Error("当天规则已变化，拒绝自动重置已使用预算，请人工检查");
+    if(day.rulesKey!==rulesKey()) {
+      // 切换规则保留已消费预算与窗口，旧观察另存；不把旧结果冒充新规则完整结果。
+      writeJson(`progress/${date}.${day.rulesKey}.json`,day);
+      day={...day,rulesKey:rulesKey(),results:{},verification:null,finalizedAt:null};
+    }
     if(resume) {
       day.paused=null;
       for(const result of Object.values(day.results)) if(result.status==="failed" && ["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE","LOCAL_PERMISSION"].includes(result.code)) result.status="retry";

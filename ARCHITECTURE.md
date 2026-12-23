@@ -455,6 +455,8 @@ logs/
 
 ## 贝壳房源跟踪（beike-houses 任务）
 
+2026-12-23起25小区不限户型：fetcher使用纯`c<ID>/`入口，独立预算不变；页面单一房源观察区块。config中minRooms=0使旧数据恢复/过滤路径保持同一不限户型口径；旧户型规则历史快照不作新基线。
+
 恢复按钮位于采集抽屉：受Next全局登录保护的`GET/POST /api/tasks/beike-control`由`tasks/beike-houses/control/handler.js`处理，`store.js`提供单槽指令存储（data/beike-control/command.json、独占锁、原子写）。POST同源校验，仅接受resume，10分钟过期、2分钟冷却、pending/running不重复投递。Mac `control/worker.js`经已有SSH调用服务器`control/cli.js claim/ack`，校验白名单/ID/期限后调用run(resume)，持久化执行意图与回执防重复；running不自动接管，崩溃状态未知需人工检查。`control/install.sh`安装每分钟LaunchAgent，不开放Mac端口、不传Cookie。恢复后独立发布页面，不进行采集；公开页未登录仅可看静态内容，控制API仍401。
 
 浏览器提醒复用 `tasks/daily-reminder-am/extension/`（“开盛任务提醒”1.2）：MV3 alarms每5分钟fetch服务器公开dashboard的内嵌JSON `pause`，不访问贝壳；notification成功后storage.local保存事件at+code去重，点击打开页面。popup显示检查时间/暂停/通知失败。Chrome关闭时不工作，启动后检查最新已发布事件；上传失败时依赖Mac原生通知。金融学习/复盘扩展时钟已移除，daily-reminder-am运行配置禁用。扩展需手动加载/更新，修改仓库不等于浏览器已生效。

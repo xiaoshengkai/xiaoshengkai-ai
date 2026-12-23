@@ -13,8 +13,17 @@ export class FetchError extends Error {
   constructor(message, code) { super(message); this.code=code; }
 }
 export function loadCookieHeader() {
-  if (!fs.existsSync(COOKIE_FILE)) throw new FetchError("缺少贝壳 Cookie，请在 Mac 重新登录后导出；不会自动重试", "NO_COOKIE");
-  const raw=fs.readFileSync(COOKIE_FILE,"utf8").trim();
+  let raw;
+  try { raw=fs.readFileSync(COOKIE_FILE,"utf8").trim(); }
+  catch(error) {
+    if(error.code==="ENOENT") throw new FetchError("缺少贝壳 Cookie，请在 Mac 重新登录后导出；不会自动重试", "NO_COOKIE");
+    if(["EACCES","EPERM"].includes(error.code)) {
+      const stat=fs.statSync(COOKIE_FILE);
+      console.error("[beike-cookie] permission_denied",{uid:process.getuid?.(),owner:stat.uid,mode:(stat.mode & 0o777).toString(8)});
+      throw new FetchError("本地Cookie权限错误：采集用户无法读取，请检查属主；不是网站安全验证", "LOCAL_PERMISSION");
+    }
+    throw error;
+  }
   if (!raw) throw new FetchError("贝壳 Cookie 为空，请重新登录并导出", "NO_COOKIE");
   try {
     const jar=JSON.parse(raw);

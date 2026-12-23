@@ -378,6 +378,8 @@ search-service / searxng 是独立进程，不 import 共享 logger。统一用 
 
 ### 贝壳房源分时采集约定（2026-12-22）
 
+- Mac运行身份必须与`data/beike-houses`属主一致：采集、恢复接收器在写入前校验；Cookie导出拒绝root。Cookie保持0600，不能放宽权限解决属主错误。使用普通登录用户导出及验收；EACCES/EPERM分类LOCAL_PERMISSION持久化暂停，不当作平台风控，不自动重试。浏览器工具的本地配置/工作目录也归登录用户，不能以root调用规避权限失败。
+
 - 页面恢复：抽屉按钮需登录并确认人工处理，POST仅支持resume、同源校验；Mac每分钟经SSH接收，未执行指令10分钟过期，重复点击复用pending/running、完成后2分钟冷却。Mac离线显示等待，不假报恢复。接收器持久化执行意图，回执失败只补回执，不重复恢复；running结果未知不自动接管。恢复仅清暂停，后续正常窗口执行。首次使用须先部署服务器代码，再以Mac普通用户执行`bash packages/tasks/tasks/beike-houses/control/install.sh install`；卸载参数`uninstall`。现有HTTP站点传输风险仍在，指令通道不增加Mac公网入口；HTTPS接入应优先安排。此阶段不提供网页立即验证按钮。
 
 - Cookie文件v2保留CDP完整属性，不按名称合并。`cookies.js`按目标HTTPS同源、host/domain、路径边界、过期筛选并按路径长度排序，保留合法同名项；适用分区Cookie拒绝猜测重放。旧对象/字符串格式拒绝，需重新导出。导出前校验并检查目标登录凭据，0600临时文件+fsync+原子替换；错误不覆盖旧文件，日志不包含值。导出/本地比对不访问贝壳、不解除暂停。手工Cookie请求头没有domain/path/expiry，不能用来还原完整jar。

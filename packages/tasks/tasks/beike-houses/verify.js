@@ -20,7 +20,7 @@ export async function verifyCommunity(day, { id=config.communities[0].id, confir
     day.results[community.id]={...observation,attempts:(day.results[community.id]?.attempts || 0)+1,status:observation.complete ? "complete":"partial"};
   } catch(error) {
     Object.assign(attempt,{code:error.code || "ERROR",error:error.message});
-    if(["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE"].includes(error.code)) {
+    if(["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE","LOCAL_PERMISSION"].includes(error.code)) {
       day.paused={code:error.code,reason:error.message,at:now.toISOString(),retryAfter:error.retryAfter || null};
     }
   }

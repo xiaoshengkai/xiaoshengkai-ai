@@ -56,6 +56,11 @@ function harnessBin() {
 }
 
 async function main() {
+  if(process.getuid?.()===0) {
+    console.error("[export-cookies] 禁止 root 导出；请以 Mac 登录用户执行，避免生成不可读的600权限文件");
+    process.exitCode=1;
+    return;
+  }
   fs.mkdirSync(path.dirname(COOKIE_FILE), { recursive: true });
   console.log("[export-cookies] 经 browser-harness 连接本机 Chrome 提取贝壳 Cookie…");
   console.log("[export-cookies] 前提：Chrome 已登录 sx.ke.com（首次需按提示开启远程调试）");

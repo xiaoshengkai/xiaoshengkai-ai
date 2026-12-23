@@ -3,6 +3,7 @@ import { DATA_DIR } from "../fetcher.js";
 import { acquireRunLock } from "../run-lock.js";
 import { readJson, writeJson } from "../store.js";
 import { run } from "../index.js";
+import { assertRuntimeOwner } from "../runtime-user.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -49,6 +50,7 @@ export async function pollControl({remote,resume=()=>run({resume:true}),publish=
 
 async function main() {
   if(process.platform!=="darwin") throw new Error("控制接收器仅允许Mac运行");
+  assertRuntimeOwner(DATA_DIR);
   const target=process.env.DEPLOY_TARGET;
   const root=process.env.DEPLOY_PATH || "/root/xiaoshengkai-ai";
   if(!target || !/^[a-zA-Z0-9_.-]+@[a-zA-Z0-9.-]+$/.test(target) || !/^\/[a-zA-Z0-9_./-]+$/.test(root)) throw new Error("DEPLOY_TARGET/DEPLOY_PATH格式无效");

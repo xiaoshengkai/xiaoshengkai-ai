@@ -9,6 +9,7 @@ import { acquireRunLock } from "./run-lock.js";
 import { readJson, writeJson, loadPreviousSnapshot, loadRegistry, saveRegistry, saveSnapshot, pruneSnapshots, writeStatus } from "./store.js";
 import { generateDashboard } from "./generate-dashboard.js";
 import { verifyCommunity } from "./verify.js";
+import { assertRuntimeOwner } from "./runtime-user.js";
 
 const exec=promisify(execFile);
 async function notifyPause(paused) {
@@ -48,6 +49,7 @@ async function publish(day, previous, final) {
 
 export async function run({ now=new Date(), resume=false, publishOnly=false, verify=null, confirmed=false }={}) {
   if(process.platform!=="darwin") throw new Error("贝壳采集仅允许 Mac 执行；服务器只展示页面，请在 Mac 运行任务");
+  assertRuntimeOwner(DATA_DIR);
   const release=acquireRunLock(DATA_DIR);
   try {
     const {date,hour,weekday}=beijingTime(now);
@@ -64,7 +66,7 @@ export async function run({ now=new Date(), resume=false, publishOnly=false, ver
     if(day.rulesKey!==rulesKey()) throw new Error("当天规则已变化，拒绝自动重置已使用预算，请人工检查");
     if(resume) {
       day.paused=null;
-      for(const result of Object.values(day.results)) if(result.status==="failed" && ["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE"].includes(result.code)) result.status="retry";
+      for(const result of Object.values(day.results)) if(result.status==="failed" && ["CAPTCHA","FORBIDDEN","RATE_LIMIT","LOGIN_WALL","NO_COOKIE","LOCAL_PERMISSION"].includes(result.code)) result.status="retry";
     } else if(pause) day.paused=pause;
     const save=()=>writeJson(`progress/${date}.json`,day);
     if(verify) {

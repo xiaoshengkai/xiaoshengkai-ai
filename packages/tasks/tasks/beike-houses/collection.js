@@ -16,7 +16,7 @@ export function windowKey(now = new Date()) {
   if (minute % 30 > 4) return null;
   return `${date}T${String(hour).padStart(2,"0")}:${minute < 30 ? "00":"30"}`;
 }
-const terminal = new Set(["CAPTCHA", "FORBIDDEN", "RATE_LIMIT", "LOGIN_WALL", "NO_COOKIE"]);
+const terminal = new Set(["CAPTCHA", "FORBIDDEN", "RATE_LIMIT", "LOGIN_WALL", "NO_COOKIE", "LOCAL_PERMISSION"]);
 export async function collectWindow(day, { now = new Date(), fetchCommunity, save }) {
   const slot = windowKey(now);
   if (!slot || slot.endsWith("T22:00") || day.paused || day.windows.includes(slot) || day.requests >= config.maxRequests) return;

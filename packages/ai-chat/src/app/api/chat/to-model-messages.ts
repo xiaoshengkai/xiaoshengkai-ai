@@ -63,7 +63,9 @@ export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] 
           content.push({ type: "text", text: p.text ?? "" });
         } else if (p.type === "dynamic-tool" || p.type.startsWith("tool-")) {
           const toolName = p.type === "dynamic-tool" ? p.toolName : p.type.slice("tool-".length);
-          if (p.state === "approval-responded" && p.approval) {
+          if (p.state === "approval-requested") {
+            content.push({ type: "text", text: `[${toolName} 操作尚未执行，正在等待用户通过审批卡确认。不得重复创建同一操作，也不得声称已执行。]` });
+          } else if (p.state === "approval-responded" && p.approval) {
             content.push({ type: "tool-call", toolCallId: p.toolCallId, toolName, input: p.input });
             content.push({ type: "tool-approval-request", approvalId: p.approval.id, toolCallId: p.toolCallId,
               ...(p.approval.signature ? { signature: p.approval.signature } : {}) });

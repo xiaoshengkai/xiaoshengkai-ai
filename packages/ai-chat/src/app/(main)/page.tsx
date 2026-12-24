@@ -17,6 +17,7 @@ import { uploadFile } from "./_lib/upload-client";
 import type { AttachedFile } from "@/lib/utils/types";
 import Logo from "@/components/ui/logo";
 import DesktopPet from "@/components/chat/desktop-pet";
+import { pendingApprovalCount } from "@/lib/chat-approval";
 
 const LoadingDots = React.memo(function LoadingDots() {
   return (
@@ -186,6 +187,7 @@ export default function ChatPage() {
   }, [status, messages.length, saveConversation]);
 
   const isLoading = status === "streaming" || status === "submitted";
+  const pendingApprovals = pendingApprovalCount(messages);
   const showFooter = isLoading && (messages.length === 0 || messages[messages.length - 1]?.role === "user");
   const hasMessages = messages.length > 0;
 
@@ -199,6 +201,11 @@ export default function ChatPage() {
   ), [isLoading, messages.length, addToolApprovalResponse, mode]);
 
   const handleSend = async () => {
+    if (pendingApprovals) {
+      toast("请先在待确认操作卡片中选择允许或拒绝，再继续聊天。");
+      virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
+      return;
+    }
     const value = inputRef.current?.value.trim();
     if (!value && images.length === 0) return;
     if (uploading) return;
@@ -429,6 +436,12 @@ export default function ChatPage() {
               )}
             </div>
             <div className="border-[3px] shadow-md bg-card max-w-3xl mx-auto">
+              {pendingApprovals > 0 && (
+                <div role="status" className="border-b-2 bg-yellow px-3 py-2 text-sm text-black">
+                  有 {pendingApprovals} 项操作等待确认，尚未执行。请在上方卡片逐项选择「允许」或「拒绝」。
+                  {mode !== "build" && "请切换到 build 模式处理。"}
+                </div>
+              )}
               {images.length > 0 && (
                 <div className="flex items-center gap-2 px-3 pt-2 pb-1 overflow-x-auto">
                   {images.map((img, i) => (
@@ -454,7 +467,7 @@ export default function ChatPage() {
                 ref={inputRef}
                 rows={1}
                 placeholder="输入消息..."
-                disabled={isLoading}
+                disabled={isLoading || pendingApprovals > 0}
                 className="w-full min-h-10 max-h-80 px-3 py-2 text-base md:text-sm outline-none resize-none overflow-y-auto placeholder:text-muted-foreground/50 bg-transparent"
                 onFocus={() => setIsFocused(true)}
                 onBlur={() => setIsFocused(false)}

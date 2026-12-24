@@ -184,7 +184,7 @@ toast.error("保存失败，请重试", {
                       }
                     } catch { /* fall through to tool label */ }
                   }
-                  return <span key={i} className="text-xs text-muted-foreground/50">[{name}]</span>;
+                  return <span key={i} className="text-xs text-muted-foreground/70">[{name} · {toolPart.state === "output-available" ? "已完成" : toolPart.state === "output-error" ? "执行失败" : toolPart.state === "output-denied" ? "已拒绝" : "准备操作，尚未执行"}]</span>;
                 }
                 return null;
               })}

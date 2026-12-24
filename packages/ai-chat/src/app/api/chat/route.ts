@@ -27,6 +27,8 @@ import { processAttachments } from '@/lib/multimodal/pipeline';
 import { filterToolsByMode, filterWebTools, markApprovalTools, buildToolsSection, CONSTRAINT_RULE, MODE_INFO, type ChatMode } from '@/lib/modes';
 import { parseSkillFrontmatter } from '@app/shared/skill-frontmatter.js';
 import { toModelMessages } from './to-model-messages';
+import { pendingApprovalCount } from '@/lib/chat-approval';
+import type { UIMessage } from 'ai';
 
 // ─── Skill 列表（启动时扫描，注入 system prompt）───────────────────────
 
@@ -74,11 +76,21 @@ export async function POST(req: Request) {
       });
     }
 
+    if (messages.at(-1)?.role === 'user' && pendingApprovalCount(messages.slice(0, -1) as UIMessage[])) {
+      return Response.json({ error: '上一轮操作尚待确认，请先在审批卡中选择允许或拒绝。' }, { status: 409 });
+    }
+
     const strategy = getChatStrategy();
     // 审批续跑的最后一条是 assistant，仍使用最近一次用户需求路由模型。
     const lastUser = messages.findLast((message: { role: string }) => message.role === 'user');
     const userText = lastUser?.parts?.find((part: { type: string }) => part.type === 'text')?.text || '';
-    const { model: actualModel, classifyUsage } = await strategy.resolveModel(userText);
+    // 简短跟进不能脱离正在进行的任务单独分类为闲聊。
+    const priorUsers = messages.filter((message: { role: string }) => message.role === 'user').slice(-3);
+    const routingText = userText.length < 20 && priorUsers.length > 1
+      ? priorUsers.map((message: { parts?: Array<{ type: string; text?: string }> }) =>
+        message.parts?.filter((part) => part.type === 'text').map((part) => part.text).join('\n')).join('\n')
+      : userText;
+    const { model: actualModel, classifyUsage } = await strategy.resolveModel(routingText);
     const provider = strategy.getProviderName();
 
     // 多模态处理：图片 + 视频附件

@@ -4,6 +4,15 @@ import { toModelMessages } from "../src/app/api/chat/to-model-messages";
 
 type AnyMsg = Parameters<typeof toModelMessages>[0];
 
+test("待审批历史明确说明未执行，不产生悬空工具调用", () => {
+  const out = toModelMessages([{ role: "assistant", parts: [{
+    type: "dynamic-tool", toolName: "writeFile", toolCallId: "pending", state: "approval-requested",
+    approval: { id: "p" }, input: {},
+  }] }]);
+  assert.match(JSON.stringify(out), /尚未执行/);
+  assert.doesNotMatch(JSON.stringify(out), /tool-call/);
+});
+
 test("审批响应保留调用、审批请求与用户决定，供 SDK 续执行或拒绝", () => {
   for (const approved of [true, false]) {
     const out = toModelMessages([{ role: "assistant", parts: [{

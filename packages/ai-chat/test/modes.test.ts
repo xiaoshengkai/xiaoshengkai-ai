@@ -155,6 +155,12 @@ test("plan 指令要求只读并产出计划", () => {
   assert.match(t, /计划/);
 });
 
+test("build 用审批卡统一确认，禁止先文字确认再弹卡", () => {
+  assert.match(MODE_INFO.build.instruction, /直接提出工具调用/);
+  assert.match(MODE_INFO.build.instruction, /不要先用文字要求用户回复/);
+  assert.match(MODE_INFO.build.instruction, /需求有歧义/);
+});
+
 test("工具清单：build 广告写工具，chat/plan 不广告", () => {
   const build = buildToolsSection("build", true, true);
   assert.match(build, /exec\(/);

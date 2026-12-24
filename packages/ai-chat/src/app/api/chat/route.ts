@@ -110,7 +110,9 @@ export async function POST(req: Request) {
     const localTools = filterToolsByMode(await loadLocalMcpTools(), currentMode);
     const amapTools = await loadAmapMcpTools();
     const tools = filterWebTools(
-      markApprovalTools({ ...localTools, ...amapTools }, currentMode, allowAllOperations === true),
+      markApprovalTools({ ...localTools, ...amapTools }, currentMode, allowAllOperations === true,
+        (messages.at(-1)?.parts || []).filter((part: { state?: string }) => part.state === 'approval-responded')
+          .map((part: { toolCallId: string }) => part.toolCallId)),
       webSearch,
     );
 

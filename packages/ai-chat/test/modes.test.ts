@@ -95,6 +95,13 @@ test("明确允许后续所有操作后不加审批，但 plan 权限仍然只�
   assert.ok(!("writeFile" in markApprovalTools(plan, "plan", true)));
 });
 
+test("连续授权保留当前审批的 SDK 校验，新调用免审批", () => {
+  const out = markApprovalTools({ writeFile: {} }, "build", true, ["pending"]);
+  const check = (out.writeFile as { needsApproval: (input: unknown, options: { toolCallId: string }) => boolean }).needsApproval;
+  assert.equal(check({}, { toolCallId: "pending" }), true);
+  assert.equal(check({}, { toolCallId: "next" }), false);
+});
+
 test("build 未分类的新工具也必须审批，轮询工具无需审批", () => {
   const out = markApprovalTools({ futureTool: {}, checkImageProgress: {} }, "build");
   assert.equal((out.futureTool as { needsApproval?: boolean }).needsApproval, true);

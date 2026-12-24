@@ -40,7 +40,7 @@ function wrapToolOutput(output: unknown): Record<string, unknown> {
 export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] {
   const out: AISDKModelMessage[] = [];
 
-  for (const msg of messages) {
+  for (const [messageIndex, msg] of messages.entries()) {
     const parts = msg.parts || [];
 
     if (msg.role === "user") {
@@ -54,9 +54,20 @@ export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] 
     }
 
     if (msg.role === "assistant") {
-      const content: Array<Record<string, unknown>> = [];
-      const toolResults: Array<Record<string, unknown>> = [];
-      for (const p of parts) {
+      let content: Array<Record<string, unknown>> = [];
+      let toolResults: Array<Record<string, unknown>> = [];
+      const flushStep = () => {
+        if (content.length > 0) out.push({ role: "assistant", content } as unknown as AISDKModelMessage);
+        if (toolResults.length > 0) out.push({ role: "tool", content: toolResults } as unknown as AISDKModelMessage);
+        content = [];
+        toolResults = [];
+      };
+      const lastStepStart = parts.findLastIndex((part) => part.type === "step-start");
+      for (const [partIndex, p] of parts.entries()) {
+        if (p.type === "step-start") {
+          flushStep();
+          continue;
+        }
         if (p.type === "reasoning") {
           if (p.text) content.push({ type: "reasoning", text: p.text });
         } else if (p.type === "text") {
@@ -66,6 +77,13 @@ export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] 
           if (p.state === "approval-requested") {
             content.push({ type: "text", text: `[${toolName} 操作尚未执行，正在等待用户通过审批卡确认。不得重复创建同一操作，也不得声称已执行。]` });
           } else if (p.state === "approval-responded" && p.approval) {
+            // 仅末消息末步骤可交给 SDK 续执行；历史批准不是成功凭据，也不可自动重放。
+            if (messageIndex !== messages.length - 1 || partIndex < lastStepStart) {
+              content.push({ type: "text", text: p.approval.approved
+                ? `[${toolName} 历史操作已获批准，但执行结果未知。不得声称成功或自动重试，需核实实际状态。]`
+                : `[${toolName} 历史操作已被用户拒绝，未执行，不得换工具绕行。]` });
+              continue;
+            }
             content.push({ type: "tool-call", toolCallId: p.toolCallId, toolName, input: p.input });
             content.push({ type: "tool-approval-request", approvalId: p.approval.id, toolCallId: p.toolCallId,
               ...(p.approval.signature ? { signature: p.approval.signature } : {}) });
@@ -85,8 +103,7 @@ export function toModelMessages(messages: UIMessageLike[]): AISDKModelMessage[] 
           // input-streaming / input-available：跳过，避免产生无结果的悬空 tool-call
         }
       }
-      if (content.length > 0) out.push({ role: "assistant", content } as unknown as AISDKModelMessage);
-      if (toolResults.length > 0) out.push({ role: "tool", content: toolResults } as unknown as AISDKModelMessage);
+      flushStep();
       continue;
     }
 

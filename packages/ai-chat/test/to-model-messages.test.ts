@@ -4,6 +4,33 @@ import { toModelMessages } from "../src/app/api/chat/to-model-messages";
 
 type AnyMsg = Parameters<typeof toModelMessages>[0];
 
+test("旧轮次已批准但无结果的 exec 不再生成可执行审批响应", () => {
+  const out = toModelMessages([
+    { role: "assistant", parts: [
+      { type: "step-start" },
+      { type: "dynamic-tool", toolName: "writeFile", toolCallId: "written", state: "output-available", input: {}, output: "ok" },
+      { type: "step-start" },
+      { type: "dynamic-tool", toolName: "exec", toolCallId: "unknown", state: "approval-responded", input: {}, approval: { id: "old", approved: true } },
+    ] },
+    { role: "user", parts: [{ type: "text", text: "只换墙面风格" }] },
+  ]);
+  assert.equal(out.length, 4);
+  assert.match(JSON.stringify(out[2]), /执行结果未知/);
+  assert.doesNotMatch(JSON.stringify(out), /tool-approval-response/);
+  assert.doesNotMatch(JSON.stringify(out), /"toolCallId":"unknown"/);
+});
+
+test("step-start 分隔完整工具往返，最终步骤仍可审批续跑", () => {
+  const out = toModelMessages([{ role: "assistant", parts: [
+    { type: "step-start" },
+    { type: "tool-readFile", toolCallId: "read", state: "output-available", input: {}, output: "ok" },
+    { type: "step-start" },
+    { type: "tool-exec", toolCallId: "run", state: "approval-responded", input: {}, approval: { id: "now", approved: true } },
+  ] }]);
+  assert.deepEqual(out.map((m) => m.role), ["assistant", "tool", "assistant", "tool"]);
+  assert.match(JSON.stringify(out[3]), /tool-approval-response/);
+});
+
 test("待审批历史明确说明未执行，不产生悬空工具调用", () => {
   const out = toModelMessages([{ role: "assistant", parts: [{
     type: "dynamic-tool", toolName: "writeFile", toolCallId: "pending", state: "approval-requested",

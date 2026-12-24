@@ -81,8 +81,8 @@ export function filterToolsByMode(tools: Record<string, unknown>, mode: ChatMode
 }
 
 // build 模式给副作用工具加审批标记：调用前需用户逐项确认
-export function markApprovalTools(tools: Record<string, unknown>, mode: ChatMode): Record<string, unknown> {
-  if (mode !== "build") return tools;
+export function markApprovalTools(tools: Record<string, unknown>, mode: ChatMode, allowAllOperations = false): Record<string, unknown> {
+  if (mode !== "build" || allowAllOperations) return tools;
   const marked: Record<string, unknown> = {};
   for (const [name, tool] of Object.entries(tools)) {
     marked[name] = !READ_TOOLS.has(name) && !PROGRESS_TOOLS.has(name)

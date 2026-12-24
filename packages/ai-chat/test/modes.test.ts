@@ -89,6 +89,12 @@ test("markApprovalTools：非 build 模式不标记", () => {
   assert.equal(markApprovalTools(ALL, "chat"), ALL);
 });
 
+test("明确允许后续所有操作后不加审批，但 plan 权限仍然只读", () => {
+  assert.equal(markApprovalTools(ALL, "build", true), ALL);
+  const plan = filterToolsByMode(ALL, "plan");
+  assert.ok(!("writeFile" in markApprovalTools(plan, "plan", true)));
+});
+
 test("build 未分类的新工具也必须审批，轮询工具无需审批", () => {
   const out = markApprovalTools({ futureTool: {}, checkImageProgress: {} }, "build");
   assert.equal((out.futureTool as { needsApproval?: boolean }).needsApproval, true);

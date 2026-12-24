@@ -23,11 +23,13 @@ function MessageItem({
   isLoading,
   onApproval,
   canApprove = false,
+  onAllowAll,
 }: {
   msg: UIMessage;
   isLoading: boolean;
   onApproval?: ChatAddToolApproveResponseFunction;
   canApprove?: boolean;
+  onAllowAll?: () => void;
 }) {
   const markdownComponents = useMarkdownComponents(isLoading);
   const { register, open } = useImageViewer();
@@ -166,7 +168,7 @@ toast.error("保存失败，请重试", {
                   const toolPart = part as { toolName: string; state: string; output: string; input?: unknown; approval?: { id: string; approved?: boolean } };
                   const name = getToolName(part);
                   if (toolPart.state === "approval-requested" && toolPart.approval?.id) {
-                    return <ApprovalCard key={i} name={name} input={toolPart.input} approvalId={toolPart.approval.id} onApproval={canApprove ? onApproval : undefined} />;
+                    return <ApprovalCard key={i} name={name} input={toolPart.input} approvalId={toolPart.approval.id} onApproval={canApprove ? onApproval : undefined} onAllowAll={canApprove ? onAllowAll : undefined} />;
                   }
                   if (toolPart.state === "approval-responded") {
                     const ok = toolPart.approval?.approved;
@@ -271,11 +273,13 @@ function ApprovalCard({
   input,
   approvalId,
   onApproval,
+  onAllowAll,
 }: {
   name: string;
   input: unknown;
   approvalId: string;
   onApproval?: ChatAddToolApproveResponseFunction;
+  onAllowAll?: () => void;
 }) {
   const [handled, setHandled] = useState<"approved" | "rejected" | null>(null);
   const summary = useMemo(() => summarizeInput(input), [input]);
@@ -299,6 +303,10 @@ function ApprovalCard({
         </div>
       )}
       <div className="flex gap-2">
+        <button type="button" disabled={!!handled || !onAllowAll} onClick={onAllowAll}
+          className="brutal-btn bg-blue text-white px-3 py-0.5 text-xs font-mono font-bold cursor-pointer disabled:opacity-40">
+          允许后续所有操作
+        </button>
         <button
           type="button"
           disabled={!!handled || !onApproval}

@@ -3,7 +3,7 @@
 import { BASE } from "@/lib/utils/utils";
 import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, type UIMessage, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
+import { DefaultChatTransport, type UIMessage, isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import { Send, ChevronDown, Image as ImageIcon, Square, Menu, BarChart3 } from "lucide-react";
@@ -72,6 +72,8 @@ export default function ChatPage() {
   const convIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const [mode, setMode] = useState<Mode>("chat");
+  const [allowAllOperations, setAllowAllOperations] = useState(false);
+  const allowAllRef = useRef(false);
   const modeRef = useRef<Mode>("chat");
   const [webSearch, setWebSearch] = useState(false);
   const webSearchRef = useRef(false);
@@ -81,6 +83,11 @@ export default function ChatPage() {
     modeRef.current = mode;
     webSearchRef.current = webSearch;
   }, [mode, webSearch]);
+
+  useEffect(() => {
+    allowAllRef.current = false;
+    setAllowAllOperations(false);
+  }, [activeConversationId, mode]);
 
   useEffect(() => {
     if (!statsOpen) return;
@@ -100,7 +107,7 @@ export default function ChatPage() {
 
   const transport = useMemo(() => new DefaultChatTransport({
     api: `${BASE}/api/chat`,
-    body: () => ({ mode: modeRef.current, webSearch: webSearchRef.current }),
+    body: () => ({ mode: modeRef.current, webSearch: webSearchRef.current, allowAllOperations: allowAllRef.current }),
   }), []);
 
   const { messages, setMessages, sendMessage, status, stop, addToolApprovalResponse } = useChat({
@@ -191,14 +198,25 @@ export default function ChatPage() {
   const showFooter = isLoading && (messages.length === 0 || messages[messages.length - 1]?.role === "user");
   const hasMessages = messages.length > 0;
 
+  const handleAllowAll = useCallback(async () => {
+    allowAllRef.current = true;
+    setAllowAllOperations(true);
+    const last = messages.at(-1);
+    for (const part of last?.parts || []) {
+      if (isToolUIPart(part) && part.state === "approval-requested") {
+        await addToolApprovalResponse({ id: part.approval.id, approved: true });
+      }
+    }
+  }, [messages, addToolApprovalResponse]);
+
   const renderItem = useCallback((index: number, msg: UIMessage) => (
     <div className="py-2 px-4">
       <div className="max-w-3xl mx-auto">
         <MessageItem msg={msg} isLoading={isLoading && index === messages.length - 1} onApproval={addToolApprovalResponse}
-          canApprove={mode === "build" && !isLoading && index === messages.length - 1} />
+          canApprove={mode === "build" && !isLoading && index === messages.length - 1} onAllowAll={handleAllowAll} />
       </div>
     </div>
-  ), [isLoading, messages.length, addToolApprovalResponse, mode]);
+  ), [isLoading, messages.length, addToolApprovalResponse, mode, handleAllowAll]);
 
   const handleSend = async () => {
     if (pendingApprovals) {
@@ -436,6 +454,15 @@ export default function ChatPage() {
               )}
             </div>
             <div className="border-[3px] shadow-md bg-card max-w-3xl mx-auto">
+              {allowAllOperations && (
+                <div className="px-3 py-2 text-sm border-b-2">
+                  当前对话已允许后续所有操作
+                  <button type="button" className="ml-3 underline" onClick={() => {
+                    allowAllRef.current = false;
+                    setAllowAllOperations(false);
+                  }}>恢复逐项确认</button>
+                </div>
+              )}
               {pendingApprovals > 0 && (
                 <div role="status" className="border-b-2 bg-yellow px-3 py-2 text-sm text-black">
                   有 {pendingApprovals} 项操作等待确认，尚未执行。请在上方卡片逐项选择「允许」或「拒绝」。

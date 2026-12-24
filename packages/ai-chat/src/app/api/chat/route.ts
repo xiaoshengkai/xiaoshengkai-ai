@@ -66,7 +66,7 @@ console.log('[SKILL_LIST]', SKILL_LIST || '(空)');
 
 export async function POST(req: Request) {
   try {
-    const { messages, mode = "chat", webSearch = false } = await req.json();
+    const { messages, mode = "chat", webSearch = false, allowAllOperations = false } = await req.json();
     const currentMode: ChatMode = mode === "build" || mode === "plan" ? mode : "chat";
 
     if (!messages || !Array.isArray(messages)) {
@@ -110,7 +110,7 @@ export async function POST(req: Request) {
     const localTools = filterToolsByMode(await loadLocalMcpTools(), currentMode);
     const amapTools = await loadAmapMcpTools();
     const tools = filterWebTools(
-      markApprovalTools({ ...localTools, ...amapTools }, currentMode),
+      markApprovalTools({ ...localTools, ...amapTools }, currentMode, allowAllOperations === true),
       webSearch,
     );
 
@@ -130,6 +130,7 @@ export async function POST(req: Request) {
       mode: currentMode,
       hasTools: Object.keys(tools).length > 0,
       webSearch,
+      allowAllOperations: currentMode === 'build' && allowAllOperations === true,
     });
 
     // 动态上下文（日期 + RAG）prepend 到最后一条 user 消息，保持 system 静态以命中 DeepSeek 前缀缓存
@@ -188,10 +189,12 @@ function buildSystemPrompt({
   mode,
   hasTools,
   webSearch,
+  allowAllOperations = false,
 }: {
   mode: ChatMode;
   hasTools: boolean;
   webSearch: boolean;
+  allowAllOperations?: boolean;
 }): string {
   const { label: modeLabel, instruction: modeInstruction } = MODE_INFO[mode];
   const toolsSection = buildToolsSection(mode, hasTools, webSearch);
@@ -203,6 +206,7 @@ function buildSystemPrompt({
 
 当前模式: ${modeLabel}
 ${modeInstruction}
+${allowAllOperations ? '用户已明确允许当前对话后续所有操作：按已确认目标连续执行工具，无需逐次询问；仍须尊重用户指定的范围和交付物。此授权覆盖下方逐项确认要求。' : ''}
 
 ${CONSTRAINT_RULE}
 

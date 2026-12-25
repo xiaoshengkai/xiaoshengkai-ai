@@ -240,6 +240,8 @@ packages/tools/registry.ts           data/media/<token> + index.json（原子写
 
 ### 当前模块职责
 
+菜单/门头制作：`lib/design.ts` 定义独立物料 schema、首次外卖菜单投影及可信内容槽绑定；`design-store.ts` 在 `data/merchant-takeout/designs/<storeId>/<menu|sign>/` 原子存草稿、生成记录、发布指针及 PNG/PDF，revision 仅随草稿保存递增；`design-render.ts` 读取项目 huashu-design 排印/内容指导，AI 生成受限 HTML/CSS，Puppeteer 禁脚本/外部请求、内嵌既有中文字体、边界校验后渲染。`server/design.ts` 提供同一鉴权 API 的资料/资源 GET 和动作 POST，ai-chat 薄路由注入模型（low 思考档）及 Next after 后台执行。`client/components/design-studio.tsx` 复用原生 dialog 实现制作/记录/预览，第一关门头、第四关线下菜单入口；数字店铺设施可打开发布预览，门头 PNG 以保比例方式贴到 3D 招牌，发布/撤下后刷新。工具包显式声明既有 puppeteer 依赖，宿主将其 external。`scripts/check-merchant-design.ts` 提供真实 Chromium 检查及可选 `--ai` 实测，运行 cwd 为 packages/ai-chat；`DESIGN_CHECK_OUTPUT` 可保存实测产物。
+
 实现全部位于 `packages/tools/merchant-takeout/`；`ai-chat` 只提供页面/API 薄路由与模型注入，已无 `src/lib/merchant-takeout`。
 
 | 层 | 职责 |

@@ -9,5 +9,6 @@ for (const [key, dir] of Object.entries({
   MERCHANT_TAKEOUT_REPORTS_DIR: 'reports',
   MERCHANT_TAKEOUT_SNAPSHOTS_DIR: 'snapshots',
   MERCHANT_TAKEOUT_ADVISOR_DIR: 'advisor',
+  MERCHANT_TAKEOUT_DESIGNS_DIR: 'designs',
 })) process.env[key] = path.join(root, dir);
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));

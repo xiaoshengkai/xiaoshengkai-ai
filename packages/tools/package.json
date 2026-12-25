@@ -25,7 +25,8 @@
     "./merchant-takeout/server/basket-preference": "./merchant-takeout/server/basket-preference.ts",
     "./merchant-takeout/server/capacity-advice": "./merchant-takeout/server/capacity-advice.ts",
     "./merchant-takeout/server/snapshots": "./merchant-takeout/server/snapshots.ts",
-    "./merchant-takeout/server/npc-chat": "./merchant-takeout/server/npc-chat.ts"
+    "./merchant-takeout/server/npc-chat": "./merchant-takeout/server/npc-chat.ts",
+    "./merchant-takeout/server/design": "./merchant-takeout/server/design.ts"
   },
   "scripts": {
     "test": "tsx --import ./test/isolate-data.mjs --test test/*.test.ts"
@@ -35,6 +36,7 @@
     "ai": "6.0.220",
     "lucide-react": "^1.21.0",
     "qrcode": "^1.5.4",
+    "puppeteer": "^25.3.0",
     "react-markdown": "^10.1.0",
     "recharts": "^3.11.3",
     "remark-gfm": "^4.0.1",

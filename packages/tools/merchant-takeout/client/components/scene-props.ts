@@ -672,7 +672,7 @@ export function buildWallScreen(lines: string[]): { group: THREE.Group; screenMa
 }
 
 /** 门头招牌：只显示店名的发光字（深暖底板，非发光；文字用 emissiveMap 发光） */
-export function buildSign(name: string): { group: THREE.Group; faceMat: THREE.MeshLambertMaterial } {
+export function buildSign(name: string, imageUrl?: string): { group: THREE.Group; faceMat: THREE.MeshLambertMaterial } {
   const group = new THREE.Group();
   // 深暖色非发光底板
   group.add(box(4.4, 1.3, 0.3, lam(0x2a2018), 0, 0, 0));
@@ -721,6 +721,23 @@ export function buildSign(name: string): { group: THREE.Group; faceMat: THREE.Me
   face.position.set(0, 0, 0.17);
   group.add(face);
   group.position.set(0, WALL_H + 0.7, 9.6);
+  if (imageUrl) {
+    // ponytail: 已发布原图缩放进固定底板，保留比例，绝不拉伸或裁切店名。
+    let disposed = false;
+    group.addEventListener('removed', () => { disposed = true; });
+    new THREE.TextureLoader().load(imageUrl, image => {
+      if (disposed) { image.dispose(); return; }
+      image.colorSpace = THREE.SRGBColorSpace;
+      const ratio = image.image.width / image.image.height;
+      const width = Math.min(4.0, 1.05 * ratio), height = width / ratio;
+      const material = lam(0xffffff, { map: image, emissive: 0xffffff, emissiveMap: image, emissiveIntensity: 0.2 });
+      face.visible = false;
+      const art = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+      art.position.set(0, 0, 0.18);
+      art.userData.facilityKey = 'sign';
+      group.add(art);
+    });
+  }
   return { group, faceMat };
 }
 

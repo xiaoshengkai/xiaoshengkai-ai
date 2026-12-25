@@ -7,6 +7,7 @@ import { deleteStore } from "./store";
 import { deleteReport } from "./report-store";
 import { listSnapshots, deleteSnapshot } from "./snapshots";
 import { deleteAdvisor } from "./advisor-store";
+import { deleteDesignData } from './design-store';
 
 export interface StoreDeleteResult {
   store: boolean;
@@ -24,5 +25,6 @@ export function deleteStoreData(id: string): StoreDeleteResult {
     if (deleteSnapshot(snapshot.id)) snapshots++;
   }
   const advisor = deleteAdvisor(id);
+  deleteDesignData(id);
   return { store, report, snapshots, advisor };
 }

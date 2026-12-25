@@ -46,6 +46,7 @@ const nextConfig: NextConfig = {
    *   - 加入 serverExternalPackages 后,Next.js 保留 require 行为,避免打包错
    */
   serverExternalPackages: [
+    "puppeteer",
     "chromadb",
     "@chroma-core/default-embed",
     // egress.js（内网出口层）用 undici 自定义 connect + socks，native 依赖走外部 require

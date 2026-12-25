@@ -30,6 +30,7 @@ import BasketWaterfallPanel from "./basket-waterfall-panel";
 import { invalidateChangedDeliveryModel } from "../../lib/delivery-demand";
 import { sanitizeBasketPreferences } from "../../lib/client-state";
 import { applyCopiedMenu } from "../../lib/materials";
+import { DesignStudioButton } from './design-studio';
 
 interface LevelPageProps {
   store: MerchantStore;
@@ -70,7 +71,7 @@ function LevelBody({
 
   switch (level) {
     case 1:
-      return <ProfileEditor profile={store.profile} onChange={(profile) => set({ profile })} />;
+      return <div className="space-y-4"><ProfileEditor profile={store.profile} onChange={(profile) => set({ profile })} /><DesignStudioButton store={store} kind="sign" onFlushSave={onFlushSave} /></div>;
     case 2:
       return (
         <div className="space-y-4">
@@ -121,6 +122,7 @@ function LevelBody({
     case 4:
       return (
         <div className="space-y-4">
+          <DesignStudioButton store={store} kind="menu" onFlushSave={onFlushSave} />
           <MenuCopyPanel store={store} onApply={(source) => onChange(invalidateChangedDeliveryModel(store, applyCopiedMenu(store, source)))} />
           <MaterialEditor materials={store.materials} products={store.products} onChange={(materials) => set({ materials })} />
           <ProductEditor

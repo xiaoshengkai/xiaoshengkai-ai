@@ -43,6 +43,7 @@ export interface OrderStats {
 
 export interface StoreScene3DProps {
   store: MerchantStore;
+  signImageUrl?: string;
   /** 表单抽屉/面板打开时禁用场景输入 */
   interactive: boolean;
   /** 走到设施后的回调（面板/表单） */
@@ -372,6 +373,7 @@ function poseOnRoute(route: Vec2[], phase: number): { pos: Vec2; wpIdx: number }
 
 export default function StoreScene3D({
   store,
+  signImageUrl,
   interactive,
   onOpenFacility,
   onHover,
@@ -2119,6 +2121,7 @@ export default function StoreScene3D({
     const info = deriveStoreScene(store);
     const loc = store.locations.find((l) => l.selected);
     const sig = JSON.stringify([
+      signImageUrl,
       store.profile.name,
       store.profile.category,
       info.growthStage,
@@ -2146,7 +2149,7 @@ export default function StoreScene3D({
         if (glowMat) engine.glowMats.push(glowMat);
       };
 
-      const sign = P.buildSign(store.profile.name || "我的外卖店");
+      const sign = P.buildSign(store.profile.name || "我的外卖店", signImageUrl);
       addFacility("sign", sign.group);
       engine.signMat = sign.faceMat;
 
@@ -2266,7 +2269,7 @@ export default function StoreScene3D({
         }
       }
     }
-  }, [store]);
+  }, [store, signImageUrl]);
 
   /* ════════ 附近真实街区 → 按需重建（签名驱动；不持久化） ════════ */
   useEffect(() => {

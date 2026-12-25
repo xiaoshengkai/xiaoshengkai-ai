@@ -17,6 +17,8 @@ import NpcChatPanel, { NPC_GREETINGS, type NpcChatMsg } from "./npc-chat-panel";
 import StoreScene3D, { type OrderStats } from "./store-scene-3d";
 import { STATUS_META } from "./meta";
 import { finishNpcRequest, isCurrentNpcRequest, isMerchantAuthError, updateNpcRequestState, type NpcRequestState } from "../../lib/client-state";
+import DesignStudio, { designUrl } from './design-studio';
+import type { DesignKind, DesignState } from '../../lib/design';
 
 interface GameWorkbenchProps {
   store: MerchantStore;
@@ -204,6 +206,24 @@ export default function GameWorkbench({
   const [exterior, setExterior] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
   const api = useMerchantApi();
+  const [designKind, setDesignKind] = useState<DesignKind | null>(null);
+  const [publishedSign, setPublishedSign] = useState<string | undefined>();
+  const refreshSign = async () => {
+    try {
+      const response = await api(designUrl(store.id, 'sign'), { cache: 'no-store' });
+      const data = await response.json();
+      if (response.ok && data.ok) {
+        const state = data.state as DesignState;
+        setPublishedSign(state.publishedId ? designUrl(store.id, 'sign', state.publishedId) : undefined);
+      }
+    } catch { /* 已发布贴图加载失败时保留原招牌 */ }
+  };
+  useEffect(() => { void refreshSign(); }, [store.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const refresh = () => void refreshSign();
+    window.addEventListener('mt-design-published', refresh);
+    return () => window.removeEventListener('mt-design-published', refresh);
+  }, [store.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const nb = useNeighborhood(store);
   const scene = deriveStoreScene(store);
   const drawerOpen = drawer !== null;
@@ -361,7 +381,8 @@ export default function GameWorkbench({
       {/* 3D 场景 */}
       <StoreScene3D
         store={store}
-        interactive={!drawerOpen && !panelKey && !activeNpc}
+        signImageUrl={publishedSign}
+        interactive={!drawerOpen && !panelKey && !activeNpc && !designKind}
         onOpenFacility={handleFacility}
         onHover={setHover}
         onWebglError={onWebglError}
@@ -546,6 +567,7 @@ export default function GameWorkbench({
                     <li key={r} className="text-sm text-foreground/90">{r}</li>
                   ))}
                 </ul>
+                {(panelKey === 'sign' || panelKey === 'menu') && <button type="button" className="brutal-btn w-full mb-3 px-3 py-2 text-sm font-bold bg-yellow-soft" onClick={() => { setDesignKind(panelKey === 'sign' ? 'sign' : 'menu'); setPanelKey(null); }}>查看成品 / 编辑与制作</button>}
                 {jumpDef !== undefined && jumpDef !== "none" && jumpDef !== "tasks" && jumpDef !== "result" && (
                   <button
                     onClick={() => {
@@ -578,6 +600,7 @@ export default function GameWorkbench({
       )}
 
       {/* 关卡表单抽屉（复用现有 LevelPage / BusinessResult） */}
+      {designKind && <DesignStudio storeId={store.id} kind={designKind} viewPublished onClose={() => { setDesignKind(null); void refreshSign(); }} onPublished={() => void refreshSign()} />}
       {drawer && (
         <div className="absolute inset-0 z-40 flex justify-end bg-black/30" onClick={onCloseDrawer}>
           <div

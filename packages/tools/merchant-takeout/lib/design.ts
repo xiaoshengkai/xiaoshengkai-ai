@@ -12,6 +12,10 @@ export const designDraftSchema = z.strictObject({
     price: z.number().finite().min(0).max(100000), group: z.string().max(40), description: z.string().max(300), featured: z.boolean() })).max(150),
 }).refine(d => new Set(d.items.map(i => i.id)).size === d.items.length, '商品 ID 不能重复');
 export type DesignDraft = z.infer<typeof designDraftSchema>;
+export function newDesignItem(): DesignDraft['items'][number] {
+  return { id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+    name: '新商品', price: 0, group: '', description: '', featured: false };
+}
 export const designRecordSchema = z.strictObject({
   id: z.string().uuid(), name: z.string().trim().min(1).max(100), createdAt: z.number(),
   status: z.enum(['generating', 'ready', 'failed']), error: z.string().nullable(), input: designDraftSchema,

@@ -1,11 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyStore } from '../merchant-takeout/lib/defaults';
-import { initialDesignDraft, bindDesignTemplate } from '../merchant-takeout/lib/design';
+import { initialDesignDraft, bindDesignTemplate, newDesignItem } from '../merchant-takeout/lib/design';
 import { readDesignState, saveDesignDraft, addDesignRecord, updateDesignRecord, publishDesignRecord, deleteDesignRecord } from '../merchant-takeout/lib/design-store';
 import { NextRequest } from 'next/server';
 import { createDesignHandlers } from '../merchant-takeout/server/design';
 import { createStore } from '../merchant-takeout/lib/store';
+
+test('HTTP 非安全上下文缺少 crypto.randomUUID 时仍可新增商品', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+    const a = newDesignItem(), b = newDesignItem();
+    assert.ok(a.id); assert.notEqual(a.id, b.id); assert.equal(a.name, '新商品');
+  } finally { if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor); }
+});
 
 test('线下菜单保存后独立维护，空菜单也不会重新同步；并发旧 revision 拒绝', () => {
   const store = createEmptyStore('测试店');

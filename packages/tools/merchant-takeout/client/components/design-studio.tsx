@@ -6,6 +6,7 @@ import { X, Plus, Trash2, LoaderCircle, Paintbrush } from 'lucide-react';
 import { BASE } from '../../../client/base';
 import { useMerchantApi, merchantErrorMessage } from './api';
 import type { DesignDraft, DesignKind, DesignState, DesignRecord } from '../../lib/design';
+import { newDesignItem } from '../../lib/design';
 import type { MerchantStore } from '../../lib/types';
 
 export const designUrl = (storeId: string, kind: DesignKind, id?: string, format: 'png' | 'pdf' = 'png', download = false) =>
@@ -118,7 +119,7 @@ export default function DesignStudio({ storeId, kind, onClose, onPublished, view
                 <label className="block text-xs">规格／套餐说明<input className={field} value={item.description} maxLength={300} onChange={e => patch({ items: draft.items.map(i => i.id === item.id ? { ...i, description: e.target.value } : i) })} /></label>
                 <label className="text-sm inline-flex items-center gap-2"><input type="checkbox" checked={item.featured} onChange={e => patch({ items: draft.items.map(i => i.id === item.id ? { ...i, featured: e.target.checked } : i) })} />招牌商品</label>
               </div>)}
-              <button type="button" disabled={draft.items.length >= 150} className="brutal-btn bg-card px-3 py-2 text-sm inline-flex items-center gap-1" onClick={() => patch({ items: [...draft.items, { id: crypto.randomUUID(), name: '新商品', price: 0, group: '', description: '', featured: false }] })}><Plus className="w-4 h-4" />添加商品</button>
+              <button type="button" disabled={draft.items.length >= 150} className="brutal-btn bg-card px-3 py-2 text-sm inline-flex items-center gap-1" onClick={() => patch({ items: [...draft.items, newDesignItem()] })}><Plus className="w-4 h-4" />添加商品</button>
             </section>}
             <label className="block text-sm font-bold">制作要求／修改意见<textarea rows={4} maxLength={3000} className={field} value={draft.requirement} placeholder="例如：突出招牌套餐，价格醒目，店名竖排，多留白。" onChange={e => patch({ requirement: e.target.value })} /></label>
             <div className="flex flex-wrap gap-2 sticky bottom-0 bg-card py-3 border-t-2 border-border">

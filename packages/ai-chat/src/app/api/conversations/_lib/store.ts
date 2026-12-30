@@ -2,8 +2,10 @@
  * 对话 JSON 存储 — 合并 5 个 conversations route 的散落实现
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, renameSync } from "node:fs";
+import { randomUUID } from 'node:crypto';
 import path from "node:path";
+import { validCheckpoint, type ContextCheckpoint } from '../../../../lib/chat/context';
 
 // ponytail: CONVERSATIONS_DIR 测试缝隙，默认指向仓库 data/conversations
 const DIR = process.env.CONVERSATIONS_DIR || path.resolve(process.cwd(), "..", "..", "data", "conversations");
@@ -23,12 +25,25 @@ export interface ConversationRecord {
   mode?: string;
   webSearch?: boolean;
   messages: unknown[];
+  context?: ContextCheckpoint;
 }
 
 export type ConversationSummary = Omit<ConversationRecord, "messages">;
 
 function filePath(id: string) {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('无效的对话 ID');
   return path.join(DIR, `${id}.json`);
+}
+
+function atomicWrite(id: string, record: ConversationRecord) {
+  const target = filePath(id);
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(record, null, 2));
+    renameSync(temporary, target);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
+  }
 }
 
 export function readConversation(id: string): ConversationRecord | null {
@@ -90,7 +105,7 @@ export function trimToolOutputs(record: ConversationRecord): ConversationRecord 
   return { ...record, messages: messages ?? record.messages };
 }
 
-function restoreTrimmedOutputs(incoming: unknown[], stored: unknown[]): unknown[] {
+export function restoreTrimmedOutputs(incoming: unknown[], stored: unknown[]): unknown[] {
   const byCall = new Map<string, ToolPart>();
   for (const m of (stored as { parts?: ToolPart[] }[]) || []) {
     for (const p of m?.parts || []) {
@@ -116,6 +131,11 @@ export function writeConversation(id: string, title: string, messages: unknown[]
   ensureDir();
   const p = filePath(id);
   const existing = existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null;
+  // 已整理会话仍只接受完整历史，防止旧页面用单条摘要/旧快照毁掉原文。
+  if (existing?.context && messages.length < existing.messages.length) throw new Error('对话历史已更新，请刷新后重试');
+  if (existing && messages.length < existing.messages.length && (messages[0] as { id?: string })?.id?.startsWith('compressed-')) {
+    throw new Error('旧版压缩结果不能覆盖完整历史，请刷新页面');
+  }
   // 无损合并：客户端带 __trimmed 标记的 tool part 换回存储里的完整 output
   const merged = existing ? restoreTrimmedOutputs(messages, existing.messages) : messages;
   const record: ConversationRecord = {
@@ -129,9 +149,18 @@ export function writeConversation(id: string, title: string, messages: unknown[]
     mode: mode || existing?.mode || "chat",
     webSearch: webSearch ?? existing?.webSearch ?? false,
     messages: merged,
+    context: validCheckpoint(existing?.context, merged) ? existing.context : undefined,
   };
-  writeFileSync(p, JSON.stringify(record, null, 2));
+  atomicWrite(id, record);
   return record;
+}
+
+/** 摘要期间发生历史编辑/删除时拒绝提交，不让过期任务隐藏新历史。 */
+export function saveConversationContext(id: string, context: ContextCheckpoint): void {
+  const record = readConversation(id);
+  if (!record || !validCheckpoint(context, record.messages)) throw new Error('对话历史已变化，请重新整理');
+  if (record.context && record.context.createdAt > context.createdAt) throw new Error('对话摘要已更新，请重试');
+  atomicWrite(id, { ...record, context });
 }
 
 export function listConversations(): ConversationSummary[] {
@@ -160,7 +189,7 @@ export function renameConversation(id: string, title: string): ConversationRecor
   if (!record) return null;
   record.title = title || "未命名对话";
   record.titleLocked = true;
-  writeFileSync(filePath(id), JSON.stringify(record, null, 2));
+  atomicWrite(id, record);
   return record;
 }
 
@@ -168,6 +197,6 @@ export function pinConversation(id: string, pinned: boolean): ConversationRecord
   const record = readConversation(id);
   if (!record) return null;
   record.pinned = pinned;
-  writeFileSync(filePath(id), JSON.stringify(record, null, 2));
+  atomicWrite(id, record);
   return record;
 }

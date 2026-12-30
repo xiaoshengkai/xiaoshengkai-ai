@@ -57,10 +57,15 @@ export default function RightPanel({ messages, isLoading }: { messages: UIMessag
     let classifyOutput = 0;
     let retrievedChunks: RetrievedChunk[] | null = null;
     let displayModel = "";
+    let summaryTokens = 0;
+    let cacheReadTokens = 0;
+    let contextWindow = 0;
+    let contextEstimate = 0;
 
     for (const msg of messages) {
       const meta = msg.metadata as {
-        usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+        usage?: { inputTokens: number; outputTokens: number; totalTokens: number; inputTokenDetails?: { cacheReadTokens?: number } };
+        context?: { window: number; estimatedTokens: number; usage: { totalTokens: number } };
         provider?: string;
         model?: string;
         classifyUsage?: { inputTokens: number; outputTokens: number; totalTokens: number };
@@ -71,12 +76,18 @@ export default function RightPanel({ messages, isLoading }: { messages: UIMessag
         totalInput += meta.usage.inputTokens ?? 0;
         totalOutput += meta.usage.outputTokens ?? 0;
         totalTokens += meta.usage.totalTokens ?? 0;
+        cacheReadTokens += meta.usage.inputTokenDetails?.cacheReadTokens ?? 0;
         if (!displayModel && meta.model) displayModel = meta.model;
       }
       if (meta?.classifyUsage) {
         classifyInput += meta.classifyUsage.inputTokens ?? 0;
         classifyOutput += meta.classifyUsage.outputTokens ?? 0;
         classifyTotal += meta.classifyUsage.totalTokens ?? 0;
+      }
+      if (meta?.context) {
+        summaryTokens += meta.context.usage.totalTokens ?? 0;
+        contextWindow = meta.context.window;
+        contextEstimate = meta.context.estimatedTokens;
       }
       if (meta?.retrievedChunks && !retrievedChunks) {
         retrievedChunks = meta.retrievedChunks;
@@ -87,7 +98,7 @@ export default function RightPanel({ messages, isLoading }: { messages: UIMessag
     const cost = calculateCost(modelName, totalInput, totalOutput)
       + calculateCost("deepseek-flash", classifyInput, classifyOutput);
 
-    return { totalTokens, cost, modelName, retrievedChunks };
+    return { totalTokens, cost, modelName, retrievedChunks, summaryTokens, cacheReadTokens, contextWindow, contextEstimate };
   }, [messages]);
 
   return (
@@ -132,17 +143,20 @@ export default function RightPanel({ messages, isLoading }: { messages: UIMessag
           </div>
           <div className="p-2.5">
             <p className="text-[11px] font-mono text-foreground/70">
-              本轮消耗总 token
+              聊天累计 token
             </p>
             <p className="text-xs font-mono">
               {formatTokens(stats.totalTokens)} tokens
             </p>
             <p className="text-[11px] font-mono text-foreground/70 mt-1">
-              本轮消耗金额
+              聊天估算金额（未计缓存折扣）
             </p>
             <p className="text-xs font-mono">
               ¥{stats.cost.toFixed(4)}
             </p>
+            <p className="text-[11px] font-mono mt-1">缓存读取：{formatTokens(stats.cacheReadTokens)} tokens</p>
+            <p className="text-[11px] font-mono mt-1">自动整理：{formatTokens(stats.summaryTokens)} tokens（另计）</p>
+            {stats.contextWindow > 0 && <p className="text-[11px] font-mono mt-1">上下文估算：{formatTokens(stats.contextEstimate)} / {formatTokens(stats.contextWindow)}</p>}
           </div>
         </div>
 

@@ -15,6 +15,35 @@ test.after(() => {
   rmSync(process.env.CONVERSATIONS_DIR!, { recursive: true, force: true });
 });
 
+test('检查点不覆盖原历史，普通保存保留检查点；历史修改使检查点失效', async () => {
+  const { saveConversationContext } = await import('../src/app/api/conversations/_lib/store');
+  const { prefixHash } = await import('../src/lib/chat/context');
+  const messages = [{ id: 'u', role: 'user', parts: [{ type: 'text', text: '原始事实' }] }];
+  writeConversation('conv-context', '标题', messages);
+  const context = { summary: '阶段摘要', through: 1, prefixHash: prefixHash(messages), createdAt: Date.now() };
+  saveConversationContext('conv-context', context);
+  writeConversation('conv-context', '标题', [...messages, { id: 'v', role: 'user' }]);
+  assert.deepEqual(readConversation('conv-context')?.context, context);
+  assert.equal(readConversation('conv-context')?.messages.length, 2);
+  writeConversation('conv-context', '标题', [{ ...messages[0], parts: [{ type: 'text', text: '修改事实' }] }, { id: 'v', role: 'user' }]);
+  assert.equal(readConversation('conv-context')?.context, undefined);
+  assert.throws(() => saveConversationContext('conv-context', context), /变化/);
+});
+
+test('整理后旧客户端短快照不能覆盖完整历史；工具截断输入可以完整还原', async () => {
+  const { saveConversationContext, restoreTrimmedOutputs, trimToolOutputs } = await import('../src/app/api/conversations/_lib/store');
+  const { prefixHash } = await import('../src/lib/chat/context');
+  const messages = [{ id: 'u', role: 'user', parts: [{ type: 'text', text: '原文' }] },
+    { id: 'a', role: 'assistant', parts: [{ type: 'dynamic-tool', toolCallId: 'call-1', state: 'output-available',
+      input: { details: '完整输入' }, output: { text: '长'.repeat(500) + '中间关键事实' } }] }];
+  const record = writeConversation('conv-safe', '标题', messages);
+  const trimmed = trimToolOutputs(record);
+  assert.deepEqual(restoreTrimmedOutputs(trimmed.messages, record.messages), messages);
+  saveConversationContext('conv-safe', { summary: '摘要', through: 1, prefixHash: prefixHash(messages.slice(0, 1)), createdAt: 1 });
+  assert.throws(() => writeConversation('conv-safe', '标题', messages.slice(0, 1)), /历史已更新/);
+  assert.equal(readConversation('conv-safe')?.messages.length, 2);
+});
+
 test("重命名后再次 save 不覆盖用户改的标题", () => {
   writeConversation("conv-t1", "首条消息自动标题", [{ role: "user" }]);
 

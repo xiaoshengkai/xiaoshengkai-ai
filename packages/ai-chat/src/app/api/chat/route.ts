@@ -29,6 +29,11 @@ import { parseSkillFrontmatter } from '@app/shared/skill-frontmatter.js';
 import { toModelMessages } from './to-model-messages';
 import { pendingApprovalCount } from '@/lib/chat-approval';
 import type { UIMessage } from 'ai';
+import { prepareChatContext, conversationHistoryTool } from './context-manager';
+import { estimateTokens, estimateMessageTokens, type HistoryMessage } from '@/lib/chat/context';
+import { validateHistory } from '@/lib/chat/validate-history';
+import type { Message } from '@/lib/utils/types';
+import { writeConversation, readConversation, restoreTrimmedOutputs } from '../conversations/_lib/store';
 
 // ─── Skill 列表（启动时扫描，注入 system prompt）───────────────────────
 
@@ -66,11 +71,12 @@ console.log('[SKILL_LIST]', SKILL_LIST || '(空)');
 
 export async function POST(req: Request) {
   try {
-    const { messages, mode = "chat", webSearch = false, allowAllOperations = false } = await req.json();
+    const { messages, conversationId, mode = "chat", webSearch = false, allowAllOperations = false } = await req.json();
     const currentMode: ChatMode = mode === "build" || mode === "plan" ? mode : "chat";
 
-    if (!messages || !Array.isArray(messages)) {
-      return new Response(JSON.stringify({ error: '请输入内容' }), {
+    const validationError = validateHistory(messages, conversationId);
+    if (validationError) {
+      return new Response(JSON.stringify({ error: validationError }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -93,12 +99,6 @@ export async function POST(req: Request) {
     const { model: actualModel, classifyUsage } = await strategy.resolveModel(routingText);
     const provider = strategy.getProviderName();
 
-    // 多模态处理：图片 + 视频附件
-    const { messages: processedMessages } =
-      await processAttachments({ provider, model: actualModel, messages });
-
-    const modelMessages = toModelMessages(processedMessages);
-
     // chat 模式纯对话：不注入知识库（0 副作用），plan/build 才做 RAG 检索
     const retrieved = currentMode === "chat" ? [] : await retrieveRelevantChunks(userText, 5);
     const knowledgeContext = retrieved.length > 0
@@ -109,12 +109,12 @@ export async function POST(req: Request) {
     // 本地工具按模式过滤（plan 只读白名单 / chat 剥离写与笔记），高德地图只读、始终可用
     const localTools = filterToolsByMode(await loadLocalMcpTools(), currentMode);
     const amapTools = await loadAmapMcpTools();
-    const tools = filterWebTools(
+    const tools = { ...filterWebTools(
       markApprovalTools({ ...localTools, ...amapTools }, currentMode, allowAllOperations === true,
         (messages.at(-1)?.parts || []).filter((part: { state?: string }) => part.state === 'approval-responded')
           .map((part: { toolCallId: string }) => part.toolCallId)),
       webSearch,
-    );
+    ), searchConversationHistory: conversationHistoryTool(conversationId, messages) };
 
     // 切换模式后，不允许 SDK 续执行上一模式留下的待审批调用。
     const pendingCalls = (messages.at(-1)?.parts || [])
@@ -135,11 +135,21 @@ export async function POST(req: Request) {
       allowAllOperations: currentMode === 'build' && allowAllOperations === true,
     });
 
-    // 动态上下文（日期 + RAG）prepend 到最后一条 user 消息，保持 system 静态以命中 DeepSeek 前缀缓存
-    prependToLastUserMessage(modelMessages, buildDynamicContext(knowledgeContext));
-
     const chatConfig = getProviderConfig('chat');
     const model = strategy.createModel(actualModel, chatConfig);
+    const dynamicContext = buildDynamicContext(knowledgeContext);
+    // MCP schema 已由 SDK 包装，序列化 schema 与描述计入固定开销；额外余量覆盖协议包装。
+    const fixedTokens = estimateTokens(systemPrompt) + estimateTokens(dynamicContext) + estimateTokens(tools) + 2048;
+    const context = await prepareChatContext({ id: conversationId, incoming: messages as HistoryMessage[],
+      mode: currentMode, webSearch: webSearch === true, model, actualModel, config: chatConfig,
+      fixedTokens, signal: req.signal });
+    const { messages: processedMessages } = await processAttachments({ provider, model: actualModel,
+      messages: context.messages as unknown as Message[] });
+    const modelMessages = toModelMessages(processedMessages);
+    prependToLastUserMessage(modelMessages, dynamicContext);
+    if (estimateMessageTokens(modelMessages) + fixedTokens > context.window * 0.85) {
+      return Response.json({ error: '附件处理后的上下文超过安全预算，请缩小本轮附件；完整历史已保留。' }, { status: 413 });
+    }
 
     console.log(`[router] provider=${provider}, model=${actualModel}`);
 
@@ -152,9 +162,25 @@ export async function POST(req: Request) {
       maxRetries: 5,
       stopWhen: stepCountIs(100),
       abortSignal: req.signal,
+      maxOutputTokens: Math.min(16_384, Math.floor(context.window * 0.1)),
+      prepareStep: ({ messages: stepMessages }) => {
+        // 工具循环也有预算门禁，禁止一轮内连续结果把下一次请求撑爆。
+        if (estimateMessageTokens(stepMessages) + fixedTokens > context.window * 0.85) {
+          throw new Error('本轮工具结果已接近上下文上限，请继续下一轮以整理历史；原记录已保留。');
+        }
+        return {};
+      },
     });
 
     return result.toUIMessageStreamResponse({
+      originalMessages: messages,
+      onFinish: ({ messages: finishedMessages }) => {
+        if (!conversationId) return;
+        const stored = readConversation(conversationId);
+        if (!stored) return; // 对话在生成期间被用户删除，不重新创建。
+        const restored = restoreTrimmedOutputs(finishedMessages, stored.messages);
+        writeConversation(conversationId, stored.title, restored, actualModel, currentMode, webSearch === true);
+      },
       messageMetadata: ({ part }) => {
         if (part.type === 'finish') {
           return {
@@ -162,6 +188,8 @@ export async function POST(req: Request) {
             provider,
             model: actualModel,
             classifyUsage,
+            context: { compacted: context.changed, through: context.context?.through ?? 0,
+              window: context.window, estimatedTokens: estimateMessageTokens(modelMessages), usage: context.usage },
             retrievedChunks: retrieved.map((c) => ({
               content: c.content.slice(0, 100),
               source: `[${c.index}]`,

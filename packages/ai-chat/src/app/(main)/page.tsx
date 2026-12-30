@@ -12,7 +12,7 @@ import MessageItem from "@/components/chat/message-item";
 import { ImageViewerProvider } from "@/components/ui/image-viewer";
 import RightPanel from "@/components/layout/right-panel";
 import { useConversation } from "@/components/layout/conversation-context";
-import { calculateCost, formatTokens } from "@/lib/utils/cost";
+import { formatTokens } from "@/lib/utils/cost";
 import { uploadFile } from "./_lib/upload-client";
 import type { AttachedFile } from "@/lib/utils/types";
 import Logo from "@/components/ui/logo";
@@ -107,7 +107,7 @@ export default function ChatPage() {
 
   const transport = useMemo(() => new DefaultChatTransport({
     api: `${BASE}/api/chat`,
-    body: () => ({ mode: modeRef.current, webSearch: webSearchRef.current, allowAllOperations: allowAllRef.current }),
+    body: () => ({ conversationId: convIdRef.current ?? undefined, mode: modeRef.current, webSearch: webSearchRef.current, allowAllOperations: allowAllRef.current }),
   }), []);
 
   const { messages, setMessages, sendMessage, status, stop, addToolApprovalResponse } = useChat({
@@ -130,7 +130,7 @@ export default function ChatPage() {
     const firstTextPart = messages[0]?.parts?.find((p) => p.type === "text") as { text?: string } | undefined;
     const title = firstTextPart?.text?.slice(0, 30) || "未命名对话";
     try {
-      await fetch(`${BASE}/api/conversations/save`, {
+      const res = await fetch(`${BASE}/api/conversations/save`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -142,9 +142,10 @@ export default function ChatPage() {
           webSearch: webSearchRef.current,
         }),
       });
+      if (!res.ok) throw new Error((await res.json()).error || '对话保存失败');
       triggerRefresh();
       newIdsRef.current.delete(convIdRef.current);
-    } catch { /* ignore */ }
+    } catch (error) { toast.error(error instanceof Error ? error.message : '对话保存失败'); }
     savingRef.current = false;
   }, [messages, newIdsRef, triggerRefresh]);
 
@@ -219,6 +220,7 @@ export default function ChatPage() {
   ), [isLoading, messages.length, addToolApprovalResponse, mode, handleAllowAll]);
 
   const handleSend = async () => {
+    if (compressState === 'loading' || isLoading || loadingConv) return;
     if (pendingApprovals) {
       toast("请先在待确认操作卡片中选择允许或拒绝，再继续聊天。");
       virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
@@ -227,11 +229,6 @@ export default function ChatPage() {
     const value = inputRef.current?.value.trim();
     if (!value && images.length === 0) return;
     if (uploading) return;
-
-    // 发送前保存当前对话（fire-and-forget，不阻塞发送）
-    if (convIdRef.current && messages.length > 0) {
-      saveConversation();
-    }
 
     let text = value || "请看这张图";
 
@@ -276,42 +273,28 @@ export default function ChatPage() {
   };
 
   const handleCompress = useCallback(async () => {
-    if (!hasMessages) return;
+    if (!hasMessages || isLoading || compressState === 'loading' || pendingApprovals) return;
+    const conversationId = convIdRef.current;
+    if (!conversationId) return;
     setCompressState("loading");
-
-    const prevSummary = messages
-      .filter((m) => m.role === "assistant")
-      .flatMap((m) => m.parts?.filter((p) => p.type === "text") ?? [])
-      .map((p) => (p as { text: string }).text)
-      .filter((t) => t.startsWith("[上下文摘要] "))
-      .map((t) => t.replace("[上下文摘要] ", ""))
-      .join("\n\n");
 
     try {
       const res = await fetch(`${BASE}/api/chat/compress`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages, previousSummary: prevSummary }),
+        body: JSON.stringify({ messages, conversationId, mode: modeRef.current, webSearch: webSearchRef.current }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      const cost = calculateCost("deepseek-v4-pro", data.usage.inputTokens, data.usage.outputTokens);
-
-      const newMsg = {
-        id: `compressed-${Date.now()}`,
-        role: "assistant" as const,
-        parts: [{ type: "text" as const, text: `[上下文摘要] ${data.summary}` }],
-        metadata: { usage: data.usage, modelTier: "pro" },
-      };
-      setMessages([newMsg]);
-      toast(`已压缩 · ${formatTokens(data.usage.totalTokens)} tokens · ¥${cost.toFixed(4)}`, { duration: 1500 });
-    } catch {
-      toast.error("压缩失败，请重试", { duration: 1000 });
+      if (convIdRef.current !== conversationId) return;
+      toast(data.changed ? `已整理当前阶段 · 原始历史完整保留 · ${formatTokens(data.usage.totalTokens)} tokens` : '当前历史较短，无需整理', { duration: 2500 });
+    } catch (error) {
+      if (convIdRef.current === conversationId) toast.error(error instanceof Error ? error.message : '整理失败，原始历史已保留');
     } finally {
       setCompressState("idle");
     }
-  }, [hasMessages, messages, setMessages]);
+  }, [hasMessages, messages, isLoading, compressState, pendingApprovals]);
 
   /** 通用上传 + 容错 fallback（上传失败仍返回占位条目） */
   const uploadOrFallback = useCallback(async (file: File): Promise<AttachedFile> => {
@@ -494,7 +477,7 @@ export default function ChatPage() {
                 ref={inputRef}
                 rows={1}
                 placeholder="输入消息..."
-                disabled={isLoading || pendingApprovals > 0}
+                disabled={isLoading || pendingApprovals > 0 || compressState === 'loading' || loadingConv}
                 className="w-full min-h-10 max-h-80 px-3 py-2 text-base md:text-sm outline-none resize-none overflow-y-auto placeholder:text-muted-foreground/50 bg-transparent"
                 onFocus={() => setIsFocused(true)}
                 onBlur={() => setIsFocused(false)}
@@ -535,10 +518,10 @@ export default function ChatPage() {
                   {hasMessages && (
                     <button
                       onClick={handleCompress}
-                      disabled={compressState === "loading"}
+                      disabled={compressState === "loading" || isLoading || !!pendingApprovals || loadingConv}
                       className="brutal-btn bg-card px-2 py-0.5 text-xs font-mono font-bold cursor-pointer"
                     >
-                      {compressState === "loading" ? "压缩中..." : "压缩对话"}
+                      {compressState === "loading" ? "整理中..." : "整理当前阶段"}
                     </button>
                   )}
                 </div>

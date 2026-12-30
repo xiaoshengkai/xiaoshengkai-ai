@@ -67,6 +67,7 @@ xiaoshengkai-ai/
     │   └── llm/                # LLM 共享封装
     │       ├── index.js        # callLLM / generateTTS / generateBGM / generateMusic / generateImage / provider 读取
     │       ├── config.js       # providers.json / selection.json fresh-read（真源，env 兜底）
+    │       ├── models.js       # 模型基础元数据单一来源（上下文窗口、核验日期、官方来源）；支持调用方按接入端点覆盖
     │       ├── balance.js      # 模型概况余额/可用性查询（差异抹平：deepseek 余额 / 火山 GetAFPUsage / minimax·glm·qwen 探测）
     │       ├── parse-json.js   # 容错 JSON 解析
     │       └── providers/      # deepseek.js / glm.js / minimax.js / qwen.js / volcengine.js(Seedream 图片)
@@ -75,6 +76,7 @@ xiaoshengkai-ai/
     │   │   ├── instrumentation.ts      # 启动时 initSettings + spawn chroma
     │   │   ├── proxy.ts                # 全局鉴权卡口（Next 16 proxy，见「登录鉴权」）
     │   │   ├── lib/
+    │   │   │   ├── chat/        # context.ts：预算估算/完整可见历史序列化/检查点/分块整理/关键词查回；validate-history.ts：API 消息校验
     │   │   │   ├── core/        # LLM 基础设施：embedding / workflow-model / fetch-interceptors
     │   │   │   ├── strategies/  # chat 路由：chat-strategy + 4 provider strategy（deepseek/glm/minimax/qwen，classifyTask 在 deepseek.ts）
     │   │   │   ├── multimodal/  # 附件处理：attachment / image / video(仅 stripVideos) / pipeline / preprocess(vision 逐图描述→内联替换消息占位符，附公网原图 URL：本地图按需注册媒体库 kind=chat-upload，供模型调图生图工具) / modality-detector / multimodal-config / mime
@@ -146,6 +148,15 @@ xiaoshengkai-ai/
 ```
 
 ## 能力注册机制（v0.11.0）
+
+### 聊天工作上下文
+
+- `shared/llm/models.js` 统一维护型号上下文窗口、官方来源与核验日期；`providers.json` 可选 `contextWindows: { "型号": token数 }` 覆盖实际端点限制，未知型号保守使用 32768。
+- `ai-chat/src/lib/chat/context.ts` 负责预算估算、可见历史完整导出、检查点前缀 hash、分块交接整理与关键词/索引查回；`api/chat/context-manager.ts` 用实际聊天模型生成摘要并持久化检查点，自动/手动复用。估算无外部 tokenizer，非 ASCII 按 UTF-8 字节保守计数，文件独立预留视觉预算。
+- 完整 `messages` 始终留在会话文件；`context`（summary/through/prefixHash/createdAt/usage）只控制后续模型输入。保留最近约 15k 估算 token，按完整用户轮次切分。历史编辑使检查点失效，普通保存保留有效检查点。
+- 输入先从存储还原 `__trimmed` 工具数据，再做预算/摘要；附件仅处理选中的工作上下文。只读 `searchConversationHistory` 按关键词/消息索引查回当前会话旧文本和工具事实，不接受其他会话 ID。
+- 会话原子落盘；摘要提交检查前缀未变化；旧版单条摘要不能覆盖完整历史。服务端在流结束时持久化结果。失败/截断/摘要缺结构/预算不足均拒绝切换。单轮工具结果过大时门禁终止本轮，下轮继续整理，不静默裁剪结果。
+- 手动入口「整理当前阶段」仅创建检查点、不替换页面消息；自动整理 usage/上下文预算进入回复 metadata，侧栏展示缓存读取与自动整理 token，金额沿用现有估算口径。
 
 ai-chat 对 workflows/tasks 只保留 1 个 catch-all 挂载点（`app/api/{workflows,tasks}/[[...path]]/route.ts`，10 行纯委托），能力 100% 在包内。
 

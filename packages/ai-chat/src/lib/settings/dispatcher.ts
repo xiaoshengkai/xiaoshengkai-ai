@@ -9,6 +9,7 @@ export interface ProviderConfig {
   model: string;
   /** ponytail: workflow module 可选 — 后台轻量任务 model */
   flashModel?: string;
+  contextWindows?: Record<string, number>;
 }
 
 export function getProviderConfig(module: Module): ProviderConfig {
@@ -26,5 +27,6 @@ export function getProviderConfig(module: Module): ProviderConfig {
     apiKey: p.apiKey,
     model: entry.model,
     flashModel: entry.flashModel,
+    contextWindows: p.contextWindows,
   };
 }

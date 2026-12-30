@@ -2,6 +2,8 @@ export interface ProviderEntry {
   enabled: boolean;
   baseURL: string;
   apiKey: string;
+  /** 按实际接入端点/套餐覆盖模型上下文窗口（token）。未知型号保守使用 32768。 */
+  contextWindows?: Record<string, number>;
   models: {
     chat?: string;
     text?: string;

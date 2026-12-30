@@ -29,7 +29,10 @@ export async function prepareChatContext(options: {
       const response = await generateText({ model: options.model, system: SUMMARY_INSTRUCTIONS,
         messages: [{ role: 'user', content: `[待整理历史资料]\n${text}` }],
         maxOutputTokens: Math.min(8192, Math.floor(window * 0.2)),
-        abortSignal: options.signal, maxRetries: 1 });
+        // 资料交接无需深度思考；DeepSeek 默认 thinking 会使大量分块逐个耗时数分钟。
+        providerOptions: options.config.provider === 'deepseek' ? { deepseek: { thinking: { type: 'disabled' } } } : undefined,
+        abortSignal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
+        maxRetries: 0 });
       if (response.finishReason !== 'stop') throw new Error(`摘要未正常完成（${response.finishReason}），原历史已保留`);
       return { text: response.text, inputTokens: response.usage.inputTokens ?? 0, outputTokens: response.usage.outputTokens ?? 0 };
     } });

@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { streamText, stepCountIs, type ModelMessage } from 'ai';
 
 import { env } from '@/lib/utils/env';
@@ -173,6 +174,7 @@ export async function POST(req: Request) {
     });
 
     return result.toUIMessageStreamResponse({
+      generateMessageId: randomUUID,
       originalMessages: messages,
       onFinish: ({ messages: finishedMessages }) => {
         if (!conversationId) return;

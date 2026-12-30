@@ -119,9 +119,10 @@ async function volcengineBalance() {
   const available = dRem > 0 && mRem > 0;
   return {
     status: "ok",
-    available,
+    // AFP 免费包用量不能推断付费 Seedream 图片型号的可用性。
+    available: null,
     balanceText: `日 ${daily.Used}/${daily.Quota} · 月 ${monthly.Used}/${monthly.Quota}`,
-    note: available ? "可用" : "免费包额度耗尽",
+    note: available ? "免费包尚有额度；图片模型状态需实际调用确认" : "免费包额度耗尽，不代表付费图片模型不可用",
   };
 }
 

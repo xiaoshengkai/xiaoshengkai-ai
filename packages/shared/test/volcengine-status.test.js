@@ -2,14 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fetchBalance } from '../llm/balance.js';
 
-test('火山免费包耗尽不能判定付费图片模型不可用', async () => {
+test('火山按付费可用余额判断状态，不查询免费包', async () => {
   process.env.VOLCENGINE_ACCESS_KEY = 'test';
   process.env.VOLCENGINE_SECRET_KEY = 'test';
   const original = global.fetch;
-  global.fetch = async () => new Response(JSON.stringify({ Result: { AFPDaily: { Used: 10, Quota: 10 }, AFPMonthly: { Used: 100, Quota: 100 } } }));
+  let balance = '12.50';
+  global.fetch = async url => {
+    assert.match(url, /billing\.volcengineapi\.com.*QueryBalanceAcct/);
+    return new Response(JSON.stringify({ Result: { AvailableBalance: balance } }));
+  };
   try {
     const result = await fetchBalance('volcengine');
-    assert.equal(result.available, null);
-    assert.match(result.note, /不代表/);
+    assert.equal(result.available, true);
+    assert.match(result.balanceText, /12.50/);
+    balance = '0';
+    assert.equal((await fetchBalance('volcengine')).available, false);
+    balance = '';
+    assert.equal((await fetchBalance('volcengine')).available, null);
   } finally { global.fetch = original; }
 });

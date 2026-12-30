@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30 — 火山付费余额状态
+
+- 状态面板改查费用中心 QueryBalanceAcct 的 AvailableBalance，有余额为绿色、余额不足为红色；缺少 billing:QueryBalanceAcct 权限或无有效余额响应时保持未知，显示实际错误。
+
 ## 2026-12-30 — Seedream 正式型号与5.5默认图片生成
 
 - 火山图片支持5.5/5.0 Pro/5.0 Flash正式日期型号，模型选项集中维护于 shared/llm/models.js；旧别名自动映射。

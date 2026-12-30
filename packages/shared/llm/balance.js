@@ -11,7 +11,7 @@ import { callLLM as callQwen } from "./providers/qwen.js";
  *   { provider, status: "ok"|"error"|"unknown", available: boolean|null, balanceText?, note?, error? }
  *
  * - deepseek   : GET /user/balance（真实余额）
- * - volcengine : POST GetAFPUsage（HMAC-SHA256 签名，日/月免费包额度）
+ * - volcengine : POST QueryBalanceAcct（HMAC-SHA256 签名，付费账户可用余额）
  * - minimax/qwen/glm : 无主动余额接口，探测 chat 模型（1 token ping，报错即欠费/异常）
  */
 
@@ -72,16 +72,16 @@ async function deepseekBalance() {
   return { status: "ok", available, balanceText, note: available ? "可用" : "余额不足" };
 }
 
-// 火山方舟 GetAFPUsage（签名 V4）
+// 火山付费账户余额 QueryBalanceAcct（沿用官方 V4 签名协议）
 async function volcengineBalance() {
   const ak = getAccessKey("volcengine", "VOLCENGINE_ACCESS_KEY");
   const sk = getSecretKey("volcengine", "VOLCENGINE_SECRET_KEY");
   if (!ak || !sk) return { status: "unknown", available: null, note: "未配置 AK/SK" };
 
   const region = "cn-beijing";
-  const service = "ark";
-  const host = "ark.cn-beijing.volcengineapi.com";
-  const query = "Action=GetAFPUsage&Version=2024-01-01";
+  const service = "billing";
+  const host = "billing.volcengineapi.com";
+  const query = "Action=QueryBalanceAcct&Version=2022-01-01";
   const body = "{}";
   const payloadHash = sha256Hex(body);
   const xdate = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
@@ -110,19 +110,17 @@ async function volcengineBalance() {
   });
   const data = await res.json();
   if (!res.ok || !data.Result) {
-    return { status: "error", available: null, error: describeError(`HTTP ${res.status}`) };
+    return { status: "error", available: null, error: data.ResponseMetadata?.Error?.Message || describeError(`HTTP ${res.status}`) };
   }
-  const daily = data.Result.AFPDaily || {};
-  const monthly = data.Result.AFPMonthly || {};
-  const dRem = Number(daily.Quota || 0) - Number(daily.Used || 0);
-  const mRem = Number(monthly.Quota || 0) - Number(monthly.Used || 0);
-  const available = dRem > 0 && mRem > 0;
+  const raw = data.Result.AvailableBalance;
+  const balance = typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+  if (!Number.isFinite(balance)) return { status: 'unknown', available: null, note: '付费余额响应缺少有效 AvailableBalance' };
+  const available = balance > 0;
   return {
     status: "ok",
-    // AFP 免费包用量不能推断付费 Seedream 图片型号的可用性。
-    available: null,
-    balanceText: `日 ${daily.Used}/${daily.Quota} · 月 ${monthly.Used}/${monthly.Quota}`,
-    note: available ? "免费包尚有额度；图片模型状态需实际调用确认" : "免费包额度耗尽，不代表付费图片模型不可用",
+    available,
+    balanceText: `可用余额 ¥${balance.toFixed(2)}`,
+    note: available ? "付费账户有余额（不代表每个型号均已开通）" : "付费账户可用余额不足",
   };
 }
 

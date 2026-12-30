@@ -1,6 +1,7 @@
 import { env } from "@/lib/utils/env";
 import { readProviders, writeProviders, readSelection, writeSelection } from "./store";
 import type { Providers, Selection } from "./types";
+import { DEFAULT_IMAGE_MODEL, resolveSeedreamModel } from '@app/shared/llm/models.js';
 
 const DEFAULT_PROVIDERS: Providers = {
   deepseek: {
@@ -37,7 +38,7 @@ const DEFAULT_PROVIDERS: Providers = {
 
 const DEFAULT_SELECTION: Selection = {
   chat: { provider: "minimax", model: "MiniMax-M4" },
-  media: { provider: "minimax", model: "image-01" },
+  media: { provider: "volcengine", model: DEFAULT_IMAGE_MODEL },
   vector: { provider: "glm", model: "embedding-3" },
   workflow: { provider: "deepseek", model: "deepseek-v4-pro", flashModel: "deepseek-flash" },
   tts: { provider: "minimax", model: "speech-2.8-hd" },
@@ -61,9 +62,10 @@ export function initSettings() {
     if (merged) writeProviders(existing);
   }
 
-  // ponytail: Seedream 5.0 lite 已下线（agent plan 不再支持）→ 5.0 flash
-  if (existing.volcengine?.models?.image === "doubao-seedream-5-0-lite-260128") {
-    existing.volcengine.models.image = "doubao-seedream-5.0-flash";
+  // 已保存旧别名按原档位迁移；当前默认选择由本次配置更新为5.5，不每次启动覆盖用户选择。
+  if (existing.volcengine?.models?.image) {
+    const old = existing.volcengine.models.image;
+    existing.volcengine.models.image = old === 'doubao-seedream-5-0-lite-260128' ? DEFAULT_IMAGE_MODEL : resolveSeedreamModel(old);
     writeProviders(existing);
   }
 
@@ -80,6 +82,10 @@ export function initSettings() {
   }
 
   const sel = readSelection();
+  if (sel.media?.provider === 'volcengine') {
+    sel.media.model = resolveSeedreamModel(sel.media.model);
+    writeSelection(sel);
+  }
   if (!sel.chat) {
     writeSelection({ ...DEFAULT_SELECTION, ...sel });
   }

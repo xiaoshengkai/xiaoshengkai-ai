@@ -68,6 +68,7 @@ xiaoshengkai-ai/
     │       ├── index.js        # callLLM / generateTTS / generateBGM / generateMusic / generateImage / provider 读取
     │       ├── config.js       # providers.json / selection.json fresh-read（真源，env 兜底）
     │       ├── models.js       # 模型基础元数据单一来源（上下文窗口、核验日期、官方来源）；支持调用方按接入端点覆盖
+    │       │                   # 同时维护 SEEDREAM_MODELS 正式ID/旧别名/透明背景支持，设置页与火山适配器共用，默认5.5
     │       ├── balance.js      # 模型概况余额/可用性查询（差异抹平：deepseek 余额 / 火山 GetAFPUsage / minimax·glm·qwen 探测）
     │       ├── parse-json.js   # 容错 JSON 解析
     │       └── providers/      # deepseek.js / glm.js / minimax.js / qwen.js / volcengine.js(Seedream 图片)

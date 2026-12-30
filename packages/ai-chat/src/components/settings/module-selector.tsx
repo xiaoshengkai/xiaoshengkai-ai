@@ -2,6 +2,7 @@
 
 import { BASE } from "@/lib/utils/utils";
 import { useCallback } from "react";
+import { SEEDREAM_MODELS } from '@app/shared/llm/models.js';
 
 type Availability = "api" | "plan" | "both";
 
@@ -31,9 +32,7 @@ const MODULE_OPTIONS: Record<string, { label: string; icon: string; providers: M
     providers: [
       { id: "minimax", label: "MiniMax image-01", model: "image-01", availability: "both" },
       { id: "qwen", label: "Qwen-Image-3.0-Pro", model: "qwen-image-3.0-pro", availability: "both" },
-      { id: "volcengine", label: "Doubao Seedream 5.0 Flash", model: "doubao-seedream-5.0-flash", availability: "both" },
-      { id: "volcengine", label: "Doubao Seedream 5.0 Pro", model: "doubao-seedream-5.0-pro", availability: "both" },
-      { id: "volcengine", label: "Doubao Seedream 5.5", model: "doubao-seedream-5.5", availability: "both" },
+      ...SEEDREAM_MODELS.map(entry => ({ id: 'volcengine', label: entry.label, model: entry.model, availability: 'both' as const })),
     ],
   },
   vision: {

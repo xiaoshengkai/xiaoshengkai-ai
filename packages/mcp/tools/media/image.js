@@ -10,7 +10,7 @@ const TASK_DIR = path.join(os.tmpdir(), "hf-tasks");
 async function generateImageAsync(taskId, workDir, params) {
   try {
     updateTask(workDir, { status: "generating", progress: 50, message: "生成中..." });
-    const { prompt, aspect_ratio, n, image_url, watermark, negative_prompt, seed } = params;
+    const { prompt, aspect_ratio, n, image_url, watermark, negative_prompt, seed, background } = params;
     const imageUrls = await generateImage(prompt, {
       aspectRatio: aspect_ratio,
       n,
@@ -18,6 +18,7 @@ async function generateImageAsync(taskId, workDir, params) {
       watermark,
       negativePrompt: negative_prompt,
       seed,
+      background,
     });
     updateTask(workDir, {
       status: "done", progress: 100, message: "完成",
@@ -40,15 +41,16 @@ export function register(server) {
       aspect_ratio: z.enum(ASPECT_RATIOS).optional().default("1:1").describe("宽高比"),
       n: z.number().min(1).max(9).optional().default(1).describe("生成数量，1-9"),
       watermark: z.boolean().optional().default(false).describe("是否添加水印（部分模型支持）"),
+      background: z.enum(['transparent', 'opaque']).optional().describe('背景，transparent 仅 Seedream 5.5 支持，输出 PNG'),
       negative_prompt: z.string().optional().describe("反向提示词，描述不希望在图中出现的内容（部分模型支持）"),
       seed: z.number().int().optional().describe("随机种子，用于复现结果（部分模型支持）"),
     },
-    async ({ prompt, aspect_ratio, n, watermark, negative_prompt, seed }) => {
+    async ({ prompt, aspect_ratio, n, watermark, negative_prompt, seed, background }) => {
       try {
         const taskId = shortId();
         const workDir = path.join(TASK_DIR, taskId);
         writeTaskState(workDir, { status: "started", progress: 0, message: "任务已提交" });
-        generateImageAsync(taskId, workDir, { prompt, aspect_ratio, n, watermark, negative_prompt, seed }).catch(err => {
+        generateImageAsync(taskId, workDir, { prompt, aspect_ratio, n, watermark, negative_prompt, seed, background }).catch(err => {
           updateTask(workDir, { status: "failed", progress: 100, error: err.message });
         });
         return {
@@ -69,15 +71,16 @@ export function register(server) {
       aspect_ratio: z.enum(ASPECT_RATIOS).optional().default("1:1").describe("宽高比"),
       n: z.number().min(1).max(9).optional().default(1).describe("生成数量"),
       watermark: z.boolean().optional().default(false).describe("是否添加水印（部分模型支持）"),
+      background: z.enum(['transparent', 'opaque']).optional().describe('背景，transparent 仅 Seedream 5.5 支持，输出 PNG'),
       negative_prompt: z.string().optional().describe("反向提示词（部分模型支持）"),
       seed: z.number().int().optional().describe("随机种子（部分模型支持）"),
     },
-    async ({ prompt, image_url, aspect_ratio, n, watermark, negative_prompt, seed }) => {
+    async ({ prompt, image_url, aspect_ratio, n, watermark, negative_prompt, seed, background }) => {
       try {
         const taskId = shortId();
         const workDir = path.join(TASK_DIR, taskId);
         writeTaskState(workDir, { status: "started", progress: 0, message: "任务已提交" });
-        generateImageAsync(taskId, workDir, { prompt, image_url, aspect_ratio, n, watermark, negative_prompt, seed }).catch(err => {
+        generateImageAsync(taskId, workDir, { prompt, image_url, aspect_ratio, n, watermark, negative_prompt, seed, background }).catch(err => {
           updateTask(workDir, { status: "failed", progress: 100, error: err.message });
         });
         return {

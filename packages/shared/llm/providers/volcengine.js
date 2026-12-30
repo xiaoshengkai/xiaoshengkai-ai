@@ -1,5 +1,6 @@
 import { getApiKey, getBaseUrl, getProviderModel } from "../config.js";
 import { withTimeout } from "../../utils.js";
+import { DEFAULT_IMAGE_MODEL, resolveSeedreamModel, SEEDREAM_MODELS } from '../models.js';
 
 // aspectRatio → 2K 档宽高像素（Seedream 5.0 flash，方式2 指定 WxH）
 const ASPECT_TO_SIZE = {
@@ -13,7 +14,7 @@ const ASPECT_TO_SIZE = {
   "21:9": "3136x1344",
 };
 
-async function generateOne(prompt, { apiKey, baseURL, model, size, image_url, watermark, seed }) {
+async function generateOne(prompt, { apiKey, baseURL, model, size, image_url, watermark, seed, background }) {
   const body = {
     model,
     prompt,
@@ -21,7 +22,9 @@ async function generateOne(prompt, { apiKey, baseURL, model, size, image_url, wa
     output_format: "png",
     response_format: "url",
     watermark,
+    stream: false,
   };
+  if (background) body.background = background;
   if (image_url) body.image = image_url;
   if (seed !== undefined) body.seed = seed;
 
@@ -50,12 +53,15 @@ async function generateOne(prompt, { apiKey, baseURL, model, size, image_url, wa
   }
 }
 
-export async function generateImage(prompt, { aspectRatio = "1:1", model, image_url, n = 1, watermark = false, seed } = {}) {
+export async function generateImage(prompt, { aspectRatio = "1:1", model, image_url, n = 1, watermark = false, seed, background } = {}) {
   const apiKey = getApiKey("volcengine", "VOLCENGINE_API_KEY");
   if (!apiKey) throw new Error("未配置 VOLCENGINE_API_KEY");
 
   const baseURL = getBaseUrl("volcengine", "VOLCENGINE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3");
-  const actualModel = model || getProviderModel("volcengine", "image", "VOLCENGINE_IMAGE_MODEL", "doubao-seedream-5.0-flash");
+  const actualModel = resolveSeedreamModel(model || getProviderModel("volcengine", "image", "VOLCENGINE_IMAGE_MODEL", DEFAULT_IMAGE_MODEL));
+  if (background && !['transparent', 'opaque'].includes(background)) throw new Error('无效背景参数');
+  if (background === 'transparent' && !SEEDREAM_MODELS.find(entry => entry.model === actualModel)?.transparent) throw new Error('当前型号未确认支持透明背景，请选择 Seedream 5.5');
+  if (!Number.isInteger(n) || n < 1 || n > 9) throw new Error('图片数量必须为1-9的整数');
   const size = ASPECT_TO_SIZE[aspectRatio] || "2048x2048";
 
   // ponytail: Seedream 5.0 pro/flash/5.5 不支持 sequential_image_generation（仅 4.0 支持），多图逐张请求，seed 递增保证不重样
@@ -69,6 +75,7 @@ export async function generateImage(prompt, { aspectRatio = "1:1", model, image_
       size,
       image_url,
       watermark,
+      background,
       seed: seed !== undefined && count > 1 ? seed + i : seed,
     });
     urls.push(url);

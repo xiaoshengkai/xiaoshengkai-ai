@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { createDateLogger } from '@app/shared/logger.js';
 
 const TTL=10*60*1000;
 const COOLDOWN=2*60*1000;
@@ -35,6 +36,13 @@ export function controlCommand(root,operation,input=null,now=Date.now()) {
       command.error=input.ok ? null : input.error || "恢复失败";
       result=command;
     } else throw new Error("不支持的控制操作");
+    // SSH控制进程的stdout是JSON协议，日志直接追加服务器tasks日文件，不污染回执。
+    if(operation==='request' || (operation==='claim' && result) || operation==='ack') {
+      const logger=createDateLogger('tasks',path.join(root,'logs','tasks'),'beike-control');
+      const event={commandId:command?.id,operation,status:command?.status};
+      if(operation==='ack' && !input.ok) logger.error('resume_failed',{...event,error:command.error});
+      else logger.info('resume_control',event);
+    }
     const temp=`${file}.${process.pid}.tmp`;
     fs.writeFileSync(temp,JSON.stringify(state,null,2),{mode:0o600});
     fs.renameSync(temp,file);

@@ -14,6 +14,9 @@ import { promisify } from "node:util";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import os from 'node:os';
+import { createDateLogger } from '@app/shared/logger.js';
+import { assertRuntimePaths } from './runtime-user.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -60,9 +63,19 @@ export async function exportCookies() {
     console.error("[export-cookies] 禁止 root 导出；请以 Mac 登录用户执行，避免生成不可读的600权限文件");
     throw new Error('请以 Mac 登录用户同步 Chrome 登录态，不能使用 root');
   }
+  const root=path.resolve(__dirname,'../../../..');
+  const home=os.homedir();
+  const runtime=path.join(home,'.config/browser-harness/runtime');
+  assertRuntimePaths([path.dirname(COOKIE_FILE),COOKIE_FILE,path.join(root,'logs'),path.join(root,'logs/tasks'),runtime,
+    path.join(runtime,'bu-default.pid'),path.join(runtime,'bu-default.sock')]);
+  const logDir=path.join(root,'logs/tasks');
+  const logFile=path.join(logDir,`tasks-${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}.log`);
+  assertRuntimePaths([logFile]);
+  const logger=createDateLogger('tasks',logDir,'export-cookies');
+  const log=(...args)=>{console.log(...args);logger.info(...args);};
   fs.mkdirSync(path.dirname(COOKIE_FILE), { recursive: true });
-  console.log("[export-cookies] 经 browser-harness 连接本机 Chrome 提取贝壳 Cookie…");
-  console.log("[export-cookies] 前提：Chrome 已登录 sx.ke.com（首次需按提示开启远程调试）");
+  log("[export-cookies] 经 browser-harness 连接本机 Chrome 提取贝壳 Cookie…");
+  log("[export-cookies] 前提：Chrome 已登录 sx.ke.com（首次需按提示开启远程调试）");
 
   let info;
   try {
@@ -76,19 +89,20 @@ export async function exportCookies() {
   } catch (err) {
     // 不打印子进程stdout/stderr，避免Cookie值进入日志。
     console.error('[beike-cookie] sync_failed',{stage:'browser_export',errorType:err.name,code:err.code ?? null,timedOut:!!err.killed});
+    logger.error('sync_failed',{stage:'browser_export',errorType:err.name,code:err.code ?? null,timedOut:!!err.killed});
     console.error("[export-cookies] 导出失败，旧文件保留；请检查浏览器登录、Cookie属性及文件权限");
     console.error("排查：1) Chrome 是否在运行且已登录 sx.ke.com；2) browser-harness --doctor");
     throw new Error('同步贝壳登录态失败：请确认 Mac Chrome 已登录 sx.ke.com，且允许远程调试；原 Cookie 保留，采集保持暂停');
   }
 
   fs.mkdirSync(path.dirname(COOKIE_FILE), { recursive: true });
-  console.log(`[export-cookies] 已导出 ${info.count} 条完整Cookie，目标适用 ${info.applicableCount} 条 → ${COOKIE_FILE}`);
+  log(`[export-cookies] 已导出 ${info.count} 条完整Cookie，目标适用 ${info.applicableCount} 条 → ${COOKIE_FILE}`);
   if (!info.auth) {
     console.error("[export-cookies] ⚠ 未发现 lianjia_token（登录态缺失）：请先在 Chrome 完成 sx.ke.com 登录后重跑");
     throw new Error('Chrome 中缺少贝壳登录凭据，请先登录 sx.ke.com');
   }
 
-  console.log("[export-cookies] 未发起网站请求；若采集已暂停，请人工检查原因后使用 index.js --resume 恢复下一正常窗口");
+  log("[export-cookies] 登录态已同步，未请求房源；恢复按钮流程将继续解除暂停，单独导出不会自动恢复采集");
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)) exportCookies().catch(error=>{console.error(error.message);process.exitCode=1;});

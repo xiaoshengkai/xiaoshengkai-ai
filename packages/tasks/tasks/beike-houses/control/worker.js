@@ -35,19 +35,29 @@ export async function pollControl({remote,syncCookies=exportCookies,resume=()=>r
   if(receipt?.id===command.id) {await remote("ack",receipt.result || {id:command.id,ok:false,error:"重复指令，拒绝重跑"});return;}
   receipt={id:command.id,result:null,acknowledged:false};
   write(receipt); // 先记执行意图，异常后拒绝重复恢复。
+  const started=Date.now();
+  let stage='sync_cookies';
   try {
+    console.info('[beike-control] cookie_sync_started',{commandId:command.id});
     await syncCookies(); // 同步成功后才能解除暂停；失败保留旧凭据和暂停状态。
+    console.info('[beike-control] cookie_sync_succeeded',{commandId:command.id,durationMs:Date.now()-started});
+    stage='resume';
+    console.info('[beike-control] resume_started',{commandId:command.id});
     const resumed=await resume();
     if(!resumed?.resumed) throw new Error("Mac未确认恢复");
     result.ok=true;
     console.info("[beike-control] resume_succeeded",{commandId:command.id});
-  } catch(error){console.error("[beike-control] resume_failed",{commandId:command.id,errorType:error.name,code:error.code || null});result.error=String(error.message).slice(0,1000);}
+  } catch(error){console.error("[beike-control] resume_failed",{commandId:command.id,stage,errorType:error.name,code:error.code || null,durationMs:Date.now()-started});result.error=String(error.message).slice(0,1000);}
   receipt.result=result;write(receipt);
   await remote("ack",result);
   receipt.acknowledged=true;write(receipt);
   console.info("[beike-control] acknowledged",{commandId:command.id,ok:result.ok});
   // 恢复回执与页面刷新分开；刷新失败不会重新执行恢复。
-  if(result.ok) await publish();
+  if(result.ok) {
+    console.info('[beike-control] publish_started',{commandId:command.id});
+    try {await publish();console.info('[beike-control] publish_succeeded',{commandId:command.id,durationMs:Date.now()-started});}
+    catch(error){console.error('[beike-control] publish_failed',{commandId:command.id,errorType:error.name});throw error;}
+  }
 }
 
 async function main() {

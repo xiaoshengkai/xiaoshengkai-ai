@@ -74,6 +74,8 @@ export async function exportCookies() {
     const line = stdout.trim().split("\n").filter(Boolean).pop() || "";
     info = JSON.parse(line);
   } catch (err) {
+    // 不打印子进程stdout/stderr，避免Cookie值进入日志。
+    console.error('[beike-cookie] sync_failed',{stage:'browser_export',errorType:err.name,code:err.code ?? null,timedOut:!!err.killed});
     console.error("[export-cookies] 导出失败，旧文件保留；请检查浏览器登录、Cookie属性及文件权限");
     console.error("排查：1) Chrome 是否在运行且已登录 sx.ke.com；2) browser-harness --doctor");
     throw new Error('同步贝壳登录态失败：请确认 Mac Chrome 已登录 sx.ke.com，且允许远程调试；原 Cookie 保留，采集保持暂停');

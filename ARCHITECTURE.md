@@ -152,6 +152,8 @@ xiaoshengkai-ai/
 
 ### 聊天工作上下文
 
+贝壳恢复控制：Mac `control/worker.js` 收到恢复指令后先调用 `export-cookies.js#exportCookies`，从本机 Chrome 原子同步登录 Cookie；失败回传错误并保持暂停，成功才执行 resume，随后发布页面。Cookie 不传到服务器，不自动登录或立即采集。
+
 - `shared/llm/models.js` 统一维护型号上下文窗口、官方来源与核验日期；`providers.json` 可选 `contextWindows: { "型号": token数 }` 覆盖实际端点限制，未知型号保守使用 32768。
 - `ai-chat/src/lib/chat/context.ts` 负责预算估算、可见历史完整导出、检查点前缀 hash、分块交接整理与关键词/索引查回；`api/chat/context-manager.ts` 用实际聊天模型生成摘要并持久化检查点，自动/手动复用。估算无外部 tokenizer，非 ASCII 按 UTF-8 字节保守计数，文件独立预留视觉预算。
 - 完整 `messages` 始终留在会话文件；`context`（summary/through/prefixHash/createdAt/usage）只控制后续模型输入。保留最近约 15k 估算 token，按完整用户轮次切分。历史编辑使检查点失效，普通保存保留有效检查点。

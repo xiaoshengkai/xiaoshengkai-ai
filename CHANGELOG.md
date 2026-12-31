@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31 — 贝壳恢复自动同步登录态
+
+- 点击恢复定时采集后，Mac 先自动从 Chrome 同步贝壳 Cookie，确认有效后才解除暂停；同步失败保留原文件与暂停状态并回传错误，不再要求手动运行导出命令。
+
 ## 2026-12-30 — 火山付费余额状态
 
 - 状态面板改查费用中心 QueryBalanceAcct 的 AvailableBalance，有余额为绿色、余额不足为红色；缺少 billing:QueryBalanceAcct 权限或无有效余额响应时保持未知，显示实际错误。

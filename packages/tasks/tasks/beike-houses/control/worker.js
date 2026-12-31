@@ -7,6 +7,7 @@ import { assertRuntimeOwner } from "../runtime-user.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { exportCookies } from '../export-cookies.js';
 
 const exec=promisify(execFile);
 export function validateResume(command,now=Date.now()) {
@@ -16,7 +17,7 @@ export function validateResume(command,now=Date.now()) {
     || Date.parse(command.expiresAt)-Date.parse(command.createdAt)>600000) throw new Error("恢复指令无效或已过期，未执行");
 }
 
-export async function pollControl({remote,resume=()=>run({resume:true}),publish=()=>run({publishOnly:true}),read=()=>readJson("control-receipt.json"),write=value=>writeJson("control-receipt.json",value),now=Date.now}={}) {
+export async function pollControl({remote,syncCookies=exportCookies,resume=()=>run({resume:true}),publish=()=>run({publishOnly:true}),read=()=>readJson("control-receipt.json"),write=value=>writeJson("control-receipt.json",value),now=Date.now}={}) {
   let receipt=read();
   if(receipt && !receipt.acknowledged) {
     // 崩溃发生在恢复动作之后、回执之前时，不重复执行。
@@ -35,6 +36,7 @@ export async function pollControl({remote,resume=()=>run({resume:true}),publish=
   receipt={id:command.id,result:null,acknowledged:false};
   write(receipt); // 先记执行意图，异常后拒绝重复恢复。
   try {
+    await syncCookies(); // 同步成功后才能解除暂停；失败保留旧凭据和暂停状态。
     const resumed=await resume();
     if(!resumed?.resumed) throw new Error("Mac未确认恢复");
     result.ok=true;

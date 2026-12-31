@@ -333,7 +333,9 @@ body:has(.collection-drawer[open]){overflow:hidden}
    drawer.addEventListener("click", function(event){ if(event.target === drawer){var rect=drawer.getBoundingClientRect();if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) drawer.close();} });
    drawer.addEventListener("close", function(){openButton.focus();});
    var controlTimer=null;
-   var controlButton=document.getElementById("resume-collection");
+    var controlButton=document.getElementById("resume-collection");
+    var controlHelp=controlButton && controlButton.parentElement.querySelector('p');
+    if(controlHelp) controlHelp.textContent='先在 Mac Chrome 登录贝壳；点击恢复后自动同步浏览器登录态，同步成功才恢复定时采集，不立即抓取房源。';
    var controlResult=document.getElementById("control-result");
    var controlUrl="/ai/api/tasks/beike-control";
    function showControl(data){

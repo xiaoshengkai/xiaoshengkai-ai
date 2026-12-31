@@ -54,6 +54,7 @@ export function summarizeDay(day, previous, registry) {
   const compatible = previous?.meta?.rulesKey === rulesKey();
   const observations = {}, houses = [], before = [], after = [];
   let comparable=0;
+  const baselineDates=new Set();
   for (const community of config.communities) {
     const result = day.results[community.id];
     const old = (previous?.houses || []).filter(h => (h.communityId === community.id || h.resblockId === community.id) && h.totalPrice>0 && h.totalPrice<=community.priceMax && h.rooms>=community.minRooms)
@@ -68,9 +69,11 @@ export function summarizeDay(day, previous, registry) {
     const combined = complete ? fresh : [...new Map([...old, ...fresh].map(h => [h.id,h])).values()];
     houses.push(...combined);
     observations[community.id] = { name:community.name, priceMax:community.priceMax, complete, fetchedAt:result?.fetchedAt || null, previousFetchedAt:previous?.meta?.communities?.[community.id]?.fetchedAt || previous?.meta?.communities?.[community.id]?.previousFetchedAt || previous?.fetchedAt || null, status:result?.status || "pending", error:result?.error || null, count:fresh.length };
-    if (compatible && complete && previous.meta.communities?.[community.id]?.complete) { comparable++; before.push(...old); after.push(...fresh); }
+    const baseline=previous?.meta?.communities?.[community.id];
+    if(compatible && baseline?.complete) observations[community.id].baselineDate=baseline.baselineDate || previous.date;
+    if (compatible && complete && baseline?.complete) { comparable++; baselineDates.add(baseline.baselineDate || previous.date); before.push(...old); after.push(...fresh); }
   }
   return { houses, changes:compatible && comparable ? diffSnapshots(before,after,registry) : null,
-    baselineDate:compatible ? previous.date:null,
+    baselineDate:baselineDates.size===1 ? [...baselineDates][0] : baselineDates.size>1 ? '各小区最近完整记录' : null,
     meta:{ rulesKey:rulesKey(), communities:observations, requests:day.requests || 0, paused:day.paused || null, complete:Object.values(observations).every(o=>o.complete) } };
 }

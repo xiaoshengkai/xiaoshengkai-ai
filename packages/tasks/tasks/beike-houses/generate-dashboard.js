@@ -185,6 +185,9 @@ function buildHtml(payload) {
   const banner = payload.status && payload.status.ok === false
     ? `<div class="collection-alert" role="status"><span class="state-tag state-failed">已暂停</span><div class="alert-copy"><strong>自动采集已暂停</strong><p>${escapeHtmlText(payload.status.error || "请检查采集状态")}</p></div><time>${escapeHtmlText(formatTime(payload.pause?.at || payload.status.at))}</time></div>`
     : "";
+  for(const observation of coverage) {
+    if(observation.baselineDate) observation.name+=`（比较基准 ${observation.baselineDate}）`;
+  }
   const changesTitle = payload.baselineDate
     ? `今日变化（对比 ${escapeHtmlText(payload.baselineDate)}）`
     : "今日变化";

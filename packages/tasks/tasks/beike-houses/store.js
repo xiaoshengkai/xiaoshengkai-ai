@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./fetcher.js";
 import { config } from "./config.js";
+import {rulesKey} from './collection.js';
 
 const SNAP_DIR = path.join(DATA_DIR, "snapshots");
 const REGISTRY_FILE = path.join(DATA_DIR, "registry.json");
@@ -39,13 +40,31 @@ export function loadPreviousSnapshot(date) {
     .readdirSync(SNAP_DIR)
     .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.slice(0, 10) < date)
     .sort();
-  if (!files.length) return null;
-  try {
-    return JSON.parse(fs.readFileSync(path.join(SNAP_DIR, files[files.length - 1]), "utf-8"));
-  } catch (error) {
-    console.error("[beike-store] previous_snapshot_read_failed",{date,errorType:error.name,code:error.code || null});
-    return null;
+  let previous=null;
+  const baselines={};
+  for(const file of files.reverse()) {
+    let snapshot;
+    try {snapshot=JSON.parse(fs.readFileSync(path.join(SNAP_DIR,file),'utf8'));}
+    catch(error){console.error('[beike-store] previous_snapshot_read_failed',{date:file.slice(0,10),errorType:error.name});continue;}
+    if(!previous) previous=structuredClone(snapshot);
+    if(snapshot.meta?.rulesKey!==rulesKey()) continue;
+    for(const community of config.communities) {
+      const observation=snapshot.meta.communities?.[community.id];
+      if(!baselines[community.id] && observation?.complete) baselines[community.id]={snapshot,observation};
+    }
   }
+  if(!previous) return null;
+  // 最近观察用于展示兜底，比较只使用各小区最后一次完整记录。
+  const houses=previous.houses || [];
+  previous.meta={...previous.meta,rulesKey:rulesKey(),communities:{}};
+  previous.houses=houses.filter(h=>!baselines[h.communityId || h.resblockId]);
+  for(const community of config.communities) {
+    const baseline=baselines[community.id];
+    if(!baseline) continue;
+    previous.meta.communities[community.id]={...baseline.observation,baselineDate:baseline.snapshot.date};
+    previous.houses.push(...(baseline.snapshot.houses || []).filter(h=>(h.communityId || h.resblockId)===community.id));
+  }
+  return previous;
 }
 
 export function loadTodaySnapshot(date) {
